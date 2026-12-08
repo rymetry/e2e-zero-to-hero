@@ -21,7 +21,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 
 | 役割 | 採用 | 備考 |
 | --- | --- | --- |
-| Runtime | Node.js 24 (`pnpm@10.8.0`) | `.node-version` に `24`、ESM（`"type": "module"`） |
+| Runtime | Node.js 26 (`pnpm@10.8.0`) | `.node-version` に `26`、ESM（`"type": "module"`） |
 | Hosting | Cloudflare Workers Static Assets | Workers Builds（本番 `wrangler deploy`、プレビューブランチのビルドは現在無効、`wrangler >= 4.135.0`）、旧 `/setup/` は `public/_redirects` で 301 転送 |
 | Framework | Astro（SSG）+ Tailwind CSS v4 + `@astrojs/mdx` | `astro-expressive-code` を `mdx()` より前に配置し `data-theme` と連動 |
 | Search | Pagefind | `astro build && pagefind --site dist`、動的 `/* @vite-ignore */` import、`SolutionReveal` は `data-pagefind-ignore` |

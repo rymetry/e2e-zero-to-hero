@@ -16,7 +16,7 @@
 
 ## 開発コマンド
 
-前提: Node.js 24（`.node-version` 参照）、`pnpm@10.8.0`
+前提: Node.js 26（`.node-version` 参照）、`pnpm@10.8.0`
 
 ```bash
 # 依存のインストール
