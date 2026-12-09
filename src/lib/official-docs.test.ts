@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { errorCodesInTables } from './official-docs';
+import {
+  anchorsOf,
+  docsFileOf,
+  errorCodesInTables,
+  officialDocsUrls,
+  referenceDocsUrls,
+  unresolvedDocsUrls,
+} from './official-docs';
 
 describe('errorCodesInTables', () => {
   const mdx = [
@@ -46,5 +53,204 @@ describe('errorCodesInTables', () => {
     expect(errorCodesInTables('| Class | Exit code |\n| --- | --- |')).toEqual(
       [],
     );
+  });
+});
+
+describe('officialDocsUrls', () => {
+  it('lists each official docs URL once, in order of appearance, without the text around it', () => {
+    const source = [
+      '- [CLI](https://e2e.com/docs/reference/cli#e2e-cache): 説明。',
+      '<a href="https://e2e.com/docs">公式ドキュメント</a>',
+      '[MCP](https://e2e.com/docs/reference/mcp#test_lines) と https://e2e.com/docs/ci/github-actions。',
+      '[CLI](https://e2e.com/docs/reference/cli) は同じページでもアンカーが無い別の URL。',
+      '[同じ URL](https://e2e.com/docs/reference/cli#e2e-cache)',
+      '[トップ](https://e2e.com) と [TypeScript](https://www.typescriptlang.org/docs/handbook)',
+    ].join('\n');
+
+    expect(officialDocsUrls(source)).toEqual([
+      'https://e2e.com/docs/reference/cli#e2e-cache',
+      'https://e2e.com/docs',
+      'https://e2e.com/docs/reference/mcp#test_lines',
+      'https://e2e.com/docs/ci/github-actions',
+      'https://e2e.com/docs/reference/cli',
+    ]);
+  });
+
+  it('returns no URLs when the text links nowhere in the official docs', () => {
+    expect(officialDocsUrls('[トップ](https://e2e.com)')).toEqual([]);
+  });
+});
+
+describe('referenceDocsUrls', () => {
+  it('reads only the reference section, up to the next level-2 heading', () => {
+    const chapter = [
+      '## 一緒にやってみる',
+      '',
+      '[本文のリンク](https://e2e.com/docs/quickstart)',
+      '## 参考ドキュメント',
+      '',
+      '- [CLI](https://e2e.com/docs/reference/cli#e2e-cache): 説明。',
+      '### 補足',
+      '- [Web](https://e2e.com/docs/web)',
+      '## 自分でやってみる',
+      '[後の節のリンク](https://e2e.com/docs/explore)',
+    ].join('\n');
+
+    expect(referenceDocsUrls(chapter)).toEqual([
+      'https://e2e.com/docs/reference/cli#e2e-cache',
+      'https://e2e.com/docs/web',
+    ]);
+  });
+
+  it('reads up to the last line when the reference section ends the chapter', () => {
+    const chapter = [
+      '## 参考ドキュメント',
+      '- 補足: https://e2e.com/docs/web',
+      '- [CI](https://e2e.com/docs/ci)',
+    ].join('\n');
+
+    expect(referenceDocsUrls(chapter)).toEqual([
+      'https://e2e.com/docs/web',
+      'https://e2e.com/docs/ci',
+    ]);
+  });
+
+  it('returns no URLs for a chapter without the reference section', () => {
+    const chapter = [
+      '[本文のリンク](https://e2e.com/docs/quickstart)',
+      '## 参考ドキュメント（別の節）',
+      '[別の節のリンク](https://e2e.com/docs/web)',
+    ].join('\n');
+
+    expect(referenceDocsUrls(chapter)).toEqual([]);
+  });
+});
+
+describe('docsFileOf', () => {
+  const docs = new Map([
+    ['docs/index.mdx', ''],
+    ['docs/reference/cli.mdx', ''],
+    ['docs/integrations/index.mdx', ''],
+  ]);
+
+  it.each([
+    ['https://e2e.com/docs', 'docs/index.mdx'],
+    ['https://e2e.com/docs/reference/cli', 'docs/reference/cli.mdx'],
+    ['https://e2e.com/docs/reference/cli#e2e-cache', 'docs/reference/cli.mdx'],
+    ['https://e2e.com/docs/integrations', 'docs/integrations/index.mdx'],
+  ])('resolves %s to %s', (url, file) => {
+    expect(docsFileOf(url, docs)).toBe(file);
+  });
+
+  it('returns undefined for a page that is not bundled', () => {
+    expect(docsFileOf('https://e2e.com/docs/browser', docs)).toBeUndefined();
+  });
+});
+
+describe('anchorsOf', () => {
+  it('slugs level 1 to 4 headings and collects id attributes, outside code blocks', () => {
+    const mdx = [
+      '# Page title',
+      '`e2e run` at the start of a line is inline code, not a code block.',
+      'A code block starts with a ``` line.',
+      "## Explore a pull request's change",
+      '### `agent.act`',
+      '#### `--max-sessions`',
+      '##### Roles on the web',
+      '###### Deeper',
+      '#### `e2e cache`',
+      '## `name`, `version`',
+      '### `test_lines`',
+      '### Tools',
+      '#### `tools`',
+      '## Tools',
+      '#no-space',
+      '<a id="artifacts" /><a id="console-output" />',
+      '<ShowMore id="bug-bash-steps">',
+      '<div data-testid="todo">',
+      '````markdown',
+      '## Inside a four-backtick block',
+      '```ts',
+      '<a id="in-nested-code" />',
+      '```',
+      '## Still inside',
+      '````',
+      '  ```bash',
+      '  <a id="in-indented-code" />',
+      '  ```',
+      '## After the blocks',
+    ].join('\n');
+
+    expect(anchorsOf(mdx)).toEqual([
+      'page-title',
+      'explore-a-pull-requests-change',
+      'agent-act',
+      'max-sessions',
+      'e2e-cache',
+      'name-version',
+      'test_lines',
+      'tools',
+      'tools-2',
+      'tools-3',
+      'artifacts',
+      'console-output',
+      'bug-bash-steps',
+      'after-the-blocks',
+    ]);
+  });
+});
+
+describe('unresolvedDocsUrls', () => {
+  const docs = new Map([
+    ['docs/index.mdx', '# Home'],
+    ['docs/reference/cli.mdx', '#### `e2e cache`\n##### Positional arguments'],
+    ['docs/integrations/index.mdx', '## Hosted browsers'],
+    [
+      'docs/agents.mdx',
+      "---\ntitle: Agents\n---\nimport { Video } from './snippets/video.jsx';\n## Personas",
+    ],
+    [
+      'docs/ci/github-actions.mdx',
+      [
+        "import { SetupPrompt } from '../snippets/setup-prompt-card.jsx';",
+        "import { Missing } from './not-bundled.jsx';",
+        "Other pages write `import { Video } from '../snippets/video.jsx';` to show a clip.",
+        '```ts',
+        "import { Example } from '../snippets/in-code.jsx';",
+        '```',
+        '## Web',
+      ].join('\n'),
+    ],
+    [
+      'docs/snippets/video.jsx',
+      'export const Video = () => <div id="clip" />;',
+    ],
+    ['docs/snippets/setup-prompt-card.jsx', '<div id="setup-prompt-content">'],
+    ['docs/snippets/in-code.jsx', '<div id="from-code-example">'],
+  ]);
+
+  it('keeps the URLs whose page, or anchor on the page and its imported snippets, is not bundled', () => {
+    const urls = [
+      'https://e2e.com/docs',
+      'https://e2e.com/docs/reference/cli#e2e-cache',
+      'https://e2e.com/docs/reference/cli#positional-arguments',
+      'https://e2e.com/docs/integrations#hosted-browsers',
+      'https://e2e.com/docs/browser',
+      'https://e2e.com/docs/agents#clip',
+      'https://e2e.com/docs/agents#personas',
+      'https://e2e.com/docs/agents#setup-prompt-content',
+      'https://e2e.com/docs/ci/github-actions#setup-prompt-content',
+      'https://e2e.com/docs/ci/github-actions#web',
+      'https://e2e.com/docs/ci/github-actions#from-code-example',
+      'https://e2e.com/docs/ci/github-actions#clip',
+    ];
+
+    expect(unresolvedDocsUrls(urls, docs)).toEqual([
+      'https://e2e.com/docs/reference/cli#positional-arguments',
+      'https://e2e.com/docs/browser',
+      'https://e2e.com/docs/agents#setup-prompt-content',
+      'https://e2e.com/docs/ci/github-actions#from-code-example',
+      'https://e2e.com/docs/ci/github-actions#clip',
+    ]);
   });
 });
