@@ -166,7 +166,14 @@ npx e2e run --shard 2/3 --exclude-tag agent --exclude-tag visual --pass-with-no-
 npx e2e run --shard 3/3 --exclude-tag agent --exclude-tag visual --pass-with-no-tests --output .e2e/shard-3
 ```
 
-`e2e` 0.25.0 には、複数シャードのレポートを 1 つに統合するコマンドがありません（`e2e@0.25.0` で `e2e merge-reports` を実行すると `unknown command` になります）。公式ドキュメントの「Sharding」にも「e2e can't merge shard reports yet」と書かれています。各シャードの `report.json` と `junit.xml` は、シャード番号を付けた名前でアップロードします。レポートには、どのシャードかが `run.shard` に記録されます。
+各シャードの出力ディレクトリは、`e2e merge-reports` で 1 つのレポートに統合できます（[CLI リファレンス](https://e2e.com/docs/reference/cli#e2e-merge-reports)）。
+
+```bash
+# 全シャードの出力ディレクトリを 1 か所に集めてから実行する
+npx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+
+`--output` は必須で、統合した `report.json`、コピーした成果物、`trace.md`、レポーターの出力を置く新しいディレクトリを指定します。`--reporter` に指定できるのは `json`・`junit`・`markdown`・`ctrf` で、実行中の進捗を表示する `list`・`dot`・`line` は使えません。統合には同じ実行の全シャードの出力ディレクトリが丸ごと必要で、テストが 0 件だったシャードも含めて 1 つでも欠けると失敗します。各シャードのレポートには、どのシャードかが `run.shard` に記録されます。統合したレポートには `run.shard` がなく、元のシャードの一覧が `run.merge` に入ります。CI で各ジョブの出力を 1 か所に集める手順は、公式ドキュメントの「[Sharding](https://e2e.com/docs/ci#sharding)」にあります。
 
 ### 5. ワークフローを書く（または `e2e init --ci` で生成する）
 
@@ -300,7 +307,7 @@ jobs:
 ## まとめ
 
 - `CI=1` にすると、再試行 1 回、並列 1、キャッシュ `read-only`、`.only` の禁止、`reuseExisting` の無視に切り替わります。
-- タグやシャードで CI の対象を選び、`e2e list` で事前に確かめます。シャードごとのレポートを 1 つに統合するコマンドは、0.25.0 にはまだありません。
+- タグやシャードで CI の対象を選び、`e2e list` で事前に確かめます。シャードごとの出力は `e2e merge-reports` で 1 つのレポートに統合できます。
 - `--reporter list,json` を併用できるようになり、`dot`・`line`・`ctrf`・`htmlReporter()`（`npx e2e report`）など用途に合ったレポーターを選べます。
 - ワークフローは `e2e init --ci` で生成でき、GitHub Actions や Vercel Previews とも連携できます。
 

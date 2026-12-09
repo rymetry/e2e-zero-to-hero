@@ -99,9 +99,9 @@ test('text matchers: exact, contained, pattern', async ({ app, screen }) => {
 | `toHaveText('1 remaining')` | 文字が完全に一致（前後の空白は無視し、連続する空白は 1 つにまとめて比べる） |
 | `toContainText('remaining')` | その文字を含む |
 | `toHaveText(/^\d+ remaining$/)` | 正規表現に一致 |
-| `.not.toHaveText(...)` | 一致**しない**状態が 1 秒続く |
+| `.not.toHaveText(...)` | タイムアウトまでに、一致**しない**状態を 1 回でも読む |
 
-**観察ポイント**: `.not` は「今一致していない」だけでは通りません。一致しない状態が 1 秒続いて初めて通ります。画面が切り替わる途中の一瞬を拾って誤って通ることを防ぐためです。
+**観察ポイント**: `.not` は、否定の条件を満たす状態を最初に読んだ時点で通ります。タイムアウトまでに一度もそう読めなければ失敗します。そのため、操作の直後に置いた `.not` は、操作の結果が画面に出る前の状態を読んですぐに通ることがあります。スピナーのような途中の表示を `.not` で確かめるのではなく、その後に来る状態（スピナーと入れ替わりに出る内容など）を確かめます。
 
 ### 4. 値、個数、状態、表示領域のマッチャー
 
@@ -289,7 +289,7 @@ npx e2e run tests/03-expect
 | --- | --- | --- |
 | `ASSERTION_FAILED` で `observed: no node` | 待ち時間内に部品が出なかった。ロケータの間違いか、アプリが遅い | 第 02 章の手順でロケータを確認。本当に遅いなら `{ timeout }` |
 | `textContent()` で読んだ値が古い | 読み取りは値の変化を待たない | `expect(ロケータ).toHaveText(...)` に書き換える |
-| `.not` が通るまで 1 秒かかる | 仕様。否定は 1 秒の継続を見る | そのままでよい |
+| 操作の直後の `.not` がすぐ通り、確かめたい変化を見逃す | `.not` は否定の条件を満たす最初の読み取りで通る。操作の結果が出る前の画面でも通る | その後に来る状態（スピナーと入れ替わりに出る内容など）を確かめる |
 | `LOCATOR_AMBIGUOUS` が `expect` で出る | 複数に一致した | `toHaveCount` 以外は 1 つに絞る |
 | `expect(await ...)` と `await expect(...)` の違いが分からない | 前者は値（待たない）、後者はロケータ（待つ） | 画面の確認は後者 |
 | `STEP_NOT_AWAITED` | `expect.poll` や `toPass()` の `await` を忘れた | 先頭に `await` を付ける |
@@ -299,6 +299,6 @@ npx e2e run tests/03-expect
 - `await expect(ロケータ).マッチャー()` は成り立つまで読み直します（既定 5 秒）。`sleep` は書きません。
 - 読み取り（`textContent()` など）は 1 回きりです。値のマッチャー `expect(値)` は待ちません。
 - `toBeEmpty`、`toBeInViewport({ ratio })`、ARIA ウィジェット対応の `toHaveValue`、`expect.poll(..., { intervals })`、`expect(fn).toPass()` を使い分けます。
-- `.not` は否定が 1 秒続くと通ります。`{ timeout }` で個別に伸ばし、`expect.soft` で失敗を溜められます。
+- `.not` は否定の条件を満たす状態を最初に読んだ時点で通り、タイムアウトまでに読めなければ失敗します。`{ timeout }` で個別に伸ばし、`expect.soft` で失敗を溜められます。
 
 次の[第 04 章: テストの構造](/chapters/04-test-structure/)では、テストファイルの組み立て方（`describe`、フック、並列実行、オンデマンド評価のフィクスチャ、`platforms` 指定）を学びます。
