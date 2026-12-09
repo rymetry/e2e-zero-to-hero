@@ -154,7 +154,7 @@ npx e2e explore --changed-since origin/main --max-steps 4
 
 **仕組みと挙動**
 
-- プランナーは `origin/main` とのマージベース以降の**コミットメッセージと差分（diff）**を読み、変更が影響し得る画面だけにステップを使います。GitHub の `pull_request` ジョブや GitLab の MR パイプラインでは、**PR のタイトルと本文（description）**も自動で読みます。
+- プランナーは `origin/main` とのマージベース以降の<strong>コミットメッセージと差分（diff）</strong>を読み、変更が影響し得る画面だけにステップを使います。GitHub の `pull_request` ジョブや GitLab の MR パイプラインでは、<strong>PR のタイトルと本文（description）</strong>も自動で読みます。
 - **変更が原因になり得る不具合だけ**を `issue`（終了コード 1）として扱い、無関係な既存画面の指摘は `warning`（終了コード 0）に落とすため、PR に関係ないノイズで落ちにくくなります。
 - ゴールを省略して実行したとき、作業ツリーがクリーンで変更がユーザーから見えないもの（ドキュメントのみ・テストのみの PR など）と判断されると、探索自体をスキップして成功終了します（`report.json` の `run.explore.ended` が `'skipped'` になります）。スキップするのは差分全体を読めたときだけで、大きな差分やバイナリファイルを含むときはスキップしません。
 
