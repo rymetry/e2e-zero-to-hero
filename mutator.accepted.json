@@ -1,4 +1,8 @@
 {
+  "1tyuhh7zup": {
+    "reason": "equivalent: readMarker's catch returns undefined, and an empty catch block also makes the function return undefined",
+    "where": "scripts/lib/issue-sync.mjs:32:11 { return undefined; } -> {}"
+  },
   "qle5wvkwec": {
     "reason": "equivalent: searchSeq is an opaque monotonic token compared only with !==; decrementing produces equally unique values",
     "where": "src/lib/search-controller.ts:211:5 searchSeq += 1 -> searchSeq -= 1"
