@@ -9,6 +9,18 @@ const test = base.extend<{ loginPage: LoginPage }>({
   },
 });
 
+test(
+  'signs in as the requested user',
+  { tags: ['agent'] },
+  async ({ app, browser, screen, agent, loginPage }) => {
+    await app.open('/login');
+    const alice = credentials.user('alice');
+    await loginPage.signInWithAgent(agent, alice.username, alice.password);
+    await expect(browser).toHaveURL('/todos');
+    await expect(screen.getByText(`Signed in as ${alice.username}`)).toBeVisible();
+  },
+);
+
 test('rejects a wrong password', async ({ app, loginPage }) => {
   await app.open('/login');
   await loginPage.signIn('alice', 'not-the-password');

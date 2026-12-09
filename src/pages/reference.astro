@@ -259,7 +259,7 @@ const tocItems = [
         <section id="agent" class="ref-section">
           <h2 class="lab-heading">AI Agent API とリプレイキャッシュ</h2>
           <p class="ref-lead">
-            <code>agent.act</code> の手順は、後に続く確認（locator の expect や agent.assert など）が通った試行の終わりにキャッシュへ記録され、次回からはモデルを呼ばずに再生されます。assert / waitFor / extract は毎回モデルを呼びます（詳細は
+            <code>agent.act</code> の手順は、後に続く確認（locator の expect や agent.assert など）が通った試行の終わりにキャッシュへ記録されます。次回の実行で記録が画面に一致すると、モデルを呼ばずに再生できます。assert / waitFor / extract は毎回モデルを呼びます（詳細は
             <a href="/chapters/06-agent-steps/" class="lab-link">第 06 章</a>・
             <a href="/chapters/07-replay-cache/" class="lab-link">第 07 章</a>）。
           </p>
@@ -286,8 +286,8 @@ const tocItems = [
                   <td>目的の画面状態になるまで待機</td>
                 </tr>
                 <tr>
-                  <td class="mono-agent">agent.extract(prompt)</td>
-                  <td>画面からテキスト・数値・構造化データを抽出</td>
+                  <td class="mono-agent">agent.extract(prompt, &#123; schema &#125;)</td>
+                  <td>画面から値を読み取り、指定したスキーマで検証して返す</td>
                 </tr>
                 <tr>
                   <td class="mono-cell">--strict-cache / --no-cache</td>

@@ -208,9 +208,10 @@ Username の fill は値が追えますが、Password の fill に値はあり�
 await agent.act('sign in with the given credentials', {
   params: { username: alice.username, password: alice.password },
 });
+await expect(browser).toHaveURL('/todos');
 ```
 
-モデルが見るのは「`password` という名前の秘密がある」ことだけで、値はランナーがパスワード欄に入れます。モデルが選んだ欄がパスワード欄でなければ拒否されます。
+`params.password` に渡すのは `alice.password` という名前の `Secret` です。モデルは名前を指定し、ランナーが実際の値を入力します。モデルが選んだ欄がパスワード欄でなければ拒否されます。
 
 ただし、置き換えが効かない経路があります。主なものは次のとおりです。詳しくは公式の Security ガイドの「[What can still leak](https://e2e.com/docs/security#what-can-still-leak)」を読んでください。
 

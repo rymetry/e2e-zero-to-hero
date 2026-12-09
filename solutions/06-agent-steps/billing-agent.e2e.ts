@@ -19,7 +19,7 @@ test('the agent upgrades the plan', { tags: ['agent'] }, async ({ app, agent, sc
   // 確認ダイアログを通るのは「途中の手順」。結果は「Pro になる」の 1 つなので 1 ゴール。
   await agent.act('upgrade the workspace to the Pro plan');
   await expect(screen.getByRole('status')).toContainText('Pro');
-  // 「あること」はモデルに判定させてよい
+  // 同じ表示について、ロケータでの検証とモデルによる判定を比べる。
   await agent.assert('the current plan shown on the page is Pro');
   // 「無いこと」は expect で確かめる。agent.assert でも通ることはあるが、判断材料が足りず
   // ASSERTION_INCONCLUSIVE になる場合があり、結果が揺れやすい
