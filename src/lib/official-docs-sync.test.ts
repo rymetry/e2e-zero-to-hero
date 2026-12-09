@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   type BundledDocs,
@@ -15,10 +16,11 @@ const BUNDLED_DOCS_DIR = new URL(
   import.meta.url,
 );
 
+// Windows では区切りが `\` になるので、docs-map.json と同じ `/` にそろえる。
 function filesUnder(dir: URL, extension: RegExp): string[] {
-  return readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(
-    (path) => extension.test(path),
-  );
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((path) => extension.test(path))
+    .map((path) => path.split(sep).join('/'));
 }
 
 const DOCS: BundledDocs = new Map(
@@ -71,6 +73,14 @@ describe('tracking/docs-map.json', () => {
         .filter(([, files]) => files.length > 0),
     );
     expect(missing).toEqual({});
+  });
+
+  it('finds official links in the reference section of every chapter except the TypeScript basics and the setup page', () => {
+    expect(
+      CHAPTERS.filter(
+        ({ source }) => referenceDocsUrls(source).length === 0,
+      ).map(({ slug }) => slug),
+    ).toEqual(['00-typescript-basics', 'setup']);
   });
 
   it("registers every official page in each chapter's reference section for that chapter", () => {

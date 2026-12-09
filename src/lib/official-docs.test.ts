@@ -76,6 +76,25 @@ describe('officialDocsUrls', () => {
     ]);
   });
 
+  it('takes each URL up to the markup around it, with its query and file suffix', () => {
+    const source = [
+      '[CLI](https://e2e.com/docs/reference/cli?lang=en#does-not-exist)',
+      "href: 'https://e2e.com/docs/explore.bak',",
+      '<a href="https://e2e.com/docs/web#viewports">Web</a>',
+      '<https://e2e.com/docs/ci>',
+      'https://e2e.com/docs/cache と `https://e2e.com/docs/tools`',
+    ].join('\n');
+
+    expect(officialDocsUrls(source)).toEqual([
+      'https://e2e.com/docs/reference/cli?lang=en#does-not-exist',
+      'https://e2e.com/docs/explore.bak',
+      'https://e2e.com/docs/web#viewports',
+      'https://e2e.com/docs/ci',
+      'https://e2e.com/docs/cache',
+      'https://e2e.com/docs/tools',
+    ]);
+  });
+
   it('returns no URLs when the text links nowhere in the official docs', () => {
     expect(officialDocsUrls('[トップ](https://e2e.com)')).toEqual([]);
   });
@@ -115,6 +134,19 @@ describe('referenceDocsUrls', () => {
     ]);
   });
 
+  it.each([
+    [
+      'trailing spaces',
+      '## 参考ドキュメント  \n- [Web](https://e2e.com/docs/web)\n## 次',
+    ],
+    [
+      'CRLF line endings',
+      '## 参考ドキュメント\r\n- [Web](https://e2e.com/docs/web)\r\n## 次\r\n- [CI](https://e2e.com/docs/ci)',
+    ],
+  ])('finds the section heading written with %s', (_, chapter) => {
+    expect(referenceDocsUrls(chapter)).toEqual(['https://e2e.com/docs/web']);
+  });
+
   it('returns no URLs for a chapter without the reference section', () => {
     const chapter = [
       '[本文のリンク](https://e2e.com/docs/quickstart)',
@@ -138,17 +170,25 @@ describe('docsFileOf', () => {
     ['https://e2e.com/docs/reference/cli', 'docs/reference/cli.mdx'],
     ['https://e2e.com/docs/reference/cli#e2e-cache', 'docs/reference/cli.mdx'],
     ['https://e2e.com/docs/integrations', 'docs/integrations/index.mdx'],
+    [
+      'https://e2e.com/docs/reference/cli?lang=en#e2e-cache',
+      'docs/reference/cli.mdx',
+    ],
   ])('resolves %s to %s', (url, file) => {
     expect(docsFileOf(url, docs)).toBe(file);
   });
 
-  it('returns undefined for a page that is not bundled', () => {
-    expect(docsFileOf('https://e2e.com/docs/browser', docs)).toBeUndefined();
+  it.each([
+    'https://e2e.com/docs/browser',
+    'https://e2e.com/docs/reference/cli.bak',
+    'https://e2e.com/docsearch',
+  ])('returns undefined for %s, which is not bundled', (url) => {
+    expect(docsFileOf(url, docs)).toBeUndefined();
   });
 });
 
 describe('anchorsOf', () => {
-  it('slugs level 1 to 4 headings and collects id attributes, outside code blocks', () => {
+  it('slugs level 1 to 4 headings and collects the ids of HTML elements, outside code blocks', () => {
     const mdx = [
       '# Page title',
       '`e2e run` at the start of a line is inline code, not a code block.',
@@ -167,7 +207,14 @@ describe('anchorsOf', () => {
       '#no-space',
       '<a id="artifacts" /><a id="console-output" />',
       '<ShowMore id="bug-bash-steps">',
-      '<div data-testid="todo">',
+      '<VideoCard',
+      '  id="4_9z6QWShLc"',
+      '/>',
+      '<div data-testid="todo" data-id="row">',
+      '<span class="note" id="after-another-attribute">',
+      '<a',
+      'id="written-over-lines"',
+      '/>',
       '````markdown',
       '## Inside a four-backtick block',
       '```ts',
@@ -192,10 +239,11 @@ describe('anchorsOf', () => {
       'tools',
       'tools-2',
       'tools-3',
+      'after-the-blocks',
       'artifacts',
       'console-output',
-      'bug-bash-steps',
-      'after-the-blocks',
+      'after-another-attribute',
+      'written-over-lines',
     ]);
   });
 });
@@ -243,6 +291,8 @@ describe('unresolvedDocsUrls', () => {
       'https://e2e.com/docs/ci/github-actions#web',
       'https://e2e.com/docs/ci/github-actions#from-code-example',
       'https://e2e.com/docs/ci/github-actions#clip',
+      'https://e2e.com/docs/reference/cli?lang=en#e2e-cache',
+      'https://e2e.com/docs/reference/cli?lang=en#does-not-exist',
     ];
 
     expect(unresolvedDocsUrls(urls, docs)).toEqual([
@@ -251,6 +301,7 @@ describe('unresolvedDocsUrls', () => {
       'https://e2e.com/docs/agents#setup-prompt-content',
       'https://e2e.com/docs/ci/github-actions#from-code-example',
       'https://e2e.com/docs/ci/github-actions#clip',
+      'https://e2e.com/docs/reference/cli?lang=en#does-not-exist',
     ]);
   });
 });

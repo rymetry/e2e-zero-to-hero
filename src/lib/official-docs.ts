@@ -23,8 +23,10 @@ export function errorCodesInTables(mdx: string): string[] {
 /** 同梱 docs のパス（`docs/reference/cli.mdx` のように `docs/` から始まる）と本文。snippets も含む。 */
 export type BundledDocs = ReadonlyMap<string, string>;
 
-const DOCS_ROOT_URL = 'https://e2e.com/docs';
-const OFFICIAL_DOCS_URL = /https:\/\/e2e\.com\/docs(?:\/[\w/-]*)?(?:#[\w-]*)?/g;
+// URL に使える ASCII 文字の連なりとして末尾まで取る。クエリや拡張子の手前で切ると、別のページやアンカーを検査してしまう。
+const OFFICIAL_DOCS_URL = /https:\/\/e2e\.com\/docs[\w\-.~/?#@!$&*+,;=%:]*/g;
+// コンポーネントの id は DOM に出るとは限らない（VideoCard は動画 ID に使う）ので、HTML 要素の id だけを数える。
+const HTML_ELEMENT_ID = /<[a-z][^>]*?\sid="([^"]+)"/g;
 const REFERENCE_SECTION = '## 参考ドキュメント';
 
 export function officialDocsUrls(source: string): string[] {
@@ -32,7 +34,7 @@ export function officialDocsUrls(source: string): string[] {
 }
 
 export function referenceDocsUrls(chapterMdx: string): string[] {
-  const lines = chapterMdx.split('\n');
+  const lines = chapterMdx.split('\n').map((line) => line.trimEnd());
   const start = lines.indexOf(REFERENCE_SECTION);
   if (start === -1) return [];
   const section = lines.slice(start + 1);
@@ -43,25 +45,25 @@ export function referenceDocsUrls(chapterMdx: string): string[] {
 }
 
 export function docsFileOf(url: string, docs: BundledDocs): string | undefined {
-  const page = `docs${url.split('#')[0].slice(DOCS_ROOT_URL.length)}`;
+  const page = new URL(url).pathname.slice(1);
   return [`${page}.mdx`, `${page}/index.mdx`].find((path) => docs.has(path));
 }
 
 export function anchorsOf(mdx: string): string[] {
+  const lines = linesOutsideCodeBlocks(mdx);
   const anchors: string[] = [];
   const counts = new Map<string, number>();
-  for (const line of linesOutsideCodeBlocks(mdx)) {
+  for (const line of lines) {
     // 公式サイト（Mintlify）は h5 以下の見出しにアンカーを付けない。
     const heading = line.match(/^#{1,4}\s(.*)/)?.[1];
-    if (heading !== undefined) {
-      const slug = slugOf(heading);
-      const count = (counts.get(slug) ?? 0) + 1;
-      counts.set(slug, count);
-      anchors.push(count === 1 ? slug : `${slug}-${count}`);
-    }
-    for (const match of line.matchAll(/\sid="([^"]+)"/g)) {
-      anchors.push(match[1]);
-    }
+    if (heading === undefined) continue;
+    const slug = slugOf(heading);
+    const count = (counts.get(slug) ?? 0) + 1;
+    counts.set(slug, count);
+    anchors.push(count === 1 ? slug : `${slug}-${count}`);
+  }
+  for (const [, id] of lines.join('\n').matchAll(HTML_ELEMENT_ID)) {
+    anchors.push(id);
   }
   return anchors;
 }
@@ -73,8 +75,8 @@ export function unresolvedDocsUrls(
   return urls.filter((url) => {
     const file = docsFileOf(url, docs);
     if (file === undefined) return true;
-    const anchor = url.split('#')[1];
-    return anchor !== undefined && !pageAnchors(file, docs).includes(anchor);
+    const anchor = new URL(url).hash.slice(1);
+    return anchor !== '' && !pageAnchors(file, docs).includes(anchor);
   });
 }
 
