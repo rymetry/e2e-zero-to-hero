@@ -112,6 +112,20 @@ describe('findCandidates', () => {
       findCandidates([PARENT_ISSUE, BODYLESS_ISSUE, TRACKING_ISSUE]),
     ).toEqual([TRACKING_ISSUE]);
   });
+
+  it('skips a pull request that carries the label and the marker', () => {
+    const pullRequest = {
+      ...TRACKING_ISSUE,
+      number: 31,
+      pull_request: {
+        url: 'https://api.github.com/repos/owner/repo/pulls/31',
+      },
+    };
+
+    expect(findCandidates([pullRequest, TRACKING_ISSUE])).toEqual([
+      TRACKING_ISSUE,
+    ]);
+  });
 });
 
 describe('planIssueSync', () => {

@@ -1,6 +1,6 @@
 /**
  * @typedef {import('./report.mjs').Report} Report
- * @typedef {{ number: number, title: string, body: string | null }} Issue
+ * @typedef {{ number: number, title: string, body: string | null, pull_request?: object }} Issue
  * @typedef {{ body: string }} IssueComment
  * @typedef {{ kind: 'create', title: string, body: string }
  *   | { kind: 'edit', issue: number, title: string, body: string }
@@ -19,7 +19,9 @@ const NOTIFY_LINE = /^<!-- release-watch:notify (.*) -->$/;
  * @returns {T[]}
  */
 export function findCandidates(issues) {
-  return issues.filter((issue) => issue.body?.startsWith(REPORT_MARKER));
+  return issues.filter(
+    (issue) => !issue.pull_request && issue.body?.startsWith(REPORT_MARKER),
+  );
 }
 
 /**
