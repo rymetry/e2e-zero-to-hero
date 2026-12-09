@@ -163,9 +163,8 @@ web 0.17.1 のノート`;
 
 const NOTES_OMITTED =
   '（文字数の上限を超えるため省略。全文は上のリンクを参照）';
-const FULL_LIST =
-  '全件は最新の `main` で `--max-chars` を付けずに `pnpm release:diff` を実行して確認';
-const TABLE_OMITTED = `（文字数の上限を超えるため表を省略。${FULL_LIST}）`;
+const tableOmitted = (from: string, to: string) =>
+  `（文字数の上限を超えるため表を省略。全件は README の手順で \`${from}\` と \`${to}\` を比べて確認）`;
 
 function build(releases: Release[], maxChars?: number) {
   return buildReport({
@@ -283,8 +282,11 @@ https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.25.1
         notes: oldestFirst.map((tag) =>
           sectionOf(markdown, tag).includes(NOTES_OMITTED),
         ),
-        tables: ['e2e@0.26.0', 'e2e@0.26.1'].map((tag) =>
-          sectionOf(markdown, tag).includes(TABLE_OMITTED),
+        tables: [
+          ['e2e@0.25.0', 'e2e@0.26.0'],
+          ['e2e@0.26.0', 'e2e@0.26.1'],
+        ].map(([from, to]) =>
+          sectionOf(markdown, to).includes(tableOmitted(from, to)),
         ),
       };
     }
@@ -325,7 +327,7 @@ https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.25.1
       );
     });
 
-    it('keeps every tag heading, warning and link when even the shortest form is over the limit', () => {
+    it('keeps every tag heading, warning and link, and names the tags of each omitted table, when even the shortest form is over the limit', () => {
       const report = build(releases, 1);
 
       expect(omissions(report.markdown)).toEqual({
@@ -346,6 +348,8 @@ https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.25.1
         'https://example.test/releases/@e2e-dev/web@0.17.1',
         'https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.26.0',
         'https://github.com/e2e-inc/e2e/compare/e2e@0.26.0...e2e@0.26.1',
+        '（文字数の上限を超えるため表を省略。全件は README の手順で `e2e@0.25.0` と `e2e@0.26.0` を比べて確認）',
+        '（文字数の上限を超えるため表を省略。全件は README の手順で `e2e@0.26.0` と `e2e@0.26.1` を比べて確認）',
         '> - `docs/mcp-server.mdx`: 14-mcp',
         '> - `docs/legacy.mdx`: （対応表に無し）',
         '> - `docs/electron.mdx`',
@@ -412,20 +416,22 @@ ${NOTES_OMITTED}`;
       );
     const filesOf = (paths: string[]) =>
       Object.fromEntries(paths.map((path) => [path, `blob-${path}`]));
-    const collapsed = (count: number) =>
-      `> ${count} 件（文字数の上限を超えるため一覧を省略。${FULL_LIST}）
-> https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.26.0`;
+    const collapsed = (count: number, from: string, to: string) =>
+      `> ${count} 件（文字数の上限を超えるため一覧を省略。全件は README の手順で \`${from}\` と \`${to}\` を比べて確認）
+> https://github.com/e2e-inc/e2e/compare/${from}...${to}`;
 
-    it('collapses a page warning to its count, the way to list every page, and the compare link after the notes and tables', () => {
+    it('collapses a page warning to its count, the first and last docs tags, and their compare link after the notes and tables', () => {
       const deleted = manyPages('guides/deleted-guide');
       const report = buildReport({
         lock: LOCK,
         releases: [
           release('e2e', 'e2e@0.26.0', '2026-11-30T16:48:09Z', 'short notes'),
+          release('e2e', 'e2e@0.26.1', '2026-12-02T13:37:03Z', 'short notes'),
         ],
         docsTrees: [
           { tag: 'e2e@0.25.0', files: filesOf(deleted) },
           { tag: 'e2e@0.26.0', files: {} },
+          { tag: 'e2e@0.26.1', files: {} },
         ],
         docsMap: { chapters: { '03-expect': deleted }, pages: {} },
         maxChars: 20000,
@@ -436,9 +442,9 @@ ${NOTES_OMITTED}`;
 前提: \`e2e@0.25.0\`, \`@e2e-dev/web@0.17.0\`
 
 > [!WARNING]
-> 削除されたページ（\`e2e@0.25.0\` → \`e2e@0.26.0\`）
+> 削除されたページ（\`e2e@0.25.0\` → \`e2e@0.26.1\`）
 >
-${collapsed(500)}
+${collapsed(500, 'e2e@0.25.0', 'e2e@0.26.1')}
 
 ---
 
@@ -454,8 +460,24 @@ short notes
 
 https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.26.0
 
-${TABLE_OMITTED}`);
-      expect(report.tags).toEqual(['e2e@0.26.0']);
+${tableOmitted('e2e@0.25.0', 'e2e@0.26.0')}
+
+---
+
+## e2e@0.26.1（2026-12-02）
+
+https://example.test/releases/e2e@0.26.1
+
+### リリースノート
+
+short notes
+
+### docs の差分（\`e2e@0.26.0\` → \`e2e@0.26.1\`）
+
+https://github.com/e2e-inc/e2e/compare/e2e@0.26.0...e2e@0.26.1
+
+英語原本の docs に変更はありません。`);
+      expect(report.tags).toEqual(['e2e@0.26.0', 'e2e@0.26.1']);
     });
 
     it('keeps a page warning listed when collapsing it would not shorten the report', () => {
@@ -485,7 +507,7 @@ ${TABLE_OMITTED}`);
 > [!WARNING]
 > 対応表（tracking/docs-map.json）にない新規ページ（\`e2e@0.25.0\` → \`e2e@0.26.0\`）
 >
-${collapsed(500)}`);
+${collapsed(500, 'e2e@0.25.0', 'e2e@0.26.0')}`);
       expect(report.markdown.length).toBeLessThanOrEqual(1000);
     });
   });

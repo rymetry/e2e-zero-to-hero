@@ -10,17 +10,20 @@ import { packagesOf } from './releases.mjs';
  * @typedef {{ tags: string[], title: string, markdown: string }} Report
  * @typedef {{ from: string, to: string, diff: DocsDiff }} DocsStep
  * @typedef {{ release: Release, step: DocsStep | undefined, notesOmitted: boolean, tableOmitted: boolean }} Section
- * @typedef {{ title: string, items: string[], compareUrl: string, collapsed: boolean }} PageWarning
+ * @typedef {{ title: string, items: string[], from: string, to: string, collapsed: boolean }} PageWarning
  */
 
 export const NO_NEW_RELEASES = 'NO_NEW_RELEASES';
 const COMPARE_URL = 'https://github.com/e2e-inc/e2e/compare';
 const NOTES_OMITTED =
   '（文字数の上限を超えるため省略。全文は上のリンクを参照）';
-// GitHub の比較画面と Compare API は 300 ファイルで打ち切るため、比較リンクでは全件を確認できない。
-const FULL_LIST =
-  '全件は最新の `main` で `--max-chars` を付けずに `pnpm release:diff` を実行して確認';
-const TABLE_OMITTED = `（文字数の上限を超えるため表を省略。${FULL_LIST}）`;
+// GitHub の比較画面と Compare API は 300 ファイルで打ち切るため、全件は比較リンクではなくタグを git で比べて出す。
+/**
+ * @param {string} from
+ * @param {string} to
+ */
+const fullList = (from, to) =>
+  `全件は README の手順で \`${from}\` と \`${to}\` を比べて確認`;
 /** @type {[keyof DocsDiff, string][]} */
 const CHANGE_LABELS = [
   ['deleted', '削除'],
@@ -133,21 +136,22 @@ function pageWarnings(docsTrees, docsMap) {
     .filter(({ items }) => items.length > 0)
     .map((warning) => ({
       ...warning,
-      compareUrl: `${COMPARE_URL}/${first.tag}...${last.tag}`,
+      from: first.tag,
+      to: last.tag,
       collapsed: false,
     }));
 }
 
 /** @param {PageWarning} warning */
-function renderWarning({ title, items, compareUrl, collapsed }) {
+function renderWarning({ title, items, from, to, collapsed }) {
   return [
     '> [!WARNING]',
     `> ${title}`,
     '>',
     ...(collapsed
       ? [
-          `> ${items.length} 件（文字数の上限を超えるため一覧を省略。${FULL_LIST}）`,
-          `> ${compareUrl}`,
+          `> ${items.length} 件（文字数の上限を超えるため一覧を省略。${fullList(from, to)}）`,
+          `> ${COMPARE_URL}/${from}...${to}`,
         ]
       : items.map((item) => `> - ${item}`)),
   ].join('\n');
@@ -174,7 +178,11 @@ function renderSection({ release, step, notesOmitted, tableOmitted }, docsMap) {
       '',
       `${COMPARE_URL}/${step.from}...${step.to}`,
       '',
-      ...(tableOmitted ? [TABLE_OMITTED] : renderTable(step.diff, docsMap)),
+      ...(tableOmitted
+        ? [
+            `（文字数の上限を超えるため表を省略。${fullList(step.from, step.to)}）`,
+          ]
+        : renderTable(step.diff, docsMap)),
     );
   }
   return lines.join('\n');
