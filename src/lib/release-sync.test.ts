@@ -119,3 +119,25 @@ describe('release-pinned versions in documents', () => {
     },
   );
 });
+
+describe('reader setup commands', () => {
+  const commands = readText('../content/chapters/setup.mdx')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /^(npx|npm) /.test(line));
+
+  it('initializes the project with the locked e2e release', () => {
+    const inits = commands.filter((line) => /^npx e2e\S* init\b/.test(line));
+
+    expect(inits.length).toBeGreaterThan(0);
+    expect(inits.map((line) => line.split(' ').slice(0, 3).join(' '))).toEqual(
+      inits.map(() => `npx ${RELEASE_LOCK.e2e} init`),
+    );
+  });
+
+  it('pins each pinned package at its locked release with --save-exact', () => {
+    expect(commands).toContain(
+      `npm install --save-dev --save-exact ${PINNED_PACKAGES.map((name) => RELEASE_LOCK[name]).join(' ')}`,
+    );
+  });
+});
