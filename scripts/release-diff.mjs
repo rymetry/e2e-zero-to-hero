@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // e2e-inc/e2e の新しいリリースを、教材が前提にしている版（tracking/release.lock.json）と比べる。
 //
-//   pnpm release:diff                              lock 以降のリリースを Markdown で出す（無ければ NO_NEW_RELEASES）
-//   pnpm release:diff -- --json                    {"tags":[...],"title":"...","markdown":"..."} を出す（tags が空なら新しいリリースは無い）
-//   pnpm release:diff -- --max-chars 60000         上限を超える分のリリースノート、続いて docs の表を古い順に省略し、まだ超えれば警告の一覧を件数にまとめる
-//   pnpm release:diff -- --update e2e@0.26.0       lock のそのパッケージを進める
+//   pnpm release:diff                                    lock 以降のリリースを Markdown で出す（無ければ NO_NEW_RELEASES）
+//   pnpm --silent release:diff -- --json > report.json   {"tags":[...],"title":"...","markdown":"..."} を保存する（tags が空なら新しいリリースは無い）
+//   pnpm release:diff -- --max-chars 60000               上限を超える分のリリースノート、続いて docs の表を古い順に省略し、まだ超えれば警告の一覧を件数にまとめる
+//   pnpm release:diff -- --update e2e@0.26.0             lock のそのパッケージを進める
+//
+// 出力をファイルに保存するときは --silent を付ける。付けないと pnpm のスクリプト表示が先頭に混ざり、JSON として読めない。
 //
 // gh CLI（認証済み）が必要。
 
