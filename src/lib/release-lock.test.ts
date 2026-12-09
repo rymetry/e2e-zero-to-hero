@@ -43,6 +43,7 @@ describe('pinnedVersions', () => {
     ['a version with a prefix', '@e2e-dev/web@v4.5.6'],
     ['a version without the patch number', '@e2e-dev/web@4.5'],
     ['a bare version', '4.5.6'],
+    ['a tag on a later line of the value', 'note\n@e2e-dev/web@4.5.6'],
   ])('rejects %s', (_, webTag) => {
     const lock: Record<string, string> = { ...VALID_LOCK };
     if (webTag === undefined) delete lock['@e2e-dev/web'];

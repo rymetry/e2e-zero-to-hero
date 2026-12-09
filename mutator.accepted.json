@@ -15,10 +15,6 @@
     "reason": "equivalent: an unreadable notify comment adds the fallback's elements to the notified set; report tags always match name@x.y.z (parseTag), so the string 'Stryker was here!' never equals one",
     "where": "scripts/lib/issue-sync.mjs:41:12 [] -> [\"Stryker was here!\"]"
   },
-  "24c7kd1ab22": {
-    "reason": "equivalent: (.+) can absorb any prefix, so whenever the unanchored pattern matches at some index it also matches at index 0, and exec returns that leftmost match with the same groups; the ^ anchor changes no result",
-    "where": "src/lib/release-lock.ts:12:20 /^(.+)@(\\d+\\.\\d+\\.\\d+)$/ -> /(.+)@(\\d+\\.\\d+\\.\\d+)$/"
-  },
   "k52obsy421": {
     "reason": "equivalent: an empty catch returns undefined, which flatMap keeps as one element of the notified set; report tags are always strings, so undefined never equals one",
     "where": "scripts/lib/issue-sync.mjs:40:11 { return []; } -> {}"
