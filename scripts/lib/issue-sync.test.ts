@@ -149,17 +149,23 @@ describe('planIssueSync', () => {
     expect(plan(after, FIRST)).toEqual([]);
   });
 
-  it('fails without editing when several candidates exist', () => {
-    const duplicate = { ...TRACKING_ISSUE, number: 31 };
+  it.each([
+    ['new tags', SECOND],
+    ['no new release', report([])],
+  ])(
+    'fails without editing when several candidates exist, with %s',
+    (_, current) => {
+      const duplicate = { ...TRACKING_ISSUE, number: 31 };
 
-    expect(plan([TRACKING_ISSUE, PARENT_ISSUE, duplicate], SECOND)).toEqual([
-      {
-        kind: 'fail',
-        message:
-          '管理マーカー付きの open な docs-sync Issue が複数あります（#30, #31）。1 件だけ残して再実行してください',
-      },
-    ]);
-  });
+      expect(plan([TRACKING_ISSUE, PARENT_ISSUE, duplicate], current)).toEqual([
+        {
+          kind: 'fail',
+          message:
+            '管理マーカー付きの open な docs-sync Issue が複数あります（#30, #31）。1 件だけ残して再実行してください',
+        },
+      ]);
+    },
+  );
 
   it('plans nothing when the same tags run again', () => {
     expect(plan([PARENT_ISSUE, TRACKING_ISSUE], FIRST)).toEqual([]);

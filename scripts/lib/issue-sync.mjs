@@ -58,7 +58,6 @@ function renderNotification(tags) {
  * @returns {Action[]}
  */
 export function planIssueSync({ candidates, comments, report }) {
-  if (report.tags.length === 0) return [];
   if (candidates.length > 1) {
     const numbers = candidates.map((issue) => `#${issue.number}`).join(', ');
     return [
@@ -68,6 +67,7 @@ export function planIssueSync({ candidates, comments, report }) {
       },
     ];
   }
+  if (report.tags.length === 0) return [];
   const [issue] = candidates;
   const baseline = issue
     ? readMarker(REPORT_LINE, String(issue.body))?.baseline
