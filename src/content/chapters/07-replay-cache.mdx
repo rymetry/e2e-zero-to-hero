@@ -166,18 +166,18 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 
 [第 06 章](/chapters/06-agent-steps/)で触れたとおり、これらは毎回モデルを呼びます。「判断」は記録できないからです。
 
-| 呼び出し | 2 回目以降の費用 |
+| 呼び出し | 2 回目以降のモデル呼び出し |
 | --- | --- |
-| `act` + 直後の確認（`expect(locator)`、`expect(browser)`、`locator.waitFor()` 等） | ほぼ 0（リプレイ） |
-| `act` + `agent.assert` / `agent.waitFor` での確認 | `act` はほぼ 0（リプレイ）。確認の `assert` / `waitFor` は毎回モデルを呼ぶ |
-| `act` のみ（直後の確認なし） | 毎回フル |
-| `assert` / `extract` | 毎回 1〜2 回のモデル呼び出し |
-| `waitFor` | 通常は 1 回の判定につきモデルを 1 回呼ぶ。応答形式の修正が必要な場合は、同じ判定で追加の呼び出しが発生する |
-| `expect` / `screen` の操作 | 0（モデルを使わない） |
+| `act` の直後にロケータやブラウザで確認 | リプレイ成功時は 0 回 |
+| `act` の直後に `agent.assert` / `agent.waitFor` で確認 | リプレイ成功時は確認分のみ |
+| `act` のみ（直後の確認なし） | 毎回ライブ実行 |
+| `assert` / `extract` | 既定で 1〜2 回 |
+| `waitFor` | 判定ごとに通常 1 回（応答形式の修正分は追加） |
+| `expect` / `screen` の操作 | 0 回 |
 
 `waitFor` は最初に 1 回判定します。既定では画面や URL が変わると再判定し、変化が続く間は `interval`（既定 3 秒）ごとに最大 1 回判定します。
 
-なお、確認として認められるのはロケータ・ブラウザのアサーションや `waitFor`、`agent.assert` / `agent.waitFor` です。素の値に対する `expect(value).toBe(...)` や `expect.poll(...)`、`agent.extract(...)` だけでは記録の確認にはなりません。
+なお、確認として認められるのは `expect(locator)`、`expect(browser)`、`locator.waitFor()`、`agent.assert` / `agent.waitFor` などです。素の値に対する `expect(value).toBe(...)` や `expect.poll(...)`、`agent.extract(...)` だけでは記録の確認にはなりません。
 
 費用を抑える順番は、「`expect` で書けることは `expect` で」→「`act` には直後に `expect`」→「`assert` は本当に判断が要るところだけ」です。
 
