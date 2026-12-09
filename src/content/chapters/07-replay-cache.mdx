@@ -53,7 +53,7 @@ describe('replay cache', {
     await app.open('/todos');
     const result = await agent.act('add a todo named {title}', { params: { title: 'Unchecked' } });
     console.log('cache:', result.cache?.mode, result.cache?.reason ?? '');
-    // 直後の expect が無いので、この act は記録されない（テストが通っても確認にはならない）
+    // Todo が追加されたことを確認せずにテストが終わるため、この act は記録されない
   });
 
   test('unique keeps the key stable while the value changes', async ({ app, agent, screen }) => {
@@ -99,7 +99,7 @@ cache: self-finalized
 **観察ポイント**
 
 - 1 つ目と 3 つ目は 2 回目に **0.8 秒、モデル呼び出し 0 回**になりました（`self-finalized` は「記録をリプレイして、結果も一致した」）。トークンは 54,500 から 18,200 に減り、残った 18,200 は 2 つ目のテストの分です。
-- 2 つ目は 2 回目も `missed no-entry` です。直後に `expect` が無いので、1 回目に記録されませんでした。`trace.md` には理由が書かれます。
+- 2 つ目は `act` の後にキャッシュの状態をログに出すだけで、Todo が追加されたかを確認していません。そのため 1 回目の操作は記録されず、2 回目も `missed no-entry` になります。`trace.md` には次の理由が残ります。
 
 ```text
 cache: no replay: nothing recorded for this step yet; recording not saved: no check passed after this step
@@ -108,6 +108,8 @@ cache: no replay: nothing recorded for this step yet; recording not saved: no ch
 - 3 つ目は `unique(...)` で毎回違うタイトルを渡していますが、リプレイされました。`unique` で包んだ値は鍵に入らないからです。
 
 ### 2. 何が記録されるか
+
+同じテストで複数の `act` を実行した場合は、最後に結果をまとめて確認できます。たとえば、空の一覧に 2 回の `act` で Todo を 1 件ずつ追加し、`toHaveCount(2)` で一覧の項目数を確かめます。`read-write` モードでは、この確認が通ると両方の `act` が記録されます。
 
 `.e2e/cache/` に、`act` 1 つにつき 1 つの JSON ができます。`npx e2e cache ls` や `npx e2e cache stats` で一覧とサイズを確認でき、中身もそのまま読めます。
 
@@ -179,7 +181,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 
 なお、確認として認められるのは `expect(locator)`、`expect(browser)`、`locator.waitFor()`、`agent.assert` / `agent.waitFor` などです。素の値に対する `expect(value).toBe(...)` や `expect.poll(...)`、`agent.extract(...)` だけでは記録の確認にはなりません。
 
-費用を抑える順番は、「`expect` で書けることは `expect` で」→「`act` には直後に `expect`」→「`assert` は本当に判断が要るところだけ」です。
+費用を抑えるには、`act` で行った操作の結果をロケータの `expect` で確かめます。画面の内容を言葉で判断する必要がある場合は `agent.assert` を使います。
 
 ### 5. モードと `--no-cache`
 
