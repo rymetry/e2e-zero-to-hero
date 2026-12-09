@@ -4,12 +4,12 @@ order: 11
 part: "part-1"
 title: "ページオブジェクトとビジュアル比較"
 summary: "画面操作をページオブジェクトとフィクスチャに整理し、request + browser.cookies でデータを準備した上で toHaveScreenshot で見た目の崩れを検知します。"
-modelRequirement: "none"
+modelRequirement: "partial"
 estimatedMinutes: 30
 e2eVersion: "0.25.0"
 webVersion: "0.17.0"
 prerequisites:
-  - "第 10 章までを終えていること"
+  - "第 10 章までを終えていること（agent.act を使う場合はモデルの設定が必要）"
 solutionFiles:
   - filename: "login-page.ts"
     lang: "ts"
@@ -21,14 +21,14 @@ solutionFiles:
 
 ## この章で分かること
 
-- 1 つの画面のロケータと操作を**ページオブジェクト**（クラス）にまとめ、フィクスチャで配る方法。
+- **ページオブジェクト**（クラス）に画面操作をまとめ、ロケータで手順を指定する方法と、`agent.act` にゴールを渡す方法。
 - テストデータを画面からではなく **`request` フィクスチャと `browser.cookies('/api/todos')` を使った API ヘルパーで用意**し、画面は確認に使う構成。
 - `toHaveScreenshot` による画面の見た目の比較（初回は必ず失敗する流れ、許容差、マスク）。
 
 ## 前提
 
 - [第 10 章](/chapters/10-api-testing/)までを終えていること。
-- モデルは不要です。
+- `agent.act` を使う場合は、[第 06 章](/chapters/06-agent-steps/)の手順でモデルを設定します。ロケータを使うテストとビジュアル比較は、モデルなしで実行できます。
 
 ## 一緒にやってみる
 
@@ -38,7 +38,7 @@ solutionFiles:
 
 ```ts
 // tests/11-page-objects-and-visual/pages/todos-page.ts
-import type { Locator, Screen } from 'e2e';
+import type { Agent, Locator, Screen } from 'e2e';
 
 /** /todos 画面のロケータと操作を 1 か所に集めたページオブジェクト。 */
 export class TodosPage {
@@ -65,6 +65,10 @@ export class TodosPage {
     await this.addButton.tap();
   }
 
+  async addWithAgent(agent: Agent, title: string): Promise<void> {
+    await agent.act('add a todo named {title}', { params: { title } });
+  }
+
   async complete(title: string): Promise<void> {
     await this.item(title).getByRole('checkbox').check();
   }
@@ -83,7 +87,7 @@ export class TodosPage {
 
 - `class` は「関連する変数と関数をひとまとめにしたもの」と読めば十分です。`constructor` が `new TodosPage(screen)` のときに動き、`this.input` のようにロケータを持ちます。
 - ロケータは遅延評価（第 02 章）なので、`constructor` で全部作っておいても画面を探しに行きません。使われたときに探します。
-- メソッドは「この画面でよくやる操作」だけにします。`add` / `complete` / `remove` / `filter`。全部の操作をメソッドにする必要はありません。
+- Todo の追加には 2 つの書き方があります。`add` は入力欄とボタンを指定します。`addWithAgent` は「指定した名前の Todo を追加する」というゴールを渡し、画面上の操作をモデルに任せます。
 
 ### 2. フィクスチャで配る（`request` + `browser.cookies('/api/todos')`）
 
@@ -122,6 +126,8 @@ export const test = base.extend<{
 `todosPage` はページオブジェクトを、`seedTodos` は「組み込みの `request` で todo を作る関数」を渡します。`request.post` を使っているので、データ投入の呼び出しも `trace.md` にステップとして残り、`actionTimeout` が適用されます。また、フィクスチャはオンデマンド実行（第 04 章）なので、`seedTodos` を使わないテストでは初期化すら走りません。
 
 ### 3. テストから使う
+
+#### ロケータを使う場合
 
 `tests/11-page-objects-and-visual/todos-page.e2e.ts` を作ります。
 
@@ -165,7 +171,28 @@ npx e2e run tests/11-page-objects-and-visual/todos-page.e2e.ts
 - 2 つ目のテストで `app.open` の直後に `expect(todosPage.remaining).toBeVisible()` を挟んでいるのは、`app.open` 完了直後はまだ `browser.cookies('/api/todos')` が空のことがあるためです。練習用アプリがセッション cookie を受け取るのは、ページが `/api/me` を呼んだタイミングです。「開いた直後に裏の状態を読むときは、画面が整うのを先に待つ」と覚えてください。
 - `seedTodos` のように**データの準備は API**、**確認は画面**、が実務の基本形です。画面から 3 件追加するより速く、追加フォームの UI が変わっても壊れません。
 
-ページオブジェクトと第 06 章の `agent.act` の関係も触れておきます。「クリックして回るだけ」のメソッドの多くは、`agent.act` のゴール 1 つで置き換えられます。ページオブジェクトに残すのは、**毎回同じ手順で実行する定型操作**（フォームの入力、特定の行の操作）です。モデル不要のページオブジェクトフィクスチャの中で `agent` を引数に取らないでください。そのフィクスチャを使うテストがモデルを必要とするようになります。
+#### `agent.act` を使う場合
+
+同じ「Buy milk を追加する」操作を、今度は `addWithAgent` で書きます。`agent` はこのテストで受け取り、メソッドの引数に渡します。先ほどの `todosPage` フィクスチャは `screen` だけで作れるので、ロケータを使うテストにはモデルの設定が要りません。
+
+```ts
+// tests/11-page-objects-and-visual/todos-agent.e2e.ts
+import { expect } from 'e2e';
+import { test } from './fixtures';
+
+test('adds a named todo', { tags: ['agent'] }, async ({ app, todosPage, agent }) => {
+  await app.open('/todos');
+  const title = 'Buy milk';
+  await todosPage.addWithAgent(agent, title);
+  await expect(todosPage.list.getByRole('checkbox', title)).toBeVisible();
+});
+```
+
+タイトルは `params` で渡すので、別のテストでも同じゴールを使えます。追加できたかどうかは呼び出し元の `expect` で確かめます。Todo 一覧に「Buy milk」という名前のチェックボックスが表示されれば成功です。
+
+```bash
+npx e2e run tests/11-page-objects-and-visual/todos-agent.e2e.ts --tag agent
+```
 
 ### 4. 見た目を比べる: `toHaveScreenshot`
 
@@ -288,7 +315,7 @@ Web ではアニメーションを止め、文字カーソルを隠してから�
 
 ## まとめ
 
-- ページオブジェクトは「1 画面のロケータと、毎回同じ手順で実行する定型操作」をまとめたものです。フィクスチャで配ります。
+- ページオブジェクトには、同じ画面で繰り返す操作をまとめます。手順を固定したいときはロケータを使い、ゴールを指定して操作を任せたいときはテストからメソッドに `agent` を渡します。
 - データは組み込みの `request` と `browser.cookies(url)` を使った API ヘルパーで用意し、画面は確認に使います。開いた直後に裏の状態を読むなら、描画を待ちます。
 - `toHaveScreenshot` は初回失敗 → 画像確認 → コミット → 以降は比較、という流れです。`-diff` / `-actual` / `-expected` で判断し、意図した変更なら `--update-snapshots` で更新します。
 - 基準は OS ごとに持ちます。CI では除外するか、CI 上で作ります。
