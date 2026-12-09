@@ -125,28 +125,14 @@ export const test = base.extend<{
 
 `todosPage` はページオブジェクトを、`seedTodos` は「組み込みの `request` で todo を作る関数」を渡します。`request.post` を使っているので、データ投入の呼び出しも `trace.md` にステップとして残り、`actionTimeout` が適用されます。また、フィクスチャはオンデマンド実行（第 04 章）なので、`seedTodos` を使わないテストでは初期化すら走りません。
 
-### 3. テストから使う
+#### API で用意した Todo を画面で確かめる
 
-#### ロケータを使う場合
-
-`tests/11-page-objects-and-visual/todos-page.e2e.ts` を作ります。
+`seedTodos` が作ったデータは、ページを開き直すと Todo 一覧に表示されます。最初の `app.open` の直後は、練習用アプリが `/api/me` を呼んでセッション cookie を受け取る前のことがあります。残件数の表示を待ってから `seedTodos` を呼ぶと、同じセッションにデータを用意できます。
 
 ```ts
-// tests/11-page-objects-and-visual/todos-page.e2e.ts
+// tests/11-page-objects-and-visual/seeded-todos.e2e.ts
 import { expect } from 'e2e';
 import { test } from './fixtures';
-
-test('adds and completes through the page object', async ({ app, todosPage }) => {
-  await app.open('/todos');
-  await todosPage.add('Buy milk');
-  await todosPage.add('Walk the dog');
-  await expect(todosPage.items).toHaveCount(2);
-  await todosPage.complete('Buy milk');
-  await expect(todosPage.remaining).toHaveText('1 remaining');
-  await todosPage.filter('Completed');
-  await expect(todosPage.items).toHaveCount(1);
-  await expect(todosPage.item('Buy milk').getByRole('checkbox')).toBeChecked();
-});
 
 test('seeds data through the API, checks through the UI', async ({ app, seedTodos, todosPage }) => {
   await app.open('/todos');
@@ -162,18 +148,16 @@ test('seeds data through the API, checks through the UI', async ({ app, seedTodo
 ```
 
 ```bash
-npx e2e run tests/11-page-objects-and-visual/todos-page.e2e.ts
+npx e2e run tests/11-page-objects-and-visual/seeded-todos.e2e.ts
 ```
 
-**観察ポイント**
+### 3. Todo の追加を 2 通りの方法で確かめる
 
-- 操作手順はページオブジェクトにまとめ、確かめたい画面の状態はテスト側の `expect` に書きます。たとえば `complete('Buy milk')` がチェックボックスを操作し、テストは `remaining` の表示が `1 remaining` になったことを確かめます。
-- 2 つ目のテストで `app.open` の直後に `expect(todosPage.remaining).toBeVisible()` を挟んでいるのは、`app.open` 完了直後はまだ `browser.cookies('/api/todos')` が空のことがあるためです。練習用アプリがセッション cookie を受け取るのは、ページが `/api/me` を呼んだタイミングです。「開いた直後に裏の状態を読むときは、画面が整うのを先に待つ」と覚えてください。
-- `seedTodos` のように**データの準備は API**、**確認は画面**、が実務の基本形です。画面から 3 件追加するより速く、追加フォームの UI が変わっても壊れません。
+同じ Todo を追加するテストを比べます。[agent.act を使う場合](#agentact-を使う場合)は登録できたかを、[ロケータを使う場合](#ロケータを使う場合)は Add ボタンで登録できたかを確かめます。
 
-#### `agent.act` を使う場合
+#### agent.act を使う場合
 
-同じ「Buy milk を追加する」操作を、今度は `addWithAgent` で書きます。`agent` はこのテストで受け取り、メソッドの引数に渡します。先ほどの `todosPage` フィクスチャは `screen` だけで作れるので、ロケータを使うテストにはモデルの設定が要りません。
+`addWithAgent` に `Buy milk` を渡し、登録までの画面操作をモデルに任せます。`agent` はこのテストで受け取り、メソッドの引数に渡します。先ほどの `todosPage` フィクスチャは `screen` だけで作れるので、ロケータを使うテストにはモデルの設定が要りません。
 
 ```ts
 // tests/11-page-objects-and-visual/todos-agent.e2e.ts
@@ -193,6 +177,34 @@ test('adds a named todo', { tags: ['agent'] }, async ({ app, todosPage, agent })
 ```bash
 npx e2e run tests/11-page-objects-and-visual/todos-agent.e2e.ts --tag agent
 ```
+
+#### ロケータを使う場合
+
+`add` で Add ボタンを押して Todo を 2 件登録します。続けて「Buy milk」を完了にし、残件数と完了リストの表示を確かめます。
+
+```ts
+// tests/11-page-objects-and-visual/todos-page.e2e.ts
+import { expect } from 'e2e';
+import { test } from './fixtures';
+
+test('adds and completes through the page object', async ({ app, todosPage }) => {
+  await app.open('/todos');
+  await todosPage.add('Buy milk');
+  await todosPage.add('Walk the dog');
+  await expect(todosPage.items).toHaveCount(2);
+  await todosPage.complete('Buy milk');
+  await expect(todosPage.remaining).toHaveText('1 remaining');
+  await todosPage.filter('Completed');
+  await expect(todosPage.items).toHaveCount(1);
+  await expect(todosPage.item('Buy milk').getByRole('checkbox')).toBeChecked();
+});
+```
+
+```bash
+npx e2e run tests/11-page-objects-and-visual/todos-page.e2e.ts
+```
+
+操作手順はページオブジェクトにまとめ、確かめたい画面の状態はテスト側の `expect` に書きます。たとえば `complete('Buy milk')` がチェックボックスを操作し、テストは `remaining` の表示が `1 remaining` になったことを確かめます。
 
 ### 4. 見た目を比べる: `toHaveScreenshot`
 
@@ -294,13 +306,33 @@ Web ではアニメーションを止め、文字カーソルを隠してから�
 
 ## 自分でやってみる
 
-`tests/11-page-objects-and-visual/login-page.ts` に `/login` 画面のページオブジェクト `LoginPage` を書き、`tests/11-page-objects-and-visual/login-page.e2e.ts` で使ってください。
+今度は `/login` で、同じアカウントへのサインインを 2 通りの方法で確かめます。[第 09 章](/chapters/09-authentication/)で設定した練習用の `alice` を使います。
 
-1. `username`、`password`、`submit`、`error` の 4 つのロケータと、`signIn(username, password)` メソッドを用意します。`password` の型は `string | Secret` にします（第 09 章の `credentials.user('alice').password` を渡せるようにするためです）。
-2. テスト 1: 間違ったパスワードで `error` に "Invalid username or password" が表示されることを確認します。
-3. テスト 2: `credentials.user('alice')` でサインインし、URL が `/todos` になることを確認します。
+`tests/11-page-objects-and-visual/` に、ページオブジェクト用の `login-page.ts` とテスト用の `login-page.e2e.ts` を作ります。共通のフィクスチャは `screen` から `LoginPage` を作り、各テストは `app.open('/login')` から始めます。
 
-詰まったらページ下部の「解答例を見る」（`login-page.ts` と `login-page.e2e.ts`）を確認してください。
+### agent.act でサインインを確かめる
+
+ログイン画面の手順が変わっても、指定したアカウントでサインインできることを確かめます。
+
+1. `LoginPage` に `signInWithAgent(agent, username, password)` を用意します。テストが受け取った `agent` にサインインのゴールを渡し、ユーザー名とパスワードは `params` にまとめます。パスワードの型は `Secret` とし、`credentials.user('alice').password` をそのまま渡します。
+2. テストに `agent` タグを付けます。メソッドを呼んだ後、テスト側の `expect` で URL が `/todos` になり、画面に `Signed in as alice` と表示されたことを確かめます。
+
+```bash
+npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --tag agent
+```
+
+### ロケータでサインインを確かめる
+
+Username と Password を入力して Sign in ボタンを押したときの、フォームの応答を確かめます。
+
+1. `LoginPage` に `username`、`password`、`submit`、`error` のロケータを用意します。`signIn(username, password)` は両方の欄に入力してフォームを送信します。パスワードの型は `string | Secret` です。
+2. 誤ったパスワードで送信したときは、テスト側の `expect` でエラーが `Invalid username or password` になることを確かめます。正しい認証情報で送信したときは、URL が `/todos` になり、画面に `Signed in as alice` と表示されたことを確かめます。
+
+```bash
+npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --exclude-tag agent
+```
+
+ページ下部の「解答例を見る」で、2 つのメソッドを `login-page.ts`、それぞれを呼ぶテストと結果の確認を `login-page.e2e.ts` で読み比べられます。
 
 ## よくある失敗
 
