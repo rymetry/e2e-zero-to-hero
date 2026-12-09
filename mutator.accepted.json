@@ -1,6 +1,18 @@
 {
+  "20b272nhszj": {
+    "reason": "equivalent: an unreadable notify comment adds the fallback's elements to the notified set; report tags always match name@x.y.z (parseTag), so the string 'Stryker was here!' never equals one",
+    "where": "scripts/lib/issue-sync.mjs:41:12 [] -> [\"Stryker was here!\"]"
+  },
+  "k52obsy421": {
+    "reason": "equivalent: an empty catch returns undefined, which flatMap keeps as one element of the notified set; report tags are always strings, so undefined never equals one",
+    "where": "scripts/lib/issue-sync.mjs:40:11 { return []; } -> {}"
+  },
   "qle5wvkwec": {
     "reason": "equivalent: searchSeq is an opaque monotonic token compared only with !==; decrementing produces equally unique values",
     "where": "src/lib/search-controller.ts:211:5 searchSeq += 1 -> searchSeq -= 1"
+  },
+  "y78tp5fs6k": {
+    "reason": "equivalent: a notify marker whose tags is not an array adds the fallback's elements to the notified set; report tags always match name@x.y.z (parseTag), so the string 'Stryker was here!' never equals one",
+    "where": "scripts/lib/issue-sync.mjs:39:41 [] -> [\"Stryker was here!\"]"
   }
 }

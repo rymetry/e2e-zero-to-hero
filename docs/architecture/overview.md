@@ -36,13 +36,13 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | コンテンツ取得 | `src/lib/` | `src/lib/chapters.ts` | `astro:content` (`getCollection`) の呼び出しを 1 箇所に閉じ込め、ソート・フィルタ等の純粋ロジック（`src/lib/chapter-utils.ts`）を Vitest / mutator で直接テスト可能に保つ | `src/content.config.ts`（Astro がスキーマ定義の配置をルート固定で要求するため） |
 | ブラウザ進捗永続化 | `src/lib/` | `src/lib/progress-store.ts` | `localStorage` の読み書き・キー名・スキーマ検証・フォールバックを 1 箇所に閉じ込める | `src/layouts/BaseLayout.astro` のテーマ FOUC 防止 `<script is:inline>`（初回描画前に同期実行する必要があるため）、および `src/components/ThemeToggle.astro` のテーマ保存（`e2e-zero-to-hero:theme` への書き込み） |
 | 解答例 raw 読込 | `src/lib/` | `src/lib/solutions.ts` | `solutions/<slug>/*` のビルド時ファイル読込・パストラバーサル防止・存在検証を 1 箇所に閉じ込める | なし |
-| リリース追従 CLI | `scripts/` | `scripts/release-diff.mjs` | `gh api` による上流 `e2e-inc/e2e` の読み出しと `tracking/release.lock.json` の読み書きを入口に閉じ込め、リリースの選別・docs ツリーの比較・レポートの整形は `scripts/lib/*.mjs` の純粋関数として Vitest / mutator で直接テスト可能に保つ（ビルド成果物とは独立した運用スクリプト） | なし |
+| リリース追従 CLI | `scripts/` | `scripts/release-diff.mjs`、`scripts/release-issue.mjs` | `gh` による上流 `e2e-inc/e2e` の読み出し、`tracking/release.lock.json` の読み書き、追従 Issue の作成・更新・通知を入口に閉じ込め、リリースの選別・docs ツリーの比較・レポートの整形・Issue 操作の計画は `scripts/lib/*.mjs` の純粋関数として Vitest / mutator で直接テスト可能に保つ（ビルド成果物とは独立した運用スクリプト） | なし |
 
 守り方:
 - `tsconfig.json` / `biome.json` / `mutator.config.ts` で `solutions/**` を除外し、`mutator.config.ts` で `src/lib/chapters.ts`（`astro:content` 依存）を除外する。
 - `biome check .` と `astro check` を CI の必須チェック `check` で毎回実行する。
 - 静的 lint で捕まえにくい「例外以外のコンポーネント側からの `localStorage` 直呼び出し」や「`src/lib/chapter-utils.ts` への `astro:*` import 混入」は、Vitest 実行失敗および PR レビューで確認する。
-- `scripts/lib/*.mjs` は `gh`・`node:fs`・`process` を使わず、上流の読み出しは入口から関数で受け取る。`vitest.config.ts` と `mutator.config.ts` の対象に含め、I/O の混入は PR レビューで確認する。
+- `scripts/lib/*.mjs` は `gh`・`node:fs`・`process` を使わず、上流の読み出しは入口から関数で受け取る。GitHub への書き込みは計画（操作の一覧）として返し、入口が順に実行する。起票した Issue への通知のように番号が実行時に決まる書き込みは、起票の操作に含め、入口が作成で返った番号へ続けて投稿する。`vitest.config.ts` と `mutator.config.ts` の対象に含め、I/O の混入は PR レビューで確認する。
 
 ## 後で決めること
 
@@ -57,3 +57,4 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 - 2026-11-30(rymetry): サイト名「e2e Zero to Hero」に合わせ、リポジトリ名・Worker 名・公開 URL（`e2e-zero-to-hero.rymetry.workers.dev`）・package 名を `e2e-learn` から `e2e-zero-to-hero` へ変更した。Cloudflare 側は新しい Worker を作らず、既存の Worker を改名して Workers Builds の Git 連携を保つ（testing-sandbox と同じ手順）。ブラウザの保存キーは `e2e-zero-to-hero:*` へ変え、旧キー（`e2e-learn:progress:v1`、`e2e-learn:theme`）は読み取りだけ残して既存の読者の進捗とテーマを引き継ぐ。旧 URL へのリダイレクトは期待できない。
 - 2026-11-30(rymetry): Cloudflare Workers Builds のプレビューブランチのビルドを無効にした。理由: プレビュービルドはデプロイ用 API トークンがある環境で依存のインストールスクリプトとビルドを実行するが、2026-11-30 時点の Workers Builds の設定画面に `dependabot/*` ブランチだけを除外する設定が見当たらなかったため（testing-sandbox と同じ判断）。再開条件: `dependabot/*` を除外できることを確認したうえで、`pnpm build` と `pnpm exec wrangler preview` で有効化する。
 - 2026-12-10(rymetry): リリース差分の検出を Compare API（300 ファイル上限）から Git Trees API の blob SHA 比較へ移し、英語原本を `docs/*.mdx`・`docs/docs.json`・`docs/{ci,examples,frameworks,guides,integrations,migrate,reference,snippets}/**` のホワイトリストで追跡する。判定と整形は `scripts/lib/` の純粋関数に分け、`gh` の呼び出しは入口のスクリプトに残す。理由: 大きなリリースや翻訳ディレクトリの追加で差分を取りこぼさず、固定データで検証できるようにするため。退けた案: 翻訳ディレクトリの除外リスト（言語が増えるたびに漏れる）。
+- 2026-12-10(rymetry): 週次のリリース追従 Issue の状態は GitHub だけに置く。本文 1 行目には固定の管理マーカー（`<!-- release-watch:report -->`）だけを置き、通知したタグは通知コメント 1 行目のマーカーにだけ書く。起票時には、レポートのすべてのタグを知らせる通知コメントも投稿する。再実行のたびに実際の本文とコメントを読み、未反映の更新と、どの通知コメントにもないタグの通知だけを補う。更新先は open・`docs-sync` ラベル付き・本文 1 行目がマーカーと一致の 3 条件で Issue から選び（Pull Request は除く）、2 件以上なら新しいリリースの有無にかかわらず編集せずに失敗させる。通知済みのタグは、Issue の作成者が書いた通知コメントだけから読む。理由: 本文更新と通知の片方だけが成功した実行を再実行で収束させ、ラベルだけが付いた手動・親 Issue（#13）を書き換えず、公開リポジトリで第三者が通知マーカー付きのコメントを書いて通知を止められないようにし、本文の長さをタグの数によらず `--max-chars` で決めるため。退けた案: タイトル検索（改名で見失い、検索インデックスが遅れる）、リポジトリ内の状態ファイル（Actions からのコミットが要り、GitHub 側と食い違いうる）、本文マーカーへのタグの JSON（タグの数に比例して伸び、150 タグで 6,354 文字になり、`--max-chars 60000` のレポートと合わせて本文の上限 65536 文字を超える）。

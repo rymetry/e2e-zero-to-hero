@@ -1,4 +1,3 @@
-# 週 1 回、e2e-inc/e2e の新しいリリースを調べ、あれば影響する章・ページを書いた Issue を立てる。
 name: Release watch
 
 on:
@@ -10,12 +9,17 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  group: release-watch
+  cancel-in-progress: false
+
 # Actions はコミットの SHA で固定する。更新は Dependabot(.github/dependabot.yml)が提案する。
 jobs:
   watch:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,27 +29,12 @@ jobs:
         with:
           node-version: 26
 
-      - name: Compare releases with the lock
-        id: diff
-        run: |
-          # Issue 本文の上限は 65536 文字なので、余裕を持たせて省略する
-          node scripts/release-diff.mjs --max-chars 60000 > release-diff.md
-          if grep -qx 'NO_NEW_RELEASES' release-diff.md; then
-            echo "new=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "new=true" >> "$GITHUB_OUTPUT"
-            # 最新タグ（最後の見出し）を Issue のタイトルに使う
-            newest=$(grep -E '^## ' release-diff.md | tail -1 | sed -E 's/^## ([^（]+).*/\1/')
-            echo "newest=$newest" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Ensure the docs-sync label
+        run: gh label create docs-sync --force --color 0075ca --description '上流 e2e リリース追従'
 
-      - name: Open an issue unless one exists
-        if: steps.diff.outputs.new == 'true'
-        env:
-          TITLE: 'e2e リリース追従: ${{ steps.diff.outputs.newest }}'
-        run: |
-          if gh issue list --state open --search "\"$TITLE\" in:title" --json title --jq '.[].title' | grep -Fxq "$TITLE"; then
-            echo "既に Issue があります: $TITLE"
-          else
-            gh issue create --title "$TITLE" --body-file release-diff.md --label docs-sync || gh issue create --title "$TITLE" --body-file release-diff.md
-          fi
+      - name: Compare releases with the lock
+        # Issue 本文の上限は 65536 文字なので、1 行目の管理マーカーの分を空けて省略する
+        run: node scripts/release-diff.mjs --json --max-chars 60000 > release-diff.json
+
+      - name: Create or update the release issue
+        run: node scripts/release-issue.mjs release-diff.json
