@@ -27,7 +27,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | Search | Pagefind | `astro build && pagefind --site dist`、動的 `/* @vite-ignore */` import、`SolutionReveal` は `data-pagefind-ignore` |
 | Data | Astro Content Collections (`src/content/chapters/*.mdx`) + `solutions/<slug>/*` + `localStorage` | 解答コードは `src/` 外に隔離し `tsconfig`/`biome`/`mutator` から除外 |
 | Lint / Format | Biome + `astro check` | Biome は `.ts/.mts/.js/.mjs/.json/.jsonc/.css`（Tailwind v4 directives 対応）、`.astro` は `astro check` に責務分離 |
-| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）を対象に単体・変異テスト |
+| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）とリリース追従の判定（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト |
 
 ### 層と入口
 
@@ -36,12 +36,13 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | コンテンツ取得 | `src/lib/` | `src/lib/chapters.ts` | `astro:content` (`getCollection`) の呼び出しを 1 箇所に閉じ込め、ソート・フィルタ等の純粋ロジック（`src/lib/chapter-utils.ts`）を Vitest / mutator で直接テスト可能に保つ | `src/content.config.ts`（Astro がスキーマ定義の配置をルート固定で要求するため） |
 | ブラウザ進捗永続化 | `src/lib/` | `src/lib/progress-store.ts` | `localStorage` の読み書き・キー名・スキーマ検証・フォールバックを 1 箇所に閉じ込める | `src/layouts/BaseLayout.astro` のテーマ FOUC 防止 `<script is:inline>`（初回描画前に同期実行する必要があるため）、および `src/components/ThemeToggle.astro` のテーマ保存（`e2e-zero-to-hero:theme` への書き込み） |
 | 解答例 raw 読込 | `src/lib/` | `src/lib/solutions.ts` | `solutions/<slug>/*` のビルド時ファイル読込・パストラバーサル防止・存在検証を 1 箇所に閉じ込める | なし |
-| リリース追従 CLI | `scripts/` | `scripts/release-diff.mjs` | `gh api` による上流 `e2e-inc/e2e` の変更検知と `tracking/release.lock.json` 更新（ビルド成果物とは独立した運用スクリプト） | なし |
+| リリース追従 CLI | `scripts/` | `scripts/release-diff.mjs` | `gh api` による上流 `e2e-inc/e2e` の読み出しと `tracking/release.lock.json` の読み書きを入口に閉じ込め、リリースの選別・docs ツリーの比較・レポートの整形は `scripts/lib/*.mjs` の純粋関数として Vitest / mutator で直接テスト可能に保つ（ビルド成果物とは独立した運用スクリプト） | なし |
 
 守り方:
 - `tsconfig.json` / `biome.json` / `mutator.config.ts` で `solutions/**` を除外し、`mutator.config.ts` で `src/lib/chapters.ts`（`astro:content` 依存）を除外する。
 - `biome check .` と `astro check` を CI の必須チェック `check` で毎回実行する。
 - 静的 lint で捕まえにくい「例外以外のコンポーネント側からの `localStorage` 直呼び出し」や「`src/lib/chapter-utils.ts` への `astro:*` import 混入」は、Vitest 実行失敗および PR レビューで確認する。
+- `scripts/lib/*.mjs` は `gh`・`node:fs`・`process` を使わず、上流の読み出しは入口から関数で受け取る。`vitest.config.ts` と `mutator.config.ts` の対象に含め、I/O の混入は PR レビューで確認する。
 
 ## 後で決めること
 
@@ -55,3 +56,4 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 - 2026-11-27(rymetry): Astro SSG + Tailwind CSS v4 + Pagefind + Cloudflare Workers Static Assets でサイト専用リポジトリ `rymetry/e2e-learn` を構築し、模範解答は `solutions/` へ隔離、純粋ロジックは `src/lib/` で I/O アダプタ（`chapters.ts` / `progress-store.ts` / `solutions.ts`）と分離する構成を採用した。理由: SSR 不要の高速配信、PR プレビューの自動化、`e2e` 依存なしの型安全なビルド、Vitest 5 / mutator との安定したテスト両立のため。退けた案: 既存ドキュメントリポジトリ同居型（ビルド・依存分離が複雑）、`@astrojs/cloudflare` SSR（不要なランタイム負荷）、`ChapterNotes` の v1 同梱（過剰機能）。元: `docs/plans/2026-11-27-e2e-learn-site.md`
 - 2026-11-30(rymetry): サイト名「e2e Zero to Hero」に合わせ、リポジトリ名・Worker 名・公開 URL（`e2e-zero-to-hero.rymetry.workers.dev`）・package 名を `e2e-learn` から `e2e-zero-to-hero` へ変更した。Cloudflare 側は新しい Worker を作らず、既存の Worker を改名して Workers Builds の Git 連携を保つ（testing-sandbox と同じ手順）。ブラウザの保存キーは `e2e-zero-to-hero:*` へ変え、旧キー（`e2e-learn:progress:v1`、`e2e-learn:theme`）は読み取りだけ残して既存の読者の進捗とテーマを引き継ぐ。旧 URL へのリダイレクトは期待できない。
 - 2026-11-30(rymetry): Cloudflare Workers Builds のプレビューブランチのビルドを無効にした。理由: プレビュービルドはデプロイ用 API トークンがある環境で依存のインストールスクリプトとビルドを実行するが、2026-11-30 時点の Workers Builds の設定画面に `dependabot/*` ブランチだけを除外する設定が見当たらなかったため（testing-sandbox と同じ判断）。再開条件: `dependabot/*` を除外できることを確認したうえで、`pnpm build` と `pnpm exec wrangler preview` で有効化する。
+- 2026-12-10(rymetry): リリース差分の検出を Compare API（300 ファイル上限）から Git Trees API の blob SHA 比較へ移し、英語原本を `docs/*.mdx`・`docs/docs.json`・`docs/{ci,examples,frameworks,guides,integrations,migrate,reference,snippets}/**` のホワイトリストで追跡する。判定と整形は `scripts/lib/` の純粋関数に分け、`gh` の呼び出しは入口のスクリプトに残す。理由: 大きなリリースや翻訳ディレクトリの追加で差分を取りこぼさず、固定データで検証できるようにするため。退けた案: 翻訳ディレクトリの除外リスト（言語が増えるたびに漏れる）。
