@@ -163,8 +163,9 @@ web 0.17.1 のノート`;
 
 const NOTES_OMITTED =
   '（文字数の上限を超えるため省略。全文は上のリンクを参照）';
-const TABLE_OMITTED =
-  '（文字数の上限を超えるため表を省略。上の比較リンクを参照）';
+const FULL_LIST =
+  '全件は最新の `main` で `--max-chars` を付けずに `pnpm release:diff` を実行して確認';
+const TABLE_OMITTED = `（文字数の上限を超えるため表を省略。${FULL_LIST}）`;
 
 function build(releases: Release[], maxChars?: number) {
   return buildReport({
@@ -412,10 +413,10 @@ ${NOTES_OMITTED}`;
     const filesOf = (paths: string[]) =>
       Object.fromEntries(paths.map((path) => [path, `blob-${path}`]));
     const collapsed = (count: number) =>
-      `> ${count} 件（文字数の上限を超えるため一覧を省略。下の比較リンクを参照）
+      `> ${count} 件（文字数の上限を超えるため一覧を省略。${FULL_LIST}）
 > https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.26.0`;
 
-    it('collapses a page warning to its count and the compare link after the notes and tables', () => {
+    it('collapses a page warning to its count, the way to list every page, and the compare link after the notes and tables', () => {
       const deleted = manyPages('guides/deleted-guide');
       const report = buildReport({
         lock: LOCK,

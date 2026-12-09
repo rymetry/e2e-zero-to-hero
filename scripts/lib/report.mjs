@@ -17,8 +17,10 @@ export const NO_NEW_RELEASES = 'NO_NEW_RELEASES';
 const COMPARE_URL = 'https://github.com/e2e-inc/e2e/compare';
 const NOTES_OMITTED =
   '（文字数の上限を超えるため省略。全文は上のリンクを参照）';
-const TABLE_OMITTED =
-  '（文字数の上限を超えるため表を省略。上の比較リンクを参照）';
+// GitHub の比較画面と Compare API は 300 ファイルで打ち切るため、比較リンクでは全件を確認できない。
+const FULL_LIST =
+  '全件は最新の `main` で `--max-chars` を付けずに `pnpm release:diff` を実行して確認';
+const TABLE_OMITTED = `（文字数の上限を超えるため表を省略。${FULL_LIST}）`;
 /** @type {[keyof DocsDiff, string][]} */
 const CHANGE_LABELS = [
   ['deleted', '削除'],
@@ -144,7 +146,7 @@ function renderWarning({ title, items, compareUrl, collapsed }) {
     '>',
     ...(collapsed
       ? [
-          `> ${items.length} 件（文字数の上限を超えるため一覧を省略。下の比較リンクを参照）`,
+          `> ${items.length} 件（文字数の上限を超えるため一覧を省略。${FULL_LIST}）`,
           `> ${compareUrl}`,
         ]
       : items.map((item) => `> - ${item}`)),
