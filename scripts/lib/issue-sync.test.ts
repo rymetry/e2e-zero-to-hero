@@ -4,22 +4,32 @@ import {
   findCandidates,
   ISSUE_BODY_LIMIT,
   type Issue,
+  type IssueComment,
   planIssueSync,
 } from './issue-sync.mjs';
 import type { Report } from './report.mjs';
 
-type FakeIssue = Issue & { comments: string[] };
+type FakeIssue = Issue & { comments: IssueComment[] };
+
+const WORKFLOW = { login: 'github-actions[bot]' };
+const MAINTAINER = { login: 'maintainer' };
+
+function fromWorkflow(body: string): IssueComment {
+  return { body, user: WORKFLOW };
+}
 
 const PARENT_ISSUE: FakeIssue = {
   number: 13,
   title: 'e2e リリース追従: e2e@0.26.1 / @e2e-dev/web@0.17.2',
   body: '## 対象と現在地\n\n手で書いた親チケット',
+  user: MAINTAINER,
   comments: [],
 };
 const BODYLESS_ISSUE: FakeIssue = {
   number: 14,
   title: '本文のない docs-sync Issue',
   body: null,
+  user: MAINTAINER,
   comments: [],
 };
 
@@ -47,10 +57,7 @@ function plan(issues: FakeIssue[], current: Report) {
   const candidates = findCandidates(issues);
   return planIssueSync({
     candidates,
-    comments:
-      candidates.length === 1
-        ? candidates[0].comments.map((body) => ({ body }))
-        : [],
+    comments: candidates.length === 1 ? candidates[0].comments : [],
     report: current,
   });
 }
@@ -72,6 +79,7 @@ function apply(
         number,
         title: action.title,
         body: action.body,
+        user: WORKFLOW,
         comments: [],
       });
     } else if (action.kind === 'edit') {
@@ -82,7 +90,7 @@ function apply(
     } else if (action.kind === 'comment') {
       next
         .find((entry) => entry.number === action.issue)
-        ?.comments.push(action.body);
+        ?.comments.push(fromWorkflow(action.body));
     } else {
       throw new Error(action.message);
     }
@@ -96,14 +104,17 @@ const TRACKING_ISSUE: FakeIssue = {
   number: 30,
   title: FIRST.title,
   body: issueBody(FIRST.tags, FIRST),
+  user: WORKFLOW,
   comments: [],
 };
 
 function notificationsFor(issue: FakeIssue | undefined, tag: string) {
-  return (issue?.comments ?? []).filter(
-    (comment) =>
-      comment.startsWith('<!-- release-watch:notify') && comment.includes(tag),
-  );
+  return (issue?.comments ?? [])
+    .map((comment) => comment.body)
+    .filter(
+      (body) =>
+        body.startsWith('<!-- release-watch:notify') && body.includes(tag),
+    );
 }
 
 describe('findCandidates', () => {
@@ -221,7 +232,10 @@ describe('planIssueSync', () => {
 
   it('recovers when the notification was posted but the body is still old', () => {
     const halfDone = [
-      { ...TRACKING_ISSUE, comments: [notification(['e2e@0.26.1'])] },
+      {
+        ...TRACKING_ISSUE,
+        comments: [fromWorkflow(notification(['e2e@0.26.1']))],
+      },
     ];
 
     expect(plan(halfDone, SECOND)).toEqual([
@@ -239,6 +253,45 @@ describe('planIssueSync', () => {
     expect(plan(recovered, SECOND)).toEqual([]);
   });
 
+  it('notifies again when only other accounts posted the notification marker', () => {
+    const halfDone = apply(
+      [TRACKING_ISSUE],
+      plan([TRACKING_ISSUE], SECOND),
+      'comment',
+    );
+    const spoofed = {
+      ...halfDone[0],
+      comments: [
+        { body: notification(['e2e@0.26.1']), user: MAINTAINER },
+        { body: notification(['e2e@0.26.1']), user: null },
+      ],
+    };
+
+    expect(plan([spoofed], SECOND)).toEqual([
+      { kind: 'comment', issue: 30, body: notification(['e2e@0.26.1']) },
+    ]);
+  });
+
+  it("counts only the notification markers posted by the issue's author", () => {
+    const byMaintainer = {
+      ...TRACKING_ISSUE,
+      title: SECOND.title,
+      body: issueBody(FIRST.tags, SECOND),
+      user: MAINTAINER,
+    };
+    const marker = notification(['e2e@0.26.1']);
+
+    expect(
+      plan(
+        [{ ...byMaintainer, comments: [{ body: marker, user: MAINTAINER }] }],
+        SECOND,
+      ),
+    ).toEqual([]);
+    expect(
+      plan([{ ...byMaintainer, comments: [fromWorkflow(marker)] }], SECOND),
+    ).toEqual([{ kind: 'comment', issue: 30, body: marker }]);
+  });
+
   it('notifies a tag that only a non-marker or malformed comment mentions', () => {
     const issue = {
       ...TRACKING_ISSUE,
@@ -251,7 +304,7 @@ describe('planIssueSync', () => {
         `前置き ${notification(['e2e@0.26.1'])}`,
         `${notification(['e2e@0.26.1']).replace(' -->', ' --> 追記')}`,
         `メモ\n${notification(['e2e@0.26.1'])}`,
-      ],
+      ].map(fromWorkflow),
     };
 
     expect(plan([issue], SECOND)).toEqual([
@@ -287,7 +340,9 @@ describe('planIssueSync', () => {
     const issue = {
       ...TRACKING_ISSUE,
       body: issueBody(FIRST.tags, FIRST).replaceAll('\n', '\r\n'),
-      comments: [notification(['e2e@0.26.1']).replaceAll('\n', '\r\n')],
+      comments: [
+        fromWorkflow(notification(['e2e@0.26.1']).replaceAll('\n', '\r\n')),
+      ],
     };
 
     expect(plan([issue], SECOND)).toEqual([

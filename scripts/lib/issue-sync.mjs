@@ -1,7 +1,8 @@
 /**
  * @typedef {import('./report.mjs').Report} Report
- * @typedef {{ number: number, title: string, body: string | null, pull_request?: object }} Issue
- * @typedef {{ body: string }} IssueComment
+ * @typedef {{ login: string }} User
+ * @typedef {{ number: number, title: string, body: string | null, user: User, pull_request?: object }} Issue
+ * @typedef {{ body: string, user: User | null }} IssueComment
  * @typedef {{ kind: 'create', title: string, body: string }
  *   | { kind: 'edit', issue: number, title: string, body: string }
  *   | { kind: 'comment', issue: number, body: string }
@@ -93,6 +94,7 @@ export function planIssueSync({ candidates, comments, report }) {
 
   const notified = new Set(baseline);
   for (const comment of comments) {
+    if (comment.user?.login !== issue.user.login) continue;
     const tags = readMarker(NOTIFY_LINE, comment.body)?.tags;
     if (Array.isArray(tags)) for (const tag of tags) notified.add(tag);
   }
