@@ -151,7 +151,7 @@ test('seeds data through the API, checks through the UI', async ({ app, seedTodo
 npx e2e run tests/11-page-objects-and-visual/seeded-todos.e2e.ts
 ```
 
-### 3. Todo の追加を2通りの方法で確かめる
+### 3. Todo の追加を 2 通りの方法で確かめる
 
 同じ Todo を追加するテストを比べます。[agent.act を使う場合](#agentact-を使う場合)は登録できたかを、[ロケータを使う場合](#ロケータを使う場合)は Add ボタンで登録できたかを確かめます。
 
@@ -180,7 +180,7 @@ npx e2e run tests/11-page-objects-and-visual/todos-agent.e2e.ts --tag agent
 
 #### ロケータを使う場合
 
-`add` で Add ボタンを押して Todo を2件登録します。続けて「Buy milk」を完了にし、残件数と完了リストの表示を確かめます。
+`add` で Add ボタンを押して Todo を 2 件登録します。続けて「Buy milk」を完了にし、残件数と完了リストの表示を確かめます。
 
 ```ts
 // tests/11-page-objects-and-visual/todos-page.e2e.ts
@@ -306,7 +306,7 @@ Web ではアニメーションを止め、文字カーソルを隠してから�
 
 ## 自分でやってみる
 
-今度は `/login` で、同じアカウントへのサインインを2通りの方法で確かめます。[第 09 章](/chapters/09-authentication/)で設定した練習用の `alice` を使います。
+今度は `/login` で、同じアカウントへのサインインを 2 通りの方法で確かめます。[第 09 章](/chapters/09-authentication/)で設定した練習用の `alice` を使います。
 
 `tests/11-page-objects-and-visual/` に、ページオブジェクト用の `login-page.ts` とテスト用の `login-page.e2e.ts` を作ります。共通のフィクスチャは `screen` から `LoginPage` を作り、各テストは `app.open('/login')` から始めます。
 
@@ -315,7 +315,7 @@ Web ではアニメーションを止め、文字カーソルを隠してから�
 ログイン画面の手順が変わっても、指定したアカウントでサインインできることを確かめます。
 
 1. `LoginPage` に `signInWithAgent(agent, username, password)` を用意します。テストが受け取った `agent` にサインインのゴールを渡し、ユーザー名とパスワードは `params` にまとめます。パスワードの型は `Secret` とし、`credentials.user('alice').password` をそのまま渡します。
-2. テストに `agent` タグを付けます。メソッドを呼んだ後、テスト側の `expect` で URL が `/todos` になり、ヘッダーに `Signed in as alice` と表示されたことを確かめます。
+2. テストに `agent` タグを付けます。メソッドを呼んだ後、テスト側の `expect` で URL が `/todos` になり、画面に `Signed in as alice` と表示されたことを確かめます。
 
 ```bash
 npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --tag agent
@@ -326,13 +326,13 @@ npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --tag agent
 Username と Password を入力して Sign in ボタンを押したときの、フォームの応答を確かめます。
 
 1. `LoginPage` に `username`、`password`、`submit`、`error` のロケータを用意します。`signIn(username, password)` は両方の欄に入力してフォームを送信します。パスワードの型は `string | Secret` です。
-2. 誤ったパスワードを入力するテストでは、`expect` でエラーが `Invalid username or password` になることを確かめます。正しい認証情報で送信するテストでは、遷移先の URL が `/todos` になることを確かめます。
+2. 誤ったパスワードで送信したときは、テスト側の `expect` でエラーが `Invalid username or password` になることを確かめます。正しい認証情報で送信したときは、URL が `/todos` になり、画面に `Signed in as alice` と表示されたことを確かめます。
 
 ```bash
 npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --exclude-tag agent
 ```
 
-ページ下部の「解答例を見る」で、2つのメソッドを `login-page.ts`、それぞれを呼ぶテストと結果の確認を `login-page.e2e.ts` で読み比べられます。
+ページ下部の「解答例を見る」で、2 つのメソッドを `login-page.ts`、それぞれを呼ぶテストと結果の確認を `login-page.e2e.ts` で読み比べられます。
 
 ## よくある失敗
 

@@ -27,9 +27,10 @@ test('rejects a wrong password', async ({ app, loginPage }) => {
   await expect(loginPage.error).toHaveText('Invalid username or password');
 });
 
-test('signs in with the configured credential', async ({ app, browser, loginPage }) => {
+test('signs in with the configured credential', async ({ app, browser, screen, loginPage }) => {
   await app.open('/login');
   const alice = credentials.user('alice');
   await loginPage.signIn(alice.username, alice.password);
   await expect(browser).toHaveURL('/todos');
+  await expect(screen.getByText(`Signed in as ${alice.username}`)).toBeVisible();
 });
