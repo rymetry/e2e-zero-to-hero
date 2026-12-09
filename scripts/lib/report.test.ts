@@ -353,5 +353,139 @@ https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.25.1
         expect(report.markdown.split('\n')).toContain(line);
       }
     });
+
+    it.each([
+      ['shorter than', 'fix'],
+      ['as long as', 'z'.repeat(NOTES_OMITTED.length)],
+    ])(
+      'keeps an older note %s its placeholder and omits the newer one',
+      (_, olderNotes) => {
+        const expected = `# 新しいリリース
+
+前提: \`e2e@0.25.0\`, \`@e2e-dev/web@0.17.0\`
+
+---
+
+## e2e@0.25.1（2026-11-26）
+
+https://example.test/releases/e2e@0.25.1
+
+### リリースノート
+
+${olderNotes}
+
+---
+
+## e2e@0.25.2（2026-11-27）
+
+https://example.test/releases/e2e@0.25.2
+
+### リリースノート
+
+${NOTES_OMITTED}`;
+
+        expect(
+          buildReport({
+            lock: LOCK,
+            releases: [
+              release('e2e', 'e2e@0.25.1', '2026-11-26T00:00:00Z', olderNotes),
+              release(
+                'e2e',
+                'e2e@0.25.2',
+                '2026-11-27T00:00:00Z',
+                'y'.repeat(400),
+              ),
+            ],
+            docsTrees: [],
+            docsMap: DOCS_MAP,
+            maxChars: expected.length,
+          }).markdown,
+        ).toBe(expected);
+      },
+    );
+
+    const manyPages = (prefix: string) =>
+      Array.from(
+        { length: 500 },
+        (_, index) => `docs/${prefix}-${String(index).padStart(3, '0')}.mdx`,
+      );
+    const filesOf = (paths: string[]) =>
+      Object.fromEntries(paths.map((path) => [path, `blob-${path}`]));
+    const collapsed = (count: number) =>
+      `> ${count} 件（文字数の上限を超えるため一覧を省略。下の比較リンクを参照）
+> https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.26.0`;
+
+    it('collapses a page warning to its count and the compare link after the notes and tables', () => {
+      const deleted = manyPages('guides/deleted-guide');
+      const report = buildReport({
+        lock: LOCK,
+        releases: [
+          release('e2e', 'e2e@0.26.0', '2026-11-30T16:48:09Z', 'short notes'),
+        ],
+        docsTrees: [
+          { tag: 'e2e@0.25.0', files: filesOf(deleted) },
+          { tag: 'e2e@0.26.0', files: {} },
+        ],
+        docsMap: { chapters: { '03-expect': deleted }, pages: {} },
+        maxChars: 20000,
+      });
+
+      expect(report.markdown).toBe(`# 新しいリリース
+
+前提: \`e2e@0.25.0\`, \`@e2e-dev/web@0.17.0\`
+
+> [!WARNING]
+> 削除されたページ（\`e2e@0.25.0\` → \`e2e@0.26.0\`）
+>
+${collapsed(500)}
+
+---
+
+## e2e@0.26.0（2026-11-30）
+
+https://example.test/releases/e2e@0.26.0
+
+### リリースノート
+
+short notes
+
+### docs の差分（\`e2e@0.25.0\` → \`e2e@0.26.0\`）
+
+https://github.com/e2e-inc/e2e/compare/e2e@0.25.0...e2e@0.26.0
+
+${TABLE_OMITTED}`);
+      expect(report.tags).toEqual(['e2e@0.26.0']);
+    });
+
+    it('keeps a page warning listed when collapsing it would not shorten the report', () => {
+      const added = manyPages('integrations/new-integration');
+      const report = buildReport({
+        lock: LOCK,
+        releases: [
+          release('e2e', 'e2e@0.26.0', '2026-11-30T16:48:09Z', 'short notes'),
+        ],
+        docsTrees: [
+          { tag: 'e2e@0.25.0', files: { 'docs/legacy.mdx': 'legacy-1' } },
+          { tag: 'e2e@0.26.0', files: filesOf(added) },
+        ],
+        docsMap: DOCS_MAP,
+        maxChars: 1000,
+      });
+
+      expect(report.markdown.split('\n\n---\n\n')[0]).toBe(`# 新しいリリース
+
+前提: \`e2e@0.25.0\`, \`@e2e-dev/web@0.17.0\`
+
+> [!WARNING]
+> 削除されたページ（\`e2e@0.25.0\` → \`e2e@0.26.0\`）
+>
+> - \`docs/legacy.mdx\`: （対応表に無し）
+
+> [!WARNING]
+> 対応表（tracking/docs-map.json）にない新規ページ（\`e2e@0.25.0\` → \`e2e@0.26.0\`）
+>
+${collapsed(500)}`);
+      expect(report.markdown.length).toBeLessThanOrEqual(1000);
+    });
   });
 });

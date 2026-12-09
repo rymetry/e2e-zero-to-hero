@@ -3,7 +3,7 @@
 //
 //   pnpm release:diff                              lock 以降のリリースを Markdown で出す（無ければ NO_NEW_RELEASES）
 //   pnpm release:diff -- --json                    {"tags":[...],"title":"...","markdown":"..."} を出す（tags が空なら新しいリリースは無い）
-//   pnpm release:diff -- --max-chars 60000         上限を超える分のリリースノート、続いて docs の表を古い順に省略する
+//   pnpm release:diff -- --max-chars 60000         上限を超える分のリリースノート、続いて docs の表を古い順に省略し、まだ超えれば警告の一覧を件数にまとめる
 //   pnpm release:diff -- --update e2e@0.26.0       lock のそのパッケージを進める
 //
 // gh CLI（認証済み）が必要。

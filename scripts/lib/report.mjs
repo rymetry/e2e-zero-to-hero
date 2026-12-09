@@ -10,6 +10,7 @@ import { packagesOf } from './releases.mjs';
  * @typedef {{ tags: string[], title: string, markdown: string }} Report
  * @typedef {{ from: string, to: string, diff: DocsDiff }} DocsStep
  * @typedef {{ release: Release, step: DocsStep | undefined, notesOmitted: boolean, tableOmitted: boolean }} Section
+ * @typedef {{ title: string, items: string[], compareUrl: string, collapsed: boolean }} PageWarning
  */
 
 export const NO_NEW_RELEASES = 'NO_NEW_RELEASES';
@@ -51,20 +52,25 @@ export function buildReport({
     notesOmitted: false,
     tableOmitted: false,
   }));
-  const header = renderHeader(lock, docsTrees, docsMap);
+  const warnings = pageWarnings(docsTrees, docsMap);
   const render = () =>
     [
-      header,
+      [renderPremise(lock), ...warnings.map(renderWarning)].join('\n\n'),
       ...sections.map((section) => renderSection(section, docsMap)),
     ].join('\n\n---\n\n');
   const oldestFirst = sections.toSorted((a, b) =>
     a.release.publishedAt.localeCompare(b.release.publishedAt),
   );
-  for (const omission of ['notesOmitted', 'tableOmitted']) {
-    for (const section of oldestFirst) {
-      if (render().length <= maxChars) break;
-      section[omission] = true;
-    }
+  const omissions = [
+    ...oldestFirst.map((section) => [section, 'notesOmitted']),
+    ...oldestFirst.map((section) => [section, 'tableOmitted']),
+    ...warnings.map((warning) => [warning, 'collapsed']),
+  ];
+  for (const [part, flag] of omissions) {
+    const length = render().length;
+    if (length <= maxChars) break;
+    part[flag] = true;
+    if (render().length >= length) part[flag] = false;
   }
   const newestByPackage = new Map(
     releases.map((release) => [release.package, release.tag]),
@@ -84,49 +90,65 @@ function targetsLabel(path, docsMap) {
   return targetsFor(path, docsMap).join(', ') || '（対応表に無し）';
 }
 
-/**
- * @param {ReleaseLock} lock
- * @param {{ tag: string, files: DocsFiles }[]} docsTrees
- * @param {DocsMap} docsMap
- */
-function renderHeader(lock, docsTrees, docsMap) {
-  const lines = [
+/** @param {ReleaseLock} lock */
+function renderPremise(lock) {
+  return [
     '# 新しいリリース',
     '',
     `前提: ${packagesOf(lock)
       .map((name) => `\`${lock[name]}\``)
       .join(', ')}`,
-  ];
-  if (docsTrees.length === 0) return lines.join('\n');
+  ].join('\n');
+}
+
+/**
+ * @param {{ tag: string, files: DocsFiles }[]} docsTrees
+ * @param {DocsMap} docsMap
+ * @returns {PageWarning[]}
+ */
+function pageWarnings(docsTrees, docsMap) {
+  if (docsTrees.length === 0) return [];
   const first = docsTrees[0];
   const last = docsTrees[docsTrees.length - 1];
   const net = diffTrees(first.files, last.files);
-  const range = `\`${first.tag}\` → \`${last.tag}\``;
+  const range = `（\`${first.tag}\` → \`${last.tag}\`）`;
   const deleted = net.deleted.filter(isPublicPage);
   const unregistered = net.added.filter(
     (path) => isPublicPage(path) && targetsFor(path, docsMap).length === 0,
   );
-  if (deleted.length > 0) {
-    lines.push(
-      '',
-      '> [!WARNING]',
-      `> 削除されたページ（${range}）`,
-      '>',
-      ...deleted.map(
-        (path) => `> - \`${path}\`: ${targetsLabel(path, docsMap)}`,
+  return [
+    {
+      title: `削除されたページ${range}`,
+      items: deleted.map(
+        (path) => `\`${path}\`: ${targetsLabel(path, docsMap)}`,
       ),
-    );
-  }
-  if (unregistered.length > 0) {
-    lines.push(
-      '',
-      '> [!WARNING]',
-      `> 対応表（tracking/docs-map.json）にない新規ページ（${range}）`,
-      '>',
-      ...unregistered.map((path) => `> - \`${path}\``),
-    );
-  }
-  return lines.join('\n');
+    },
+    {
+      title: `対応表（tracking/docs-map.json）にない新規ページ${range}`,
+      items: unregistered.map((path) => `\`${path}\``),
+    },
+  ]
+    .filter(({ items }) => items.length > 0)
+    .map((warning) => ({
+      ...warning,
+      compareUrl: `${COMPARE_URL}/${first.tag}...${last.tag}`,
+      collapsed: false,
+    }));
+}
+
+/** @param {PageWarning} warning */
+function renderWarning({ title, items, compareUrl, collapsed }) {
+  return [
+    '> [!WARNING]',
+    `> ${title}`,
+    '>',
+    ...(collapsed
+      ? [
+          `> ${items.length} 件（文字数の上限を超えるため一覧を省略。下の比較リンクを参照）`,
+          `> ${compareUrl}`,
+        ]
+      : items.map((item) => `> - ${item}`)),
+  ].join('\n');
 }
 
 /**
