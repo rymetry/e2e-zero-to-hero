@@ -58,7 +58,7 @@ src/
   assets/                 # 最適化対象の画像アセット（スクリーンショット等）
 solutions/                # 各章の解答例コード（src/ 外・ビルド時 raw 読込）
 tracking/                 # 上流 e2e リリース追従（release.lock.json / docs-map.json / error-codes.json）
-scripts/                  # release-diff.mjs（リリース差分レポート生成）
+scripts/                  # release-diff.mjs（リリース差分レポート生成）と判定・整形の lib/
 public/                   # _headers / _redirects / favicon.svg / ogp.png 等の静的アセット
 docs/                     # アーキテクチャ正本（overview.md）と設計プラン
 ```
@@ -77,7 +77,25 @@ docs/                     # アーキテクチャ正本（overview.md）と設�
 
 ## リリース追従
 
-週次ワークフロー（`.github/workflows/release-watch.yml`）または手元の `pnpm release:diff` で `e2e-inc/e2e` の新リリースと影響する章・ページを確認できます。対応が完了したらロックファイルを更新します。ロックの `e2e` を進めたら、`tracking/error-codes.json` も同じタグの `docs/reference/errors.mdx` の表から作り直し、新しいコードを逆引きに足すか `notInReverseLookup` に入れるかを決めます（版がずれていると `pnpm test` が失敗します）。
+週次ワークフロー（`.github/workflows/release-watch.yml`）または手元の `pnpm release:diff` で `e2e-inc/e2e` の新リリースと影響する章・ページを確認できます。
+
+- `tracking/release.lock.json` の各パッケージについて、GitHub Releases の全ページからロックより新しい安定版を版順に並べます。ドラフト、プレリリース、`0.27.0-beta.1` のような版は対象外です。
+- `e2e` の連続するタグの間で Git Trees API の blob SHA を比べ、英語原本（`docs/*.mdx`、`docs/docs.json`、`docs/{ci,examples,frameworks,guides,integrations,migrate,reference,snippets}/**`）の追加・変更・削除を表にします。翻訳のディレクトリは対象外です。
+- 削除されたページと、`tracking/docs-map.json` に登録のない新規ページ（`docs/snippets/` 以外の `.mdx`）は、レポートの先頭に警告として出します。
+- `--json` を付けると `{"tags":[...],"title":"...","markdown":"..."}` を出します。`tags` が空なら新しいリリースはありません。ファイルに保存するときは `pnpm --silent release:diff -- --json > report.json` のように `--silent` を付けます（付けないと pnpm のスクリプト表示が先頭に混ざり、JSON として読めません）。`--max-chars` を超える分は、リリースノート、続いて docs の表を古い順に省略し、それでも超えるときは先頭の警告の一覧を件数と比較リンクにまとめます。省略しても短くならない部分はそのまま残します。省略した箇所には、全件の確認に使う 2 つのタグを書いた案内を残します。GitHub の比較画面は 300 ファイルで打ち切られるため、比較リンクは差分の確認用で、全件の確認には使えません。
+
+省略された表や一覧の全件は、案内にある 2 つのタグの間で英語原本を git で比べて確認します。このリポジトリの外で次を実行し、`<開始タグ>` と `<終了タグ>` を案内のタグに置き換えます。ロックを進めた後でも使えます。
+
+```bash
+git init e2e-upstream && cd e2e-upstream
+git remote add origin https://github.com/e2e-inc/e2e.git
+git fetch --depth 1 --no-tags origin 'refs/tags/<開始タグ>:refs/tags/<開始タグ>' 'refs/tags/<終了タグ>:refs/tags/<終了タグ>'
+git diff --no-renames --name-status '<開始タグ>' '<終了タグ>' -- ':(glob)docs/*.mdx' docs/docs.json docs/ci docs/examples docs/frameworks docs/guides docs/integrations docs/migrate docs/reference docs/snippets
+```
+
+行頭の `D`・`A`・`M` は、表の削除・追加・変更に当たります。警告の一覧に当たるのは、`docs/snippets/` 以外の `.mdx` のうち、`D` の行と、`tracking/docs-map.json` にない `A` の行です。ロックを進める前なら、`--max-chars` を付けずに `pnpm release:diff` を実行しても、すべての行を影響する章・ページ付きで確認できます。
+
+対応が完了したらロックファイルを更新します。ロックの `e2e` を進めたら、`tracking/error-codes.json` も同じタグの `docs/reference/errors.mdx` の表から作り直し、新しいコードを逆引きに足すか `notInReverseLookup` に入れるかを決めます（版がずれていると `pnpm test` が失敗します）。
 
 ```bash
 pnpm release:diff -- --update e2e@0.26.0
