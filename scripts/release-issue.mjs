@@ -30,12 +30,18 @@ function send(method, path, payload) {
   );
 }
 
+function summarize(text) {
+  return [`  1 行目: ${text.split('\n', 1)[0]}`, `  本文: ${text.length} 文字`];
+}
+
 function describe(action) {
   const target = action.kind === 'create' ? '新規' : `#${action.issue}`;
   return [
     `${action.kind} ${target}${action.title ? `: ${action.title}` : ''}`,
-    `  1 行目: ${action.body.split('\n', 1)[0]}`,
-    `  本文: ${action.body.length} 文字`,
+    ...summarize(action.body),
+    ...(action.kind === 'create'
+      ? ['comment 作成した Issue', ...summarize(action.notification)]
+      : []),
   ].join('\n');
 }
 
@@ -79,6 +85,9 @@ function main(args) {
         labels: [LABEL],
       });
       console.log(`  ${created.html_url}`);
+      send('POST', `repos/{owner}/{repo}/issues/${created.number}/comments`, {
+        body: action.notification,
+      });
     } else if (action.kind === 'edit') {
       send('PATCH', `repos/{owner}/{repo}/issues/${action.issue}`, {
         title: action.title,

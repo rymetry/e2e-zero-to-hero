@@ -13,6 +13,7 @@ type FakeIssue = Issue & { comments: IssueComment[] };
 
 const WORKFLOW = { login: 'github-actions[bot]' };
 const MAINTAINER = { login: 'maintainer' };
+const REPORT_MARKER = '<!-- release-watch:report -->';
 
 function fromWorkflow(body: string): IssueComment {
   return { body, user: WORKFLOW };
@@ -41,12 +42,8 @@ function report(tags: string[]): Report {
   };
 }
 
-function reportMarker(baseline: string[], tags: string[]) {
-  return `<!-- release-watch:report ${JSON.stringify({ baseline, tags })} -->`;
-}
-
-function issueBody(baseline: string[], current: Report) {
-  return `${reportMarker(baseline, current.tags)}\n${current.markdown}`;
+function issueBody(current: Report) {
+  return `${REPORT_MARKER}\n${current.markdown}`;
 }
 
 function notification(tags: string[]) {
@@ -62,19 +59,26 @@ function plan(issues: FakeIssue[], current: Report) {
   });
 }
 
+// release-issue.mjs と同じ順に書き込み、gh の呼び出しが失敗したときと同じく failAt の書き込みで止まる。
 function apply(
   issues: FakeIssue[],
   actions: Action[],
-  failAtKind?: Action['kind'],
+  failAt?: 'edit' | 'comment',
 ): FakeIssue[] {
   const next = issues.map((issue) => ({
     ...issue,
     comments: [...issue.comments],
   }));
+  const find = (number: number) => {
+    const issue = next.find((entry) => entry.number === number);
+    if (!issue) throw new Error(`no issue #${number}`);
+    return issue;
+  };
   for (const action of actions) {
-    if (action.kind === failAtKind) break;
+    if (action.kind === 'fail') throw new Error(action.message);
+    if (action.kind === failAt) break;
     if (action.kind === 'create') {
-      const number = Math.max(...next.map((issue) => issue.number)) + 1;
+      const number = Math.max(0, ...next.map((issue) => issue.number)) + 1;
       next.push({
         number,
         title: action.title,
@@ -82,17 +86,14 @@ function apply(
         user: WORKFLOW,
         comments: [],
       });
+      if (failAt === 'comment') break;
+      find(number).comments.push(fromWorkflow(action.notification));
     } else if (action.kind === 'edit') {
-      const issue = next.find((entry) => entry.number === action.issue);
-      if (!issue) throw new Error(`no issue #${action.issue}`);
+      const issue = find(action.issue);
       issue.title = action.title;
       issue.body = action.body;
-    } else if (action.kind === 'comment') {
-      next
-        .find((entry) => entry.number === action.issue)
-        ?.comments.push(fromWorkflow(action.body));
     } else {
-      throw new Error(action.message);
+      find(action.issue).comments.push(fromWorkflow(action.body));
     }
   }
   return next;
@@ -103,9 +104,9 @@ const SECOND = report(['e2e@0.26.0', 'e2e@0.26.1', '@e2e-dev/web@0.17.1']);
 const TRACKING_ISSUE: FakeIssue = {
   number: 30,
   title: FIRST.title,
-  body: issueBody(FIRST.tags, FIRST),
+  body: issueBody(FIRST),
   user: WORKFLOW,
-  comments: [],
+  comments: [fromWorkflow(notification(FIRST.tags))],
 };
 
 function notificationsFor(issue: FakeIssue | undefined, tag: string) {
@@ -118,7 +119,7 @@ function notificationsFor(issue: FakeIssue | undefined, tag: string) {
 }
 
 describe('findCandidates', () => {
-  it('keeps only issues whose body starts with the report marker', () => {
+  it('keeps only issues whose first line is the report marker', () => {
     expect(
       findCandidates([PARENT_ISSUE, BODYLESS_ISSUE, TRACKING_ISSUE]),
     ).toEqual([TRACKING_ISSUE]);
@@ -137,6 +138,28 @@ describe('findCandidates', () => {
       TRACKING_ISSUE,
     ]);
   });
+
+  it.each([
+    ['a body that is only the marker', REPORT_MARKER],
+    ['CRLF line endings', issueBody(FIRST).replaceAll('\n', '\r\n')],
+  ])('accepts %s', (_, body) => {
+    const issue = { ...TRACKING_ISSUE, body };
+
+    expect(findCandidates([issue])).toEqual([issue]);
+  });
+
+  it.each([
+    ` ${REPORT_MARKER}\n本文`,
+    `${REPORT_MARKER} 追記\n本文`,
+    '<!-- release-watch:report {"baseline":["e2e@0.26.0"],"tags":["e2e@0.26.0"]} -->\n本文',
+    `前置き\n${REPORT_MARKER}\n本文`,
+    '<!-- release-watch:report\n-->\n本文',
+  ])(
+    'rejects a body whose first line is not exactly the marker: %s',
+    (body) => {
+      expect(findCandidates([{ ...TRACKING_ISSUE, body }])).toEqual([]);
+    },
+  );
 });
 
 describe('planIssueSync', () => {
@@ -144,20 +167,54 @@ describe('planIssueSync', () => {
     expect(plan([PARENT_ISSUE, TRACKING_ISSUE], report([]))).toEqual([]);
   });
 
-  it('creates a marked issue with the tags as baseline when no candidate exists, leaving a label-only issue alone', () => {
+  it('creates a marked issue that notifies every tag when no candidate exists, leaving a label-only issue alone', () => {
     const issues = [PARENT_ISSUE, BODYLESS_ISSUE];
 
     expect(plan(issues, FIRST)).toEqual([
       {
         kind: 'create',
         title: FIRST.title,
-        body: issueBody(FIRST.tags, FIRST),
+        body: `<!-- release-watch:report -->\n${FIRST.markdown}`,
+        notification:
+          '<!-- release-watch:notify {"tags":["e2e@0.26.0","@e2e-dev/web@0.17.1"]} -->\n新しいリリースを本文に追加しました: `e2e@0.26.0`, `@e2e-dev/web@0.17.1`',
       },
     ]);
 
     const after = apply(issues, plan(issues, FIRST));
     expect(after.slice(0, 2)).toEqual(issues);
+    expect(after.slice(2)).toEqual([
+      {
+        number: 15,
+        title: FIRST.title,
+        body: issueBody(FIRST),
+        user: WORKFLOW,
+        comments: [fromWorkflow(notification(FIRST.tags))],
+      },
+    ]);
     expect(plan(after, FIRST)).toEqual([]);
+  });
+
+  it('posts only the missing notification, without editing, when creation succeeded but its notification failed', () => {
+    const halfDone = apply([], plan([], FIRST), 'comment');
+    expect(halfDone).toEqual([
+      {
+        number: 1,
+        title: FIRST.title,
+        body: issueBody(FIRST),
+        user: WORKFLOW,
+        comments: [],
+      },
+    ]);
+
+    expect(plan(halfDone, FIRST)).toEqual([
+      { kind: 'comment', issue: 1, body: notification(FIRST.tags) },
+    ]);
+    const recovered = apply(halfDone, plan(halfDone, FIRST));
+
+    for (const tag of FIRST.tags) {
+      expect(notificationsFor(recovered[0], tag)).toHaveLength(1);
+    }
+    expect(plan(recovered, FIRST)).toEqual([]);
   });
 
   it.each([
@@ -182,13 +239,13 @@ describe('planIssueSync', () => {
     expect(plan([PARENT_ISSUE, TRACKING_ISSUE], FIRST)).toEqual([]);
   });
 
-  it('updates the body before notifying only the added tags, keeping the baseline', () => {
+  it('updates the body before notifying only the tags no notification lists', () => {
     expect(plan([TRACKING_ISSUE], SECOND)).toEqual([
       {
         kind: 'edit',
         issue: 30,
         title: SECOND.title,
-        body: issueBody(FIRST.tags, SECOND),
+        body: issueBody(SECOND),
       },
       { kind: 'comment', issue: 30, body: notification(['e2e@0.26.1']) },
     ]);
@@ -204,7 +261,7 @@ describe('planIssueSync', () => {
       kind: 'edit',
       issue: 30,
       title: FIRST.title,
-      body: issueBody(FIRST.tags, FIRST),
+      body: issueBody(FIRST),
     };
 
     expect(plan([renamed], FIRST)).toEqual([edit]);
@@ -217,7 +274,7 @@ describe('planIssueSync', () => {
       plan([TRACKING_ISSUE], SECOND),
       'comment',
     );
-    expect(halfDone[0].body).toBe(issueBody(FIRST.tags, SECOND));
+    expect(halfDone[0].body).toBe(issueBody(SECOND));
     expect(notificationsFor(halfDone[0], 'e2e@0.26.1')).toEqual([]);
 
     expect(plan(halfDone, SECOND)).toEqual([
@@ -225,7 +282,7 @@ describe('planIssueSync', () => {
     ]);
     const recovered = apply(halfDone, plan(halfDone, SECOND));
 
-    expect(recovered[0].body).toBe(issueBody(FIRST.tags, SECOND));
+    expect(recovered[0].body).toBe(issueBody(SECOND));
     expect(notificationsFor(recovered[0], 'e2e@0.26.1')).toHaveLength(1);
     expect(plan(recovered, SECOND)).toEqual([]);
   });
@@ -234,7 +291,10 @@ describe('planIssueSync', () => {
     const halfDone = [
       {
         ...TRACKING_ISSUE,
-        comments: [fromWorkflow(notification(['e2e@0.26.1']))],
+        comments: [
+          ...TRACKING_ISSUE.comments,
+          fromWorkflow(notification(['e2e@0.26.1'])),
+        ],
       },
     ];
 
@@ -243,12 +303,12 @@ describe('planIssueSync', () => {
         kind: 'edit',
         issue: 30,
         title: SECOND.title,
-        body: issueBody(FIRST.tags, SECOND),
+        body: issueBody(SECOND),
       },
     ]);
     const recovered = apply(halfDone, plan(halfDone, SECOND));
 
-    expect(recovered[0].body).toBe(issueBody(FIRST.tags, SECOND));
+    expect(recovered[0].body).toBe(issueBody(SECOND));
     expect(notificationsFor(recovered[0], 'e2e@0.26.1')).toHaveLength(1);
     expect(plan(recovered, SECOND)).toEqual([]);
   });
@@ -262,6 +322,7 @@ describe('planIssueSync', () => {
     const spoofed = {
       ...halfDone[0],
       comments: [
+        ...halfDone[0].comments,
         { body: notification(['e2e@0.26.1']), user: MAINTAINER },
         { body: notification(['e2e@0.26.1']), user: null },
       ],
@@ -276,10 +337,10 @@ describe('planIssueSync', () => {
     const byMaintainer = {
       ...TRACKING_ISSUE,
       title: SECOND.title,
-      body: issueBody(FIRST.tags, SECOND),
+      body: issueBody(SECOND),
       user: MAINTAINER,
     };
-    const marker = notification(['e2e@0.26.1']);
+    const marker = notification(SECOND.tags);
 
     expect(
       plan(
@@ -295,16 +356,20 @@ describe('planIssueSync', () => {
   it('notifies a tag that only a non-marker or malformed comment mentions', () => {
     const issue = {
       ...TRACKING_ISSUE,
-      body: issueBody(FIRST.tags, SECOND),
+      body: issueBody(SECOND),
       title: SECOND.title,
       comments: [
-        'e2e@0.26.1 を確認しました',
-        '<!-- release-watch:notify {"tags":"e2e@0.26.1"} -->',
-        '<!-- release-watch:notify not json -->',
-        `前置き ${notification(['e2e@0.26.1'])}`,
-        `${notification(['e2e@0.26.1']).replace(' -->', ' --> 追記')}`,
-        `メモ\n${notification(['e2e@0.26.1'])}`,
-      ].map(fromWorkflow),
+        ...TRACKING_ISSUE.comments,
+        ...[
+          'e2e@0.26.1 を確認しました',
+          '<!-- release-watch:notify {"tags":"e2e@0.26.1"} -->',
+          '<!-- release-watch:notify not json -->',
+          '<!-- release-watch:notify null -->',
+          `前置き ${notification(['e2e@0.26.1'])}`,
+          `${notification(['e2e@0.26.1']).replace(' -->', ' --> 追記')}`,
+          `メモ\n${notification(['e2e@0.26.1'])}`,
+        ].map(fromWorkflow),
+      ],
     };
 
     expect(plan([issue], SECOND)).toEqual([
@@ -322,26 +387,13 @@ describe('planIssueSync', () => {
     });
   });
 
-  it('reads the marker only at the very start of the first line', () => {
-    const shifted = { ...TRACKING_ISSUE, body: ` ${TRACKING_ISSUE.body}` };
-
-    expect(
-      planIssueSync({ candidates: [shifted], comments: [], report: SECOND }),
-    ).toEqual([
-      {
-        kind: 'fail',
-        message:
-          '#30 の 1 行目にある管理マーカーを読めません。マーカーを直すか、docs-sync ラベルを外してから再実行してください',
-      },
-    ]);
-  });
-
-  it('reads markers written with CRLF line endings', () => {
+  it('reads notifications written with CRLF line endings', () => {
     const issue = {
       ...TRACKING_ISSUE,
-      body: issueBody(FIRST.tags, FIRST).replaceAll('\n', '\r\n'),
+      title: SECOND.title,
+      body: issueBody(SECOND).replaceAll('\n', '\r\n'),
       comments: [
-        fromWorkflow(notification(['e2e@0.26.1']).replaceAll('\n', '\r\n')),
+        fromWorkflow(notification(SECOND.tags).replaceAll('\n', '\r\n')),
       ],
     };
 
@@ -350,34 +402,48 @@ describe('planIssueSync', () => {
         kind: 'edit',
         issue: 30,
         title: SECOND.title,
-        body: issueBody(FIRST.tags, SECOND),
+        body: issueBody(SECOND),
       },
     ]);
   });
 
-  it.each([
-    '<!-- release-watch:report {"baseline":["e2e@0.26.0"] -->\n本文',
-    '<!-- release-watch:report {"tags":["e2e@0.26.0"]} -->\n本文',
-    '<!-- release-watch:report {"baseline":"e2e@0.26.0"} -->\n本文',
-    '<!-- release-watch:report\n{"baseline":[]} -->',
-    '<!-- release-watch:report {"baseline":[],"tags":[]} --> 追記\n本文',
-  ])('fails instead of editing when the marker cannot be read: %s', (body) => {
-    expect(plan([{ ...TRACKING_ISSUE, body }], SECOND)).toEqual([
+  it('keeps the body within the issue body limit however many tags the report has', () => {
+    const packages = [
+      'e2e',
+      '@e2e-dev/web',
+      '@e2e-dev/core',
+      '@e2e-dev/acp',
+      '@e2e-dev/mobile',
+    ];
+    const tags = Array.from(
+      { length: 150 },
+      (_, index) =>
+        `${packages[index % 5]}@0.${30 + Math.floor(index / 5)}.${index % 7}`,
+    );
+    const markdown = 'x'.repeat(60000);
+
+    const actions = planIssueSync({
+      candidates: [],
+      comments: [],
+      report: { tags, title: 'e2e リリース追従', markdown },
+    });
+
+    expect(actions).toEqual([
       {
-        kind: 'fail',
-        message:
-          '#30 の 1 行目にある管理マーカーを読めません。マーカーを直すか、docs-sync ラベルを外してから再実行してください',
+        kind: 'create',
+        title: 'e2e リリース追従',
+        body: `<!-- release-watch:report -->\n${markdown}`,
+        notification: notification(tags),
       },
     ]);
   });
 
   it('keeps the whole body, marker included, within the issue body limit', () => {
     const tags = ['e2e@0.26.0'];
-    const markerLength = reportMarker(tags, tags).length + 1;
     const sized = (length: number): Report => ({
       tags,
       title: 'e2e リリース追従: e2e@0.26.0',
-      markdown: 'x'.repeat(length - markerLength),
+      markdown: 'x'.repeat(length - `${REPORT_MARKER}\n`.length),
     });
 
     const atLimit = plan([], sized(ISSUE_BODY_LIMIT));

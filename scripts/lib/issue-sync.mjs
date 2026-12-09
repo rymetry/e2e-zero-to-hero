@@ -3,16 +3,20 @@
  * @typedef {{ login: string }} User
  * @typedef {{ number: number, title: string, body: string | null, user: User, pull_request?: object }} Issue
  * @typedef {{ body: string, user: User | null }} IssueComment
- * @typedef {{ kind: 'create', title: string, body: string }
+ * @typedef {{ kind: 'create', title: string, body: string, notification: string }
  *   | { kind: 'edit', issue: number, title: string, body: string }
  *   | { kind: 'comment', issue: number, body: string }
  *   | { kind: 'fail', message: string }} Action
  */
 
 export const ISSUE_BODY_LIMIT = 65536;
-const REPORT_MARKER = '<!-- release-watch:report';
-const REPORT_LINE = /^<!-- release-watch:report (.*) -->$/;
+const REPORT_MARKER = '<!-- release-watch:report -->';
 const NOTIFY_LINE = /^<!-- release-watch:notify (.*) -->$/;
+
+/** @param {string | null} text */
+function firstLine(text) {
+  return text?.split(/\r?\n/, 1)[0];
+}
 
 /**
  * @template {Issue} T
@@ -21,29 +25,21 @@ const NOTIFY_LINE = /^<!-- release-watch:notify (.*) -->$/;
  */
 export function findCandidates(issues) {
   return issues.filter(
-    (issue) => !issue.pull_request && issue.body?.startsWith(REPORT_MARKER),
+    (issue) => !issue.pull_request && firstLine(issue.body) === REPORT_MARKER,
   );
 }
 
 /**
- * @param {RegExp} pattern
  * @param {string} text
+ * @returns {string[]}
  */
-function readMarker(pattern, text) {
+function notifiedTags(text) {
   try {
-    return JSON.parse(pattern.exec(text.split(/\r?\n/, 1)[0])[1]);
+    const { tags } = JSON.parse(NOTIFY_LINE.exec(firstLine(text))[1]);
+    return Array.isArray(tags) ? tags : [];
   } catch {
-    return undefined;
+    return [];
   }
-}
-
-/**
- * @param {string[]} baseline
- * @param {Report} report
- */
-function renderBody(baseline, report) {
-  const marker = JSON.stringify({ baseline, tags: report.tags });
-  return `${REPORT_MARKER} ${marker} -->\n${report.markdown}`;
 }
 
 /** @param {string[]} tags */
@@ -69,19 +65,7 @@ export function planIssueSync({ candidates, comments, report }) {
     ];
   }
   if (report.tags.length === 0) return [];
-  const [issue] = candidates;
-  const baseline = issue
-    ? readMarker(REPORT_LINE, String(issue.body))?.baseline
-    : report.tags;
-  if (!Array.isArray(baseline)) {
-    return [
-      {
-        kind: 'fail',
-        message: `#${issue.number} の 1 行目にある管理マーカーを読めません。マーカーを直すか、docs-sync ラベルを外してから再実行してください`,
-      },
-    ];
-  }
-  const body = renderBody(baseline, report);
+  const body = `${REPORT_MARKER}\n${report.markdown}`;
   if (body.length > ISSUE_BODY_LIMIT) {
     return [
       {
@@ -90,14 +74,23 @@ export function planIssueSync({ candidates, comments, report }) {
       },
     ];
   }
-  if (!issue) return [{ kind: 'create', title: report.title, body }];
-
-  const notified = new Set(baseline);
-  for (const comment of comments) {
-    if (comment.user?.login !== issue.user.login) continue;
-    const tags = readMarker(NOTIFY_LINE, comment.body)?.tags;
-    if (Array.isArray(tags)) for (const tag of tags) notified.add(tag);
+  const [issue] = candidates;
+  if (!issue) {
+    return [
+      {
+        kind: 'create',
+        title: report.title,
+        body,
+        notification: renderNotification(report.tags),
+      },
+    ];
   }
+
+  const notified = new Set(
+    comments
+      .filter((comment) => comment.user?.login === issue.user.login)
+      .flatMap((comment) => notifiedTags(comment.body)),
+  );
   const pending = report.tags.filter((tag) => !notified.has(tag));
   /** @type {Action[]} */
   const actions = [];
