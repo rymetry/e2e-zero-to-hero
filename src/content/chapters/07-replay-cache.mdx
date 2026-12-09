@@ -168,9 +168,9 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 
 | 呼び出し | 2 回目以降のモデル呼び出し |
 | --- | --- |
-| `act` の直後にロケータやブラウザで確認 | リプレイ成功時は 0 回 |
-| `act` の直後に `agent.assert` / `agent.waitFor` で確認 | リプレイ成功時は確認分のみ |
-| `act` のみ（直後の確認なし） | 毎回ライブ実行 |
+| `act` の後にロケータやブラウザで確認 | リプレイ成功時は 0 回 |
+| `act` の後に `agent.assert` / `agent.waitFor` で確認 | リプレイ成功時は確認分のみ |
+| `act` の後に確認なし | 毎回ライブ実行 |
 | `assert` / `extract` | 既定で 1〜2 回 |
 | `waitFor` | 判定ごとに通常 1 回（応答形式の修正分は追加） |
 | `expect` / `screen` の操作 | 0 回 |
