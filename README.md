@@ -102,7 +102,7 @@ git diff --no-renames --name-status '<開始タグ>' '<終了タグ>' -- ':(glob
 - 2 件以上あれば、新しいリリースがなくても、何も編集せずに失敗します。1 件だけ残して再実行してください。
 - マーカーのない Issue は、`docs-sync` ラベルが付いていても編集しません。
 
-手元では `node scripts/release-issue.mjs <release-diff --json の出力> --dry-run` で、実行せずに計画だけを確認できます。
+手元では、`pnpm --silent release:diff -- --json --max-chars 60000 > report.json` で週次ワークフローと同じ上限のレポートを保存し、`node scripts/release-issue.mjs report.json --dry-run` に渡すと、実行せずに計画だけを確認できます。
 
 対応が完了したらロックファイルを更新します。ロックの `e2e` を進めたら、`tracking/error-codes.json` も同じタグの `docs/reference/errors.mdx` の表から作り直し、新しいコードを逆引きに足すか `notInReverseLookup` に入れるかを決めます（版がずれていると `pnpm test` が失敗します）。
 
