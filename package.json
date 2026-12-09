@@ -8,7 +8,7 @@
     "build": "astro build && pagefind --site dist",
     "preview": "wrangler dev",
     "cf:deploy": "wrangler deploy",
-    "check": "astro check && biome check .",
+    "check": "astro check && tsc -p tsconfig.solutions.json && biome check .",
     "test": "vitest run",
     "mutate": "mutator --since origin/main",
     "release:diff": "node scripts/release-diff.mjs"
@@ -24,7 +24,8 @@
     "pagefind": "^1.6.0",
     "typescript": "^6.0.3",
     "vitest": "^5",
-    "wrangler": "^4.171.0"
+    "wrangler": "^4.171.0",
+    "zod": "^4.6.7"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

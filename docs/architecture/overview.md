@@ -26,7 +26,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | Framework | Astro（SSG）+ Tailwind CSS v4 + `@astrojs/mdx` | `astro-expressive-code` を `mdx()` より前に配置し `data-theme` と連動 |
 | Search | Pagefind | `astro build && pagefind --site dist`、動的 `/* @vite-ignore */` import、`SolutionReveal` は `data-pagefind-ignore` |
 | Data | Astro Content Collections (`src/content/chapters/*.mdx`) + `solutions/<slug>/*` + `localStorage` | 解答コードは `src/` 外に隔離し `tsconfig`/`biome`/`mutator` から除外 |
-| Lint / Format | Biome + `astro check` | Biome は `.ts/.mts/.js/.mjs/.json/.jsonc/.css`（Tailwind v4 directives 対応）、`.astro` は `astro check` に責務分離 |
+| Lint / Format | Biome + `astro check` + `tsc` | Biome は `.ts/.mts/.js/.mjs/.json/.jsonc/.css`（Tailwind v4 directives 対応）、`.astro` は `astro check` に責務分離。解答例は `tsc -p tsconfig.solutions.json` で型検査 |
 | Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）とリリース追従の判定（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト。主要 3 パッケージの `devDependencies` とロックの版の一致、同梱の `docs/reference/errors.mdx` とエラー逆引きの照合も検査 |
 
 ### 層と入口
@@ -39,7 +39,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | リリース追従 CLI | `scripts/` | `scripts/release-diff.mjs`、`scripts/release-issue.mjs` | `gh` による上流 `e2e-inc/e2e` の読み出し、`tracking/release.lock.json` の読み書き、追従 Issue の作成・更新・通知を入口に閉じ込め、リリースの選別・docs ツリーの比較・レポートの整形・Issue 操作の計画は `scripts/lib/*.mjs` の純粋関数として Vitest / mutator で直接テスト可能に保つ（ビルド成果物とは独立した運用スクリプト） | なし |
 
 守り方:
-- `tsconfig.json` / `biome.json` / `mutator.config.ts` で `solutions/**` を除外し、`mutator.config.ts` で `src/lib/chapters.ts`（`astro:content` 依存）を除外する。
+- `tsconfig.json` / `biome.json` / `mutator.config.ts` で `solutions/**` を除外し（解答例の型検査は `tsconfig.solutions.json` だけが担う）、`mutator.config.ts` で `src/lib/chapters.ts`（`astro:content` 依存）を除外する。
 - `biome check .` と `astro check` を CI の必須チェック `check` で毎回実行する。
 - 静的 lint で捕まえにくい「例外以外のコンポーネント側からの `localStorage` 直呼び出し」や「`src/lib/chapter-utils.ts` への `astro:*` import 混入」は、Vitest 実行失敗および PR レビューで確認する。
 - `scripts/lib/*.mjs` は `gh`・`node:fs`・`process` を使わず、上流の読み出しは入口から関数で受け取る。GitHub への書き込みは計画（操作の一覧）として返し、入口が順に実行する。起票した Issue への通知のように番号が実行時に決まる書き込みは、起票の操作に含め、入口が作成で返った番号へ続けて投稿する。`vitest.config.ts` と `mutator.config.ts` の対象に含め、I/O の混入は PR レビューで確認する。
