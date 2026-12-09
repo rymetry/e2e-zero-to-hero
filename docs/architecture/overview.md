@@ -12,7 +12,7 @@
 - interface と抽象化は、2 つ目の実装が必要になってから作る。
 - 入れないもの（やらないこと）:
   - `@astrojs/cloudflare` による SSR ランタイム（Static Assets のみで完結させる）
-  - サイト専用リポジトリ本体への `e2e` / `@e2e-dev/web` 依存（解答例は `solutions/` に隔離して raw 読込）
+  - このリポジトリの CI での実ブラウザ E2E 実行（`e2e run` は `testing-sandbox` の CI に任せる。`e2e` 系の `devDependencies` は解答例の型検査と同梱 docs の照合にだけ使う。[ADR 0001](../adr/0001-e2e-dev-dependencies-for-static-verification.md)）
   - v1 におけるブラウザ内メモ欄・Markdown エクスポート（`ChapterNotes`）
 
 ## 構成
@@ -27,7 +27,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | Search | Pagefind | `astro build && pagefind --site dist`、動的 `/* @vite-ignore */` import、`SolutionReveal` は `data-pagefind-ignore` |
 | Data | Astro Content Collections (`src/content/chapters/*.mdx`) + `solutions/<slug>/*` + `localStorage` | 解答コードは `src/` 外に隔離し `tsconfig`/`biome`/`mutator` から除外 |
 | Lint / Format | Biome + `astro check` | Biome は `.ts/.mts/.js/.mjs/.json/.jsonc/.css`（Tailwind v4 directives 対応）、`.astro` は `astro check` に責務分離 |
-| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）とリリース追従の判定（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト |
+| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）とリリース追従の判定（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト。主要 3 パッケージの `devDependencies` とロックの版の一致、同梱の `docs/reference/errors.mdx` とエラー逆引きの照合も検査 |
 
 ### 層と入口
 
@@ -53,8 +53,9 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 
 ## 判断の記録
 
-- 2026-11-27(rymetry): Astro SSG + Tailwind CSS v4 + Pagefind + Cloudflare Workers Static Assets でサイト専用リポジトリ `rymetry/e2e-learn` を構築し、模範解答は `solutions/` へ隔離、純粋ロジックは `src/lib/` で I/O アダプタ（`chapters.ts` / `progress-store.ts` / `solutions.ts`）と分離する構成を採用した。理由: SSR 不要の高速配信、PR プレビューの自動化、`e2e` 依存なしの型安全なビルド、Vitest 5 / mutator との安定したテスト両立のため。退けた案: 既存ドキュメントリポジトリ同居型（ビルド・依存分離が複雑）、`@astrojs/cloudflare` SSR（不要なランタイム負荷）、`ChapterNotes` の v1 同梱（過剰機能）。元: `docs/plans/2026-11-27-e2e-learn-site.md`
+- 2026-11-27(rymetry): Astro SSG + Tailwind CSS v4 + Pagefind + Cloudflare Workers Static Assets でサイト専用リポジトリ `rymetry/e2e-learn` を構築し、模範解答は `solutions/` へ隔離、純粋ロジックは `src/lib/` で I/O アダプタ（`chapters.ts` / `progress-store.ts` / `solutions.ts`）と分離する構成を採用した。理由: SSR 不要の高速配信、PR プレビューの自動化、`e2e` 依存なしの型安全なビルド、Vitest 5 / mutator との安定したテスト両立のため。退けた案: 既存ドキュメントリポジトリ同居型（ビルド・依存分離が複雑）、`@astrojs/cloudflare` SSR（不要なランタイム負荷）、`ChapterNotes` の v1 同梱（過剰機能）。元: `docs/plans/2026-11-27-e2e-learn-site.md`（`e2e` 依存を入れない点は 2026-12-09 の判断で置き換え）
 - 2026-11-30(rymetry): サイト名「e2e Zero to Hero」に合わせ、リポジトリ名・Worker 名・公開 URL（`e2e-zero-to-hero.rymetry.workers.dev`）・package 名を `e2e-learn` から `e2e-zero-to-hero` へ変更した。Cloudflare 側は新しい Worker を作らず、既存の Worker を改名して Workers Builds の Git 連携を保つ（testing-sandbox と同じ手順）。ブラウザの保存キーは `e2e-zero-to-hero:*` へ変え、旧キー（`e2e-learn:progress:v1`、`e2e-learn:theme`）は読み取りだけ残して既存の読者の進捗とテーマを引き継ぐ。旧 URL へのリダイレクトは期待できない。
 - 2026-11-30(rymetry): Cloudflare Workers Builds のプレビューブランチのビルドを無効にした。理由: プレビュービルドはデプロイ用 API トークンがある環境で依存のインストールスクリプトとビルドを実行するが、2026-11-30 時点の Workers Builds の設定画面に `dependabot/*` ブランチだけを除外する設定が見当たらなかったため（testing-sandbox と同じ判断）。再開条件: `dependabot/*` を除外できることを確認したうえで、`pnpm build` と `pnpm exec wrangler preview` で有効化する。
 - 2026-12-10(rymetry): リリース差分の検出を Compare API（300 ファイル上限）から Git Trees API の blob SHA 比較へ移し、英語原本を `docs/*.mdx`・`docs/docs.json`・`docs/{ci,examples,frameworks,guides,integrations,migrate,reference,snippets}/**` のホワイトリストで追跡する。判定と整形は `scripts/lib/` の純粋関数に分け、`gh` の呼び出しは入口のスクリプトに残す。理由: 大きなリリースや翻訳ディレクトリの追加で差分を取りこぼさず、固定データで検証できるようにするため。退けた案: 翻訳ディレクトリの除外リスト（言語が増えるたびに漏れる）。
 - 2026-12-10(rymetry): 週次のリリース追従 Issue の状態は GitHub だけに置く。本文 1 行目には固定の管理マーカー（`<!-- release-watch:report -->`）だけを置き、通知したタグは通知コメント 1 行目のマーカーにだけ書く。起票時には、レポートのすべてのタグを知らせる通知コメントも投稿する。再実行のたびに実際の本文とコメントを読み、未反映の更新と、どの通知コメントにもないタグの通知だけを補う。更新先は open・`docs-sync` ラベル付き・本文 1 行目がマーカーと一致の 3 条件で Issue から選び（Pull Request は除く）、2 件以上なら新しいリリースの有無にかかわらず編集せずに失敗させる。通知済みのタグは、Issue の作成者が書いた通知コメントだけから読む。理由: 本文更新と通知の片方だけが成功した実行を再実行で収束させ、ラベルだけが付いた手動・親 Issue（#13）を書き換えず、公開リポジトリで第三者が通知マーカー付きのコメントを書いて通知を止められないようにし、本文の長さをタグの数によらず `--max-chars` で決めるため。退けた案: タイトル検索（改名で見失い、検索インデックスが遅れる）、リポジトリ内の状態ファイル（Actions からのコミットが要り、GitHub 側と食い違いうる）、本文マーカーへのタグの JSON（タグの数に比例して伸び、150 タグで 6,354 文字になり、`--max-chars 60000` のレポートと合わせて本文の上限 65536 文字を超える）。
+- 2026-12-09(rymetry): `e2e`・`@e2e-dev/web`・`@e2e-dev/core` を `tracking/release.lock.json` と同じ版で `devDependencies` に完全一致で固定し、静的検証に使う（[ADR 0001](../adr/0001-e2e-dev-dependencies-for-static-verification.md)）。検証の範囲は、解答例（`solutions/`）の型検査、同梱 docs（`node_modules/e2e/docs/`）との照合（エラーコード表、公式ドキュメントのリンクと見出しアンカー、`tracking/docs-map.json` の参照先）、依存とロックの版の一致とする。実ブラウザでの E2E 実行は `testing-sandbox` の CI に任せる。理由: 上流のリリースで解答例の型、エラーコード、リンクが壊れたことを、AI モデルのキーなしで CI が毎回検出できるようにするため。e2e 系のパッケージには `postinstall` もブラウザの自動ダウンロードもなく、ビルド環境は軽いまま保てる。退けた案: 依存を入れない（解答例の型の破壊を検出できず、エラーコードとリンクの確認が手作業になる）、一時ディレクトリで解答例を実行するハーネス（章で作る設定やモデルに依存するファイルを教材と二重に管理することになる）、`solutions/package.json` への分離（ロックファイル、CI、Dependabot の設定が二重になる）。
