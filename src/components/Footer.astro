@@ -1,4 +1,9 @@
 ---
+import { PINNED_PACKAGES, PINNED_VERSIONS } from '../lib/release-lock';
+
+const targetVersions = PINNED_PACKAGES.map(
+  (name) => `${name} ${PINNED_VERSIONS[name]}`,
+).join(' / ');
 ---
 
 <footer class="site-footer" data-pagefind-ignore>
@@ -10,6 +15,9 @@
       </a>
       <p class="footer-desc">
         e2e inc. のエージェント型 E2E テストフレームワークを、決定論ロケータから AI Agent・CI 運用まで実践的に学ぶ日本語ハンズオンサイトです。
+      </p>
+      <p class="footer-versions">
+        対象バージョン: <span class="footer-versions-list">{targetVersions}</span>
       </p>
     </div>
 
@@ -127,6 +135,18 @@
     font-size: var(--text-sm);
     line-height: 1.6;
     color: var(--text-muted);
+  }
+
+  .footer-versions {
+    margin-top: 0.75rem;
+    margin-bottom: 0;
+    font-size: var(--text-sm);
+    line-height: 1.6;
+    color: var(--text-muted);
+  }
+
+  .footer-versions-list {
+    font-family: var(--font-mono);
   }
 
   .footer-columns {

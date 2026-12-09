@@ -12,8 +12,6 @@ const chapters = defineCollection({
     summary: z.string(),
     modelRequirement: z.enum(['none', 'partial', 'optional', 'required']),
     estimatedMinutes: z.number().int(),
-    e2eVersion: z.string().default('0.25.0'),
-    webVersion: z.string().default('0.17.0'),
     prerequisites: z.array(z.string()).default([]),
     solutionFiles: z
       .array(
