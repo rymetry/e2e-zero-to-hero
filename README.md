@@ -58,7 +58,7 @@ src/
   assets/                 # 最適化対象の画像アセット（スクリーンショット等）
 solutions/                # 各章の解答例コード（src/ 外・ビルド時 raw 読込）
 tracking/                 # 上流 e2e リリース追従（release.lock.json / docs-map.json / error-codes.json）
-scripts/                  # release-diff.mjs（リリース差分レポート生成）と判定・整形の lib/
+scripts/                  # release-diff.mjs（リリース差分レポート）・release-issue.mjs（追従 Issue の更新）と判定の lib/
 public/                   # _headers / _redirects / favicon.svg / ogp.png 等の静的アセット
 docs/                     # アーキテクチャ正本（overview.md）と設計プラン
 ```
@@ -94,6 +94,15 @@ git diff --no-renames --name-status '<開始タグ>' '<終了タグ>' -- ':(glob
 ```
 
 行頭の `D`・`A`・`M` は、表の削除・追加・変更に当たります。警告の一覧に当たるのは、`docs/snippets/` 以外の `.mdx` のうち、`D` の行と、`tracking/docs-map.json` にない `A` の行です。ロックを進める前なら、`--max-chars` を付けずに `pnpm release:diff` を実行しても、すべての行を影響する章・ページ付きで確認できます。
+
+週次ワークフローは、open で `docs-sync` ラベルが付き、本文 1 行目に管理マーカー（`<!-- release-watch:report ... -->`）がある Issue を更新先にします。
+
+- 該当する Issue がなく新しいリリースがあれば、マーカー付きで起票します。
+- 1 件あれば、タイトルと本文を最新のレポートに合わせ、前回から増えたタグだけをコメントで知らせます。途中で失敗しても、次の実行で GitHub に残った本文とコメントを読み、足りない操作だけを補います。
+- 2 件以上あれば何も編集せずに失敗します。1 件だけ残して再実行してください。
+- マーカーのない Issue は、`docs-sync` ラベルが付いていても編集しません。
+
+手元では `node scripts/release-issue.mjs <release-diff --json の出力> --dry-run` で、実行せずに計画だけを確認できます。
 
 対応が完了したらロックファイルを更新します。ロックの `e2e` を進めたら、`tracking/error-codes.json` も同じタグの `docs/reference/errors.mdx` の表から作り直し、新しいコードを逆引きに足すか `notInReverseLookup` に入れるかを決めます（版がずれていると `pnpm test` が失敗します）。
 
