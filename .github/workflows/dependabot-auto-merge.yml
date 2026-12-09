@@ -18,6 +18,22 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # このジョブは書き込み権限を持つため、判定には PR 側ではなくベースブランチのスクリプトを使う。
+      - name: Checkout base scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .base
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      # 教材が追従する e2e と @e2e-dev/* の更新は、教材との差分を人が確認してからマージする。
+      - name: Detect release-tracked dependencies
+        id: release-tracked
+        run: node .base/scripts/dependabot-release-tracked.mjs
+        env:
+          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
+
       # スキルを同梱するパッケージの更新では、.agents/skills/ の写しを PR ブランチ上で直す。
       - name: Checkout PR branch
         if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
@@ -62,14 +78,14 @@ jobs:
 
       # スキル(エージェントへの指示)を変える更新は、写しの差分を人が確認してからマージする。
       - name: Approve PR
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major' && !contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
+        if: steps.metadata.outputs.update-type != 'version-update:semver-major' && !contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator') && steps.release-tracked.outputs.release-tracked != 'true'
         run: gh pr review "$PR_URL" --approve
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Enable auto-merge
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major' && !contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
+        if: steps.metadata.outputs.update-type != 'version-update:semver-major' && !contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator') && steps.release-tracked.outputs.release-tracked != 'true'
         run: gh pr merge "$PR_URL" --auto --squash
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}

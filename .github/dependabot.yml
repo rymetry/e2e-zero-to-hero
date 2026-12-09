@@ -9,3 +9,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    groups:
+      e2e:
+        patterns:
+          - e2e
+          - '@e2e-dev/*'
