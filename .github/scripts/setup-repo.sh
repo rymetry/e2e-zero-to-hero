@@ -70,7 +70,6 @@ echo "  Wiki: OFF"
 echo "  Delete branch on merge: ON"
 echo "  Auto-merge: ON"
 
-# release-watch.yml が更新先を探すラベル。ワークフローも実行のたびに用意する。
 if gh label create docs-sync --repo "$REPO" --force --color 0075ca --description "上流 e2e リリース追従" >/dev/null; then
   echo "  Label docs-sync: ready"
 else

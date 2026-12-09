@@ -1,5 +1,3 @@
-# 週 1 回、e2e-inc/e2e の新しいリリースを調べ、あれば影響する章・ページを書いた Issue を作る・更新する。
-# 更新先は open・docs-sync ラベル付き・本文 1 行目に管理マーカーのある Issue だけ（scripts/release-issue.mjs）。
 name: Release watch
 
 on:
@@ -11,7 +9,6 @@ permissions:
   contents: read
   issues: write
 
-# 定期実行と手動実行が同じ Issue を同時に書き換えないよう、実行を直列にする
 concurrency:
   group: release-watch
   cancel-in-progress: false

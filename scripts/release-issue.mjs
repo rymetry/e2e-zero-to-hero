@@ -4,7 +4,7 @@
 //   node scripts/release-issue.mjs release-diff.json             計画した操作を実行する
 //   node scripts/release-issue.mjs release-diff.json --dry-run   計画だけを表示する
 //
-// 対象リポジトリは gh の既定（GH_REPO か、カレントディレクトリの remote）。判定は scripts/lib/issue-sync.mjs にある。
+// 対象リポジトリは gh の既定（GH_REPO か、カレントディレクトリの remote）。
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';

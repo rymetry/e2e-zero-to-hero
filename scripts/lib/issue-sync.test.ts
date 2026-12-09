@@ -55,18 +55,17 @@ function plan(issues: FakeIssue[], current: Report) {
   });
 }
 
-// GitHub に対する操作を順に反映する。failing の種類に着いたら、その操作が失敗したものとして止まる。
 function apply(
   issues: FakeIssue[],
   actions: Action[],
-  failing?: Action['kind'],
+  failAtKind?: Action['kind'],
 ): FakeIssue[] {
   const next = issues.map((issue) => ({
     ...issue,
     comments: [...issue.comments],
   }));
   for (const action of actions) {
-    if (action.kind === failing) break;
+    if (action.kind === failAtKind) break;
     if (action.kind === 'create') {
       const number = Math.max(...next.map((issue) => issue.number)) + 1;
       next.push({
