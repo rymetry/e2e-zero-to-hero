@@ -8,7 +8,7 @@
 - Build: `pnpm build`（`astro build && pagefind --site dist`）
 - Preview (Workers ローカル): `pnpm preview`（`wrangler dev`）
 - Deploy (手動): `pnpm cf:deploy`（`wrangler deploy`）
-- Check (型・Astro・Biome): `pnpm check`（`astro check && biome check .`）
+- Check (型・Astro・解答例・Biome): `pnpm check`（`astro check && tsc -p tsconfig.solutions.json && biome check .`）
 - Test (Vitest 5): `pnpm test`（`vitest run`）
 - Mutation: `pnpm mutate`（`mutator --since origin/main`）
 - Release diff (上流 `e2e-inc/e2e` 差分確認): `pnpm release:diff`（ロック更新は `pnpm release:diff -- --update <tag>`）
