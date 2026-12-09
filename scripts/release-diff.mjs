@@ -6,7 +6,7 @@
 //   pnpm release:diff -- --max-chars 60000         上限を超える分のリリースノート、続いて docs の表を古い順に省略する
 //   pnpm release:diff -- --update e2e@0.26.0       lock のそのパッケージを進める
 //
-// gh CLI（認証済み）が必要。判定と整形は scripts/lib/ にある。
+// gh CLI（認証済み）が必要。
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';

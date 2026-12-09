@@ -14,7 +14,6 @@ export function isTracked(path) {
   return TRACKED_PATH.test(path);
 }
 
-// snippets/ はページに読み込まれる部品で、単独のページとしては公開されない
 /** @param {string} path */
 export function isPublicPage(path) {
   return (

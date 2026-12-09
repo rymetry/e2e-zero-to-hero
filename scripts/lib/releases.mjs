@@ -5,7 +5,6 @@
  */
 
 const STABLE_TAG = /^(.+)@(\d+)\.(\d+)\.(\d+)$/;
-// 英語原本の docs/ は e2e 本体のタグで版が進む
 const DOCS_PACKAGE = 'e2e';
 
 /** @param {string} tag */
