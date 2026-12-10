@@ -55,11 +55,11 @@ const stages = [
     href: '/chapters/09-authentication/',
   },
   {
-    range: '第 12〜14 章・付録 A',
+    range: '第 12〜15 章・付録 A',
     name: 'CI・自動探索・MCP',
     model: 'AI モデル使用（一部任意）',
     summary:
-      'HTML レポーターと CI 並列実行、e2e explore --changed-since、MCP run_code と周辺エコシステムまで網羅します。',
+      'HTML レポーターと CI 並列実行、e2e explore --changed-since、MCP run_code、外部サービス連携（services）と周辺エコシステムまで網羅します。',
     href: '/chapters/12-ci-and-reporters/',
   },
 ];
@@ -69,7 +69,7 @@ const connectionModes = [
     mode: '既定の公開 URL',
     env: '設定不要（既定）',
     target: 'https://testing-sandbox.rymetry.workers.dev/',
-    useCase: 'ローカルサーバー起動なしで即座に全章を試したいとき',
+    useCase: '第 15 章を除く各章をローカルサーバー起動なしで試したいとき',
   },
   {
     mode: '別 URL へ切替',
@@ -305,7 +305,7 @@ const connectionModes = [
       >
         github.com/rymetry/testing-sandbox
       </a>
-      ）は訪問者ごとにセッションが独立しており、画面上の Reset session ボタンや API から状態を戻せます。Todo・認証・API に加え、フォーム・UI コントロール・ファイル・iframe・ネットワーク遅延などの画面を環境変数だけで 3 通りの接続先から試せます。
+      ）は訪問者ごとにセッションが独立しており、画面上の Reset session ボタンや API から状態を戻せます。Todo・認証・API に加え、フォーム・UI コントロール・ファイル・iframe・ネットワーク遅延などの画面を環境変数だけで 3 通りの接続先から試せます。第 15 章の実習にはローカルの Testing Sandbox が必要です。
     </p>
 
     <div class="table-scroll">

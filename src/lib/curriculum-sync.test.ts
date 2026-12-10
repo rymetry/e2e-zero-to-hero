@@ -72,3 +72,23 @@ describe('PART_2_PREVIEW', () => {
     }
   });
 });
+
+describe('connection guidance', () => {
+  const LOCAL_SANDBOX_NOTICE =
+    '第 15 章の実習にはローカルの Testing Sandbox が必要です。';
+
+  it.each([
+    'src/content/chapters/setup.mdx',
+    'src/pages/index.astro',
+    'README.md',
+  ])(
+    'tells readers of %s that chapter 15 needs the local Testing Sandbox',
+    (path) => {
+      const text = readFileSync(
+        new URL(`../../${path}`, import.meta.url),
+        'utf8',
+      );
+      expect(text).toContain(LOCAL_SANDBOX_NOTICE);
+    },
+  );
+});

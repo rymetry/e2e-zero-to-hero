@@ -72,9 +72,11 @@ export default defineConfig({
 
 | 接続モード | 実行時の指定例 | 用途 |
 | --- | --- | --- |
-| 公開練習用アプリ（既定） | `npx e2e run` | 準備ゼロですぐに全章を実行したいとき |
+| 公開練習用アプリ（既定） | `npx e2e run` | 第 15 章を除く各章を準備ゼロで実行したいとき |
 | 任意の URL へ接続 | `APP_URL=http://localhost:3000 npx e2e run` | 起動済みローカルサーバーや検証環境へ向けたいとき |
 | ローカルアプリを自動起動 | `APP_DIR=../testing-sandbox npx e2e run` | e2e からローカルの Testing Sandbox 起動と終了をまとめて管理したいとき |
+
+第 15 章の実習にはローカルの Testing Sandbox が必要です。ほかの章は公開練習用アプリのままで進められます。
 
 `APP_DIR` を使う場合は、`my-e2e-hands-on/` にいるまま隣のディレクトリへ Testing Sandbox を clone し、依存を入れておきます（入れていないと起動できず `APP_UNREACHABLE` になります）。Testing Sandbox 自体の起動には **Node.js 24.8 以上**が必要です（Node.js 22 では公開練習用アプリか `APP_URL` を使ってください）。
 

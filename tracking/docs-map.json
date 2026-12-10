@@ -95,6 +95,7 @@
       "docs/reference/screen.mdx",
       "docs/reference/expect.mdx",
       "docs/reference/request.mdx",
+      "docs/services.mdx",
       "docs/reference/agent.mdx",
       "docs/reference/cli.mdx",
       "docs/reference/reporters.mdx",

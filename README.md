@@ -3,8 +3,8 @@
 **e2e inc.** が提供するエージェント型 E2E テストフレームワーク `e2e` をゼロから実務レベルまで学べる日本語ハンズオンサイト（`rymetry/e2e-zero-to-hero`）。
 
 - **対象バージョン**: `e2e@0.26.1` / `@e2e-dev/web@0.17.2` / `@e2e-dev/core@0.26.1`
-- **練習用アプリ**: Testing Sandbox（公開 URL: `https://testing-sandbox.rymetry.workers.dev/` / リポジトリ: `https://github.com/rymetry/testing-sandbox`）に対して手元からすぐテストを実行可能
-- **構成**: 環境セットアップ + Part 1（第 00〜14 章）+ 付録 A、エラーコード逆引き、リファレンス。Part 2（モバイル、第 15〜17 章）は準備中
+- **練習用アプリ**: Testing Sandbox（公開 URL: `https://testing-sandbox.rymetry.workers.dev/` / リポジトリ: `https://github.com/rymetry/testing-sandbox`）に対して手元からすぐテストを実行可能。第 15 章の実習にはローカルの Testing Sandbox が必要です。
+- **構成**: 環境セットアップ + Part 1（第 00〜15 章）+ 付録 A、エラーコード逆引き、リファレンス。Part 2（モバイル、第 17〜19 章）は準備中
 
 ## 技術スタック
 
@@ -49,7 +49,7 @@ pnpm release:diff
 ```text
 src/
   content.config.ts       # Astro Content Collections（chapters スキーマ）
-  content/chapters/       # 各章の MDX 本文（setup / 00〜14 / a1）
+  content/chapters/       # 各章の MDX 本文（setup / 00〜15 / a1）
   lib/                    # 純粋ロジック・エラーコード逆引きデータ・I/O 境界アダプタ（chapters / errors / progress-store / solutions 等）
   layouts/                # BaseLayout / ChapterLayout
   components/             # Header / Footer / HeroStage / SolutionReveal / SearchModal 等
