@@ -251,7 +251,7 @@ npx e2e run --config e2e.services.config.ts
 **観察ポイント**
 
 - 最初に `service "email" ready`、次に `target "web" command at http://127.0.0.1:<ポート>/ ready` と出ます。service が先に起動し、preview は 3000 番とは別のポートで起動しています。
-- `createInbox` は service の中では普通の関数ですが、テストからは非同期の関数になるので `await` します。テストが呼ぶと、service を起動したランナーのプロセスで元の関数が動き、結果のコピーが返ってきます。`await` を忘れると `inbox` は `Promise` のままなので、`inbox.address` が型エラーになります。
+- `createInbox` は service の中では普通の関数ですが、テストからは非同期の関数になるので `await` します。テストが呼ぶと、service を起動したランナーのプロセスで元の関数が動き、結果のコピーが返ってきます。`await` を忘れると `inbox` は `Promise` のままです。エディタでは `inbox.address` が型エラーになります。ランナーは型を検査しないので、そのまま実行すると `fill` に `undefined` が渡って失敗します。
 - 確認コードは画面に出ません。テストは、バックエンドが受信サービスへ送った本文から `code` を読んで入力しています。
 - 既定の config で `npx e2e list` を実行しても、`tests-services/` のテストは一覧に出ません。`npx e2e list --config e2e.services.config.ts` では、このテストだけが出ます。
 
@@ -331,7 +331,8 @@ service "classValue" yielded an instance of Inbox at inbox, which loses its clas
 
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
-| `Email service is not configured` が出る | メール API の URL を渡していない Testing Sandbox（公開練習用アプリなど）に向けて走った | テストを `tests-services/` に置き、`--config e2e.services.config.ts` を付けて走らせる |
+| `Cannot read properties of undefined (reading 'createInbox')` | テストを `tests/` に置き、`services` のない既定の config で走らせた | テストを `tests-services/` に置き、`--config e2e.services.config.ts` を付けて走らせる |
+| 送信後の `toHaveText` が `ASSERTION_FAILED`。trace の画面に `Email service is not configured`、ログに `POST /api/practice/email/send 503` | アプリに `EMAIL_API_URL` が届いていない（`env` の関数で返していない、`reuseExisting` で 3000 番の開発サーバーを再利用した） | `env` の関数で `EMAIL_API_URL: services.email.url` を返し、ポート `0` の `app.url` で専用の preview を起動する |
 | `APP_UNREACHABLE`。ログに `Could not read file: …/dist/worker/wrangler.json` | Testing Sandbox をビルドしていない | `npm --prefix ../testing-sandbox run build` を実行する |
 | `INVALID_CONFIG`（`reuseExisting cannot find an app already running on a free port`） | ポート `0` の `app.url` に `reuseExisting` を足した | `reuseExisting` を外す |
 | `APP_ALREADY_RUNNING` | `app.url` のポートを、開発サーバーが動いている 3000 番に固定した | ポート `0` の `app.url` に戻す |
@@ -339,8 +340,8 @@ service "classValue" yielded an instance of Inbox at inbox, which loses its clas
 | `SERVICE_START_FAILED` | `start` が yield の前に例外を投げた、yield せずに終わった、または `startupTimeout` 内に yield しなかった | メッセージの原因（ポートの衝突など）を直す。起動が遅い依存なら `startupTimeout` を延ばす |
 | テストは通ったのに `SERVICE_STOP_FAILED (cleanup)` で終了コード 3 | `yield` の後の後始末が例外を投げた、または `shutdownTimeout` 内に終わらなかった | 後始末のエラーを直す。止めるのに時間がかかる依存なら `shutdownTimeout` を延ばす |
 | ほかのテストのメールを読んでしまう | service は全ワーカーで共有されるのに、宛先を固定した | `createInbox()` でテストごとに一意の宛先を払い出す |
-| `Property 'address' does not exist on type 'Promise<…>'` | service の関数を `await` せずに呼んだ | `await services.email.createInbox()` のように `await` する |
-| `'services.email' is of type 'unknown'` | config の型を渡していない `test` を使った | `base.extend<{}, {}, typeof config>({})` で作った `test` を import する |
+| エディタで `Property 'address' does not exist on type 'Promise<…>'`。実行すると `locator.fill: value: expected string, got undefined` | service の関数を `await` せずに呼んだ | `await services.email.createInbox()` のように `await` する |
+| エディタで `'services.email' is of type 'unknown'` | config の型を渡していない `test` を使った | `base.extend<{}, {}, typeof config>({})` で作った `test` を import する |
 
 ## まとめ
 
