@@ -28,14 +28,21 @@ const OFFICIAL_DOCS_URL = /https:\/\/e2e\.com\/docs[\w\-.~/?#@!$&*+,;=%:'()]*/g;
 // コンポーネントの id は DOM に出るとは限らない（VideoCard は動画 ID に使う）ので、HTML 要素の id だけを数える。
 const HTML_ELEMENT_ID = /<[a-z][^>]*?\sid="([^"]+)"/g;
 const REFERENCE_SECTION = '## 参考ドキュメント';
+// URL の直前の記号と、その URL を終える記号。囲みのない Markdown のリンク先は、対にならない `)` で終わる（CommonMark の規則）。
+const CLOSING_DELIMITERS = new Map([
+  ["'", "'"],
+  ['"', '"'],
+  ['<', '>'],
+]);
 
 export function officialDocsUrls(source: string): string[] {
   const urls = [...source.matchAll(OFFICIAL_DOCS_URL)].map(
-    ({ 0: url, index }) =>
-      // `'` で囲んだ文字列の URL は閉じる `'` で終わる。それ以外は Markdown のリンク先と同じく、対にならない `)` で終わる。
-      source[index - 1] === "'"
-        ? url.split("'")[0]
-        : beforeUnmatchedClosingParen(url),
+    ({ 0: url, index }) => {
+      const closing = CLOSING_DELIMITERS.get(source[index - 1]);
+      return closing === undefined
+        ? beforeUnmatchedClosingParen(url)
+        : url.split(closing)[0];
+    },
   );
   return [...new Set(urls)];
 }

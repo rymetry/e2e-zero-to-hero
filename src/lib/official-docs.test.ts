@@ -95,13 +95,15 @@ describe('officialDocsUrls', () => {
     ]);
   });
 
-  it('keeps the parentheses and apostrophes inside a URL, up to the parenthesis or quote that closes it', () => {
+  it('keeps the parentheses and apostrophes inside a URL, up to the quote, angle bracket or unmatched parenthesis that closes it', () => {
     const source = [
       '[探索](https://e2e.com/docs/explore?q=run(test)#does-not-exist)',
       '[入れ子](https://e2e.com/docs/explore?q=f((a))#nested)',
       "[探索](https://e2e.com/docs/explore?q=it's#does-not-exist)",
       '(see https://e2e.com/docs/cache)',
       "link('https://e2e.com/docs/ci')",
+      '<a href="https://e2e.com/docs/explore?q=run)#in-quotes">探索</a>',
+      '[探索](<https://e2e.com/docs/explore?q=run)#in-angle-brackets>)',
     ].join('\n');
 
     expect(officialDocsUrls(source)).toEqual([
@@ -110,6 +112,8 @@ describe('officialDocsUrls', () => {
       "https://e2e.com/docs/explore?q=it's#does-not-exist",
       'https://e2e.com/docs/cache',
       'https://e2e.com/docs/ci',
+      'https://e2e.com/docs/explore?q=run)#in-quotes',
+      'https://e2e.com/docs/explore?q=run)#in-angle-brackets',
     ]);
   });
 
