@@ -35,7 +35,7 @@ export const test = base.extend<{ seed: void }, { apiToken: string }>({
   ],
   seed: [
     async ({ app, screen, browser, request }, use) => {
-      // 準備をステップにまとめる。use() はステップの外で呼ぶ（中で呼ぶと STEP_NOT_AWAITED）
+      // base.step は test.step と同じ。準備をステップにまとめ、use() はステップの外で呼ぶ（中で呼ぶと STEP_NOT_AWAITED）
       await base.step('Reset the todos', async () => {
         // sid cookie はページが最初に API を呼んだ後に付くので、一覧の表示を待ってから読む
         await app.open('/todos');

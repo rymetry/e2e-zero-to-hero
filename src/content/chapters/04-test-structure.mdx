@@ -72,7 +72,7 @@ npx e2e run tests/04-test-structure/structure.e2e.ts
 - `describe('todos page', ...)` でまとめると、テスト名が `todos page > starts empty` のように階層になります。
 - `beforeEach` は各テストの**前に毎回**動きます。2 つのテストから `app.open('/todos')` が消えました。
 - `afterEach` は各テストの**後に毎回**、失敗しても動きます。`app.screenshot('after')` の画像は `.e2e/results/<テスト>/attempt-1/screenshots/001-after.png` に残り、`trace.md` からリンクされます。
-- `beforeAll` / `afterAll` はスイートの開始・終了ごとに 1 回動き、**worker スコープのフィクスチャ**（組み込みの `platform` と、後述の自作 worker フィクスチャ）を受け取れます。Web ターゲットでは `app`・`screen`・`browser` はテストごとに作り直される test スコープなので、`beforeAll` で受け取ろうとすると `COLLECTION_ERROR` になります。UI の準備は `beforeEach` に置きます（モバイルターゲットでは `device` / `app` / `screen` も worker スコープです）。
+- `beforeAll` / `afterAll` はスイートの開始・終了ごとに 1 回動き、**worker スコープのフィクスチャ**（組み込みの `platform` と、後述の自作 worker フィクスチャ）を受け取れます。Web ターゲットでは `app`・`screen`・`browser` はテストごとに作り直されるテストスコープなので、`beforeAll` で受け取ろうとすると `COLLECTION_ERROR` になります。UI の準備は `beforeEach` に置きます（モバイルターゲットでは `device` / `app` / `screen` も worker スコープです）。
 - `console.log` の出力は `stdout | |web| ファイル > テスト名` という見出しの下に出ます。
 
 `import` の行を見てください。`describe` や `beforeEach` も `@e2e-dev/web` から借りています。`e2e` からも借りられますが、`browser` フィクスチャを型付きで使うには `@e2e-dev/web` の方が要ります。
@@ -359,9 +359,9 @@ npx e2e run tests/04-test-structure/fixtures.e2e.ts
 3. **厳格な分割代入（Strict destructuring）**: e2e は関数のソースコードから第 1 引数の分割代入を読み取って「どのフィクスチャが必要か」を判定します。そのため `async (fixtures) => {}`、`async (_, use) => {}`、レスト構文 `async ({ app, ...rest }) => {}` はファイル収集時に **`COLLECTION_ERROR`** になります。他のフィクスチャを 1 つも使わない定義は `async ({}, use) => {}` と空の分割代入で書きます。
 4. **同一 `extend()` 内の相互参照**: `firstSeeded` が同じ `extend()` 内の `seeded` を参照しているように、同じ `test.extend()` で並べたフィクスチャ同士を順序を問わず参照できます（依存順にセットアップされ、逆順に後片付けされます）。
 5. **worker スコープの分離**: `{ scope: 'worker' }` のフィクスチャはワーカー×ターゲットごとに 1 回だけ準備され、ワーカー終了時に後片付けされます。`beforeAll` / `afterAll` からも受け取れます。テストスコープのフィクスチャ（Web の `app` / `screen` / `browser` など）を worker フィクスチャや `beforeAll` で参照すると `COLLECTION_ERROR` になります。また、worker フィクスチャはテストファイル本体ではなく `fixtures.ts` のような共有モジュールに定義してください。
-6. **既存フィクスチャの拡張**: `app` や `browser` など既存のフィクスチャ名で上書き定義すると、既存の前後をラップできます。ただし**元の `scope` や `auto` は引き継がれません**（オプションを省くと非 auto の test フィクスチャになります）。worker スコープのまま拡張したい場合は `{ scope: 'worker' }` を明示してください。
+6. **既存フィクスチャの拡張**: `app` や `browser` など既存のフィクスチャ名で上書き定義すると、既存の前後をラップできます。ただし**元の `scope` や `auto` は引き継がれません**（オプションを省くと、auto でないテストスコープのフィクスチャになります）。worker スコープのまま拡張したい場合は `{ scope: 'worker' }` を明示してください。
 7. **フィクスチャの中のステップ**: 上の Steps では、`seeded` の準備が `in beforeEach` の付いた "Seed three todos"、片付けが `in afterEach` の付いた "Tear down the seeded todos" のステップとして、テスト本体の操作（10・11）の前後に並びます。準備と片付けは別々のステップにし、`use()` はステップの外で呼びます。テストスコープのフィクスチャで `use()` をステップの中に入れると、`use()` の間ステップが終わらないので、テストは `STEP_NOT_AWAITED` で失敗します。
-8. **レポートに残らないステップ**: `beforeAll` の `"Log the worker label"` は、`using worker fixture: …` の出力は出ますが、`trace.md` にも `report.json` にもありません。`beforeAll` / `afterAll` と worker フィクスチャの中の `test.step` は、関数は実行されてもレポートにステップが残りません。
+8. **レポートに残らないステップ**: `beforeAll` の "Log the worker label" は、`using worker fixture: …` の出力は出ますが、`trace.md` にも `report.json` にもありません。`beforeAll` / `afterAll` と worker フィクスチャの中の `test.step` は、関数は実行されてもレポートにステップが残りません。
 
 観察ポイント 7 の誤った書き方と、そのときのエラーです。
 
@@ -475,9 +475,9 @@ set up accountReport for admin on web
 
 - `adminTest` で上書きしたのは `accountName` だけですが、それに直接依存する `accountLabel` と、`accountLabel` を通して間接に依存する `accountReport` も、admin 用に別に準備されました。同じワーカーの中で、`memberTest` と `adminTest` のテストは、それぞれのチェーンの `accountName` から作った値を受け取ります。
 - 3 つ目の `reuses the member label` では `set up` の行が出ません。同じチェーン（`memberTest`）のテストは、最初に準備したインスタンスを使い回します。
-- 上書きにも `{ scope: 'worker' }` を付けています。付けないと test フィクスチャになり、それに依存する worker フィクスチャ（`accountLabel`）が test フィクスチャを参照することになるので、`COLLECTION_ERROR` になります。
+- 上書きにも `{ scope: 'worker' }` を付けています。付けないとテストスコープのフィクスチャになります。worker フィクスチャ（`accountLabel`）はテストスコープのフィクスチャに依存できないので、`COLLECTION_ERROR` になります。
 
-`memberTest` を作るときの `base.extend<{}, AccountWorker, typeof config>` の第 3 型引数は、config の型です。config に書いたターゲットから組み込みフィクスチャの型を付けるので、`platform` が `string` ではなく `'web'` 型になります。Web とモバイルのようにエンジンの違うターゲットを並べた config で、ターゲットごとのフィクスチャを型付きで使うときに必要になります。
+`memberTest` を作るときの `base.extend<{}, AccountWorker, typeof config>` の第 3 型引数は、config の型です。`accounts.ts` の `import type config from '../../e2e.config.ts'` は、config を型としてだけ読み込みます。`typeof config` は、その config の値から型を取り出す書き方です。config に書いたターゲットから組み込みフィクスチャの型を付けるので、`platform` が `string` ではなく `'web'` 型になります。Web とモバイルのようにエンジンの違うターゲットを並べた config で、ターゲットごとのフィクスチャを型付きで使うときに必要になります。
 
 `typeof config` でターゲットの型を取り出すには、`e2e.config.ts` を `defineConfig({ ... })`（環境セットアップで書いた形）か `{ ... } as const satisfies E2EConfig` で書きます。`const config: E2EConfig = { ... }` のように型注釈を付けると、ターゲットの型が失われ、`typeof config` を渡した行がエディタで次の型エラーになります。
 
@@ -525,7 +525,7 @@ npx e2e run tests/04-test-structure
 | --- | --- | --- |
 | `COLLECTION_ERROR`（分割代入エラー） | `async (fixtures) => {}`、`(_, use)`、`{ app, ...rest }` と書いた | 必ず分割代入で書く。引数不要なら `async ({}, use) => {}` |
 | `COLLECTION_ERROR`（`describe` の本体） | `describe(..., async () => {})` と書いた | `describe` の本体は同期。`async` を外す |
-| `COLLECTION_ERROR`（`beforeAll` や worker フィクスチャ） | Web で test スコープの `app` / `screen` / `browser` を `beforeAll` に書いた | UI 準備は `beforeEach` か test フィクスチャに移す |
+| `COLLECTION_ERROR`（`beforeAll` や worker フィクスチャ） | Web でテストスコープの `app` / `screen` / `browser` を `beforeAll` に書いた | UI 準備は `beforeEach` かテストスコープのフィクスチャに移す |
 | `COLLECTION_ERROR`（未知のオプションキー `requires`） | 旧バージョンの `{ requires: ['browser'] }` を書いた | `{ platforms: ['web'] }` に書き換える |
 | 自作フィクスチャが動かない | テストの引数で分割代入しておらず、`auto: true` も付いていない | テスト引数に書くか、`[fn, { auto: true }]` にする |
 | `TEST_SETUP_FAILED`: `use` が呼ばれていない | フィクスチャ関数が `await use(...)` を通らずに終わった | 必ず 1 回だけ `await use(...)` を呼ぶ |
@@ -533,7 +533,7 @@ npx e2e run tests/04-test-structure
 | `STEP_NOT_AWAITED`（フィクスチャ） | テストスコープのフィクスチャで、`use()` を `test.step` の中で呼んだ | 準備と片付けを別々のステップにし、`use()` はステップの外で呼ぶ |
 | `beforeAll` の `test.step` がレポートに無い | `beforeAll` / `afterAll` と worker フィクスチャのステップは、関数は動くがレポートに残らない | 仕様どおり。レポートで見たい手順は `beforeEach` かテストスコープのフィクスチャに置く |
 | worker フィクスチャの準備が 1 ワーカーで何度も動く | 依存先のフィクスチャを上書きした `test` ごとに、別のインスタンスが準備される | 仕様どおり。共有したいなら、同じ `test` から使うか、上書きした値に依存させない |
-| 上書きした worker フィクスチャに依存する側が `COLLECTION_ERROR` | 上書きに `{ scope: 'worker' }` を付けず、test フィクスチャになった | 上書きにも `{ scope: 'worker' }` を付ける |
+| 上書きした worker フィクスチャに依存する側が `COLLECTION_ERROR` | 上書きに `{ scope: 'worker' }` を付けず、テストスコープのフィクスチャになった | 上書きにも `{ scope: 'worker' }` を付ける |
 | `typeof config` を渡した行が型エラー | config を `const config: E2EConfig = ...` と型注釈付きで書いた | `defineConfig({ ... })` か `as const satisfies E2EConfig` で書く |
 | `serial` の 2 つ目以降が `skipped` | 前のメンバーが失敗した | 最初の失敗を直す。再試行はグループ単位 |
 
