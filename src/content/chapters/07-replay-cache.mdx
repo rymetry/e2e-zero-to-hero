@@ -153,14 +153,23 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 | `wrong-context` | 記録時と違うページで始まった |
 | `target-not-found` / `target-ambiguous` | 記録した部品が見つからない / 複数ある |
 | `end-mismatch` | 操作後の画面が記録時と違う |
-| `gap` / `truncated` | 毎回変化する画面読み取り値や mutating ツールを含む、または操作数・サイズ上限に達した |
+| `gap` | 安全にリプレイできない操作を含む（変更を伴うプロジェクトツールの呼び出し、画面から読んだ値・現在の日付から求めた値・スクリーンショットから読んだ値の入力） |
+| `truncated` | 記録が上限に達した（1 ステップで 50 を超える操作、4,096 文字を超える文字列や登録済みの秘密の値そのものの入力、使える説明が無い部品の操作） |
+
+`truncated` の記録はリプレイされないので、ステップを変えるまで毎回ライブで実行されます（`result.cache` は `missed truncated`）。気付けるように、既定のレポーターはそのステップの行の末尾に `not replayed: truncated` を毎回出します。次の行は公式の Caching ガイドの例です。
+
+```text
+   ✓ adds a note > agent.act "Add a note to the first row" 9.41s · 3 model calls · not replayed: truncated
+```
+
+直すには、ゴールを小さなステップに分けるか、秘密の値を `Secret` のハンドルで渡します（[第 09 章](/chapters/09-authentication/)）。ほかの理由で記録が使われなかったときは、この行には出ません。実行の最後の `Cache` の行と `trace.md` で確かめます。
 
 アプリが変わってリプレイできなくなると、毎回モデルが引き継いで費用がかかります。気付かずに放置しないために、CI では `--strict-cache`（または `e2e.config.ts` の `cache: { strict: true }`）を付けて **`REPLAY_STALE`**（終了コード 2、リトライなし）で失敗させる運用があります（[第 12 章](/chapters/12-ci-and-reporters/)）。
 
 `--strict-cache` には次の重要な挙動があります。
 
 - **既存の記録がリプレイできなくなった場合**（UI の変化、記録の破損など）: モデルを呼ばず `REPLAY_STALE` で即失敗します。またキャッシュファイルの書き込みも削除も行いません。鍵が変わったステップは未記録として扱われますが、ファイルストアに同じステップの記録が別の鍵で残っているときは `REPLAY_STALE` になります。
-- **未記録のステップ（新しく追加した、またはゴールの文や `params` を変えたステップ）、または `gap` / `truncated` な記録**: `--strict-cache` 下でも失敗させず、通常どおりライブ実行されます。新しく追加したばかりのステップやそもそもリプレイ不可能なステップで開発が止まらないための設計です。
+- **未記録のステップ（新しく追加した、またはゴールの文や `params` を変えたステップ）、または `gap` / `truncated` な記録**: `--strict-cache` 下でも失敗させず、通常どおりライブ実行されます（`truncated` の記録なら、上の `not replayed: truncated` が出ます）。新しく追加したばかりのステップやそもそもリプレイ不可能なステップで開発が止まらないための設計です。
 
 ### 4. `assert` / `waitFor` / `extract` は記録されない
 
@@ -230,7 +239,7 @@ npx e2e run tests/07-replay-cache
 
 ## 参考ドキュメント
 
-- [Caching ガイド](https://e2e.com/docs/cache): 「When a recording is written」「What must match」「Why a step was not replayed」「Commit the replay cache」「Fail on a stale recording」。
+- [Caching ガイド](https://e2e.com/docs/cache): 「When a recording is written」「What must match」「Why a step was not replayed」「Limits and gaps」「Commit the replay cache」「Fail on a stale recording」。
 - [Subscriptions ガイド](https://e2e.com/docs/subscriptions): サブスクリプション（`openai`、`github-copilot`、`opencode-console`、`spacexsi`）と CI の制約。
 - [CLI リファレンス（e2e cache）](https://e2e.com/docs/reference/cli#e2e-cache): `ls`、`stats`、`clear` の使い方。
 - オフライン参照・CLI 補足: `node_modules/e2e/docs/cache.mdx` や `npx e2e guide agent` の「The replay cache」も参照できます。
@@ -252,6 +261,7 @@ npx e2e run tests/07-replay-cache
 | --- | --- | --- |
 | 毎回 `missed no-entry` | `act` の後に確認（`expect(locator)` 等）が無い、または毎回鍵が変わる（`Date.now()` を `unique` で包んでいない等） | `expect` を置く。毎回変わる値は `unique()` |
 | 直したのに古い挙動で通る | リプレイされている | `--no-cache` で 1 回確認 |
+| 毎回 `not replayed: truncated` | 記録が上限に達した（操作が多すぎる、長い文字列や秘密の値そのものを入力した等） | ゴールを小さなステップに分ける。秘密は `Secret` で渡す |
 | `REPLAY_STALE` | `--strict-cache` 下で既存の記録がリプレイできなくなった（UI の変化など）、または同じステップの記録が別の鍵で残っている | ローカルで `read-write`（`--strict-cache` なし）で走らせて記録し直し、コミット |
 | テスト名を変えたら遅くなった | 鍵が変わって再記録 | 仕様。名前は最初に決める |
 

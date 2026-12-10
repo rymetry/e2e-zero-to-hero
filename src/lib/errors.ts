@@ -490,9 +490,10 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'TEST_TIMEOUT',
     category: 'runtime',
     symptom:
-      'テスト 1 件の総実行時間が `timeout` 上限を超え、実行中の操作が取り消されて失敗します。',
-    cause: '遅い処理や無限待機によりテスト全体の上限時間を超過しました。',
-    fix: 'トレースで滞留ステップを特定し、正当に時間のかかるテストのみ `test.setTimeout(ms)` や `test.slow()` を使います。',
+      'テスト 1 件の総実行時間が `timeout` 上限を超え、テストの状態が `timed-out` になって失敗します。そのとき実行中だったステップは打ち切られ、状態が `cancelled`、コードが `CANCELLED` になります。',
+    cause:
+      'テストの `timeout` が、テストの中の待ち（ページの表示を待つ `expect` など）より短いか、遅い処理や来ない状態を待ち続けてテスト全体の上限時間を超えました。',
+    fix: '`trace.md` の `Look at:` の行と、Steps で `CANCELLED` になったステップから、どこで待っていたかを特定します。待ちが正当なら `timeout` オプション、`test.setTimeout(ms)`、`test.slow()` で延ばし、来ない状態を待っていたなら期待を直します。',
     chapterSlug: '08-debugging',
     chapterLabel: '第 08 章 デバッグ',
   },
@@ -530,10 +531,11 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
   {
     code: 'CANCELLED',
     category: 'runtime',
-    symptom: 'MCP セッションやランナー操作がシグナル以外でキャンセルされます。',
+    symptom:
+      'テスト中のステップ、MCP セッション、ランナー操作が、シグナル以外の理由で途中で打ち切られます。テストの中では、そのステップの状態が `cancelled` になります。',
     cause:
-      'クライアント側のキャンセル、接続切断、MCP サーバー停止、または `AbortSignal` により中断されました。',
-    fix: 'MCP クライアントの接続状態やタイムアウト設定を確認し、必要に応じてセッションを開き直します。',
+      'テストが制限時間を超え、そのとき実行中だったステップ（`expect` の待機、`test.step()`、`request` の呼び出しなど）が打ち切られました。この場合、テスト自体は `TEST_TIMEOUT` で失敗します。MCP では、クライアント側のキャンセル、接続切断、サーバー停止で `open_session` が中断されました。`@e2e-dev/core` では、`AbortSignal` で中断されたか、閉じたセッションを操作しました。',
+    fix: 'テストの中で出たときは、テスト自体のエラー（`TEST_TIMEOUT` など）を先に直します。`CANCELLED` のステップは、どこで待っていたかの手がかりです。MCP では、クライアントの接続状態やタイムアウト設定を確認し、必要に応じてセッションを開き直します。',
     chapterSlug: '08-debugging',
     chapterLabel: '第 08 章 デバッグ',
   },
