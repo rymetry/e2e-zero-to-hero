@@ -82,7 +82,8 @@
     "14-coding-agents-mcp-bug-bash": [
       "docs/coding-agents.mdx",
       "docs/reference/mcp.mdx",
-      "docs/explore.mdx"
+      "docs/explore.mdx",
+      "docs/reference/cli.mdx"
     ],
     "a1-appendix-tools-and-settings": [
       "docs/tools.mdx",
