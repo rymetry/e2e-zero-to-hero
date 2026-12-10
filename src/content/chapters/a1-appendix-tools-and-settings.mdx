@@ -25,7 +25,7 @@ solutionFiles:
   - **telemetry**: CLI が何を送るか、止め方。**手を動かす**
   - **runner API**（`e2e/runner`）: CLI を通さずコードから実行・探索する仕組み。**手を動かす**
   - **decision model**（`@e2e-dev/decision`）: フル LLM の代わりに小さな判断モデルで `act` を回す仕組み。API キーが要るので**読むだけ**
-- `@e2e-dev/core`、`@e2e-dev/desktop`、`@e2e-dev/electron`、Next.js 連携、自己修復（self-healing）、ホステッド端末、メールと API エミュレータの統合ガイド、移行ガイドなど発展ドキュメントの案内。
+- `@e2e-dev/core`、`@e2e-dev/desktop`、`@e2e-dev/electron`、Next.js 連携、自己修復（self-healing）、ホステッド端末、メールと API エミュレータの連携ガイド、移行ガイドなど発展ドキュメントの案内。
 
 ## 前提
 
@@ -299,7 +299,7 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 | --- | --- | --- |
 | **`@e2e-dev/core`** | [Core ガイド](https://e2e.com/docs/core) / [Reference](https://e2e.com/docs/reference/core) | テストランナーなしで素のコード（スクレイパー、ボット、データ準備）からブラウザやモバイルを駆動したいとき。テスト内で 2 つ目のセッションを開いてチャット等を検証したいとき |
 | **`@e2e-dev/desktop`** | [Desktop ガイド](https://e2e.com/docs/desktop) | macOS ネイティブデスクトップアプリを OS アクセシビリティツリー経由でテストしたいとき（プロトタイプ・macOS 専用） |
-| **`@e2e-dev/electron`** | [Electron ガイド](https://e2e.com/docs/electron) / [Reference](https://e2e.com/docs/reference/electron) | Electron アプリをテストしたいとき。`screen`・`expect`・agent はほかのプラットフォームと同じで、複数のウィンドウ、メインプロセスでのコード実行、ダイアログ、ダウンロードは `electron` フィクスチャで扱う。実験的な機能なので、版を完全一致で固定する |
+| **`@e2e-dev/electron`** | [Electron ガイド](https://e2e.com/docs/electron) / [Reference](https://e2e.com/docs/reference/electron) | Electron アプリをテストしたいとき。`screen`・`expect`・agent はほかのプラットフォームと同じで、複数のウィンドウ、メインプロセスでのコード実行、ダイアログ、ダウンロードは `electron` フィクスチャで扱う。実験的な機能なので、`@e2e-dev/electron` の版を完全一致（`^` なし）で固定する |
 | **Next.js 連携** | [Next.js ガイド](https://e2e.com/docs/frameworks/nextjs) | `next dev` / `next start` の自動切替、`allowedDevOrigins`、App Router の `role="alert"` 対策を知りたいとき |
 | **Self-healing** | [Self-healing ガイド](https://e2e.com/docs/self-healing) | UI 変更時にリプレイからライブエージェントへハンドオフし、記録を自動修復する詳細を知りたいとき |
 | **ホステッドブラウザ・端末** | [Hosted browsers and devices](https://e2e.com/docs/integrations) | CI で自前ブラウザや端末を用意せず、Cloudflare Browser Run、Kernel、Notte（`@e2e-dev/notte`）、Expo Simulators（`@e2e-dev/eas`）、Limrun、TestMu AI、BrowserStack、E2B、Revyl（`@e2e-dev/revyl`）を使いたいとき。同じページの Lightpanda、Moli（`@e2e-dev/moli`）、smol は自分のマシンで動かすブラウザ |
