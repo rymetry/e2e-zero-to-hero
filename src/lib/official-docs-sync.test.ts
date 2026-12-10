@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type BundledDocs,
   docsFileOf,
+  importedFiles,
   officialDocsUrls,
   referenceDocsUrls,
   unresolvedDocsUrls,
@@ -40,6 +41,15 @@ const DOCS_MAP: {
   ),
 );
 
+const DOCS_MAP_ENTRIES = [
+  ...Object.entries(DOCS_MAP.chapters).map(
+    ([slug, files]) => [`chapters.${slug}`, files] as const,
+  ),
+  ...Object.entries(DOCS_MAP.pages).map(
+    ([page, files]) => [`pages.${page}`, files] as const,
+  ),
+];
+
 const CHAPTERS = readdirSync(CHAPTERS_DIR)
   .filter((file) => file.endsWith('.mdx'))
   .map((file) => ({
@@ -56,23 +66,50 @@ const SITE_SOURCES = filesUnder(SRC_DIR, /\.(astro|mdx|ts)$/)
 
 describe('tracking/docs-map.json', () => {
   it('lists only pages bundled with the locked e2e release', () => {
-    const entries = [
-      ...Object.entries(DOCS_MAP.chapters).map(
-        ([slug, files]) => [`chapters.${slug}`, files] as const,
-      ),
-      ...Object.entries(DOCS_MAP.pages).map(
-        ([page, files]) => [`pages.${page}`, files] as const,
-      ),
-    ];
     expect(DOCS.size).toBeGreaterThan(0);
-    expect(entries.length).toBeGreaterThan(0);
+    expect(DOCS_MAP_ENTRIES.length).toBeGreaterThan(0);
 
     const missing = Object.fromEntries(
-      entries
-        .map(([key, files]) => [key, files.filter((file) => !DOCS.has(file))])
-        .filter(([, files]) => files.length > 0),
+      DOCS_MAP_ENTRIES.map(([key, files]) => [
+        key,
+        files.filter((file) => !DOCS.has(file)),
+      ]).filter(([, files]) => files.length > 0),
     );
     expect(missing).toEqual({});
+  });
+
+  it('registers the snippets that each registered page imports in the same entry', () => {
+    const imported = DOCS_MAP_ENTRIES.map(([key, files]) => ({
+      key,
+      files,
+      snippets: files.flatMap((file) =>
+        importedFiles(file, DOCS.get(file) ?? ''),
+      ),
+    }));
+    expect(imported.some(({ snippets }) => snippets.length > 0)).toBe(true);
+
+    const unregistered = Object.fromEntries(
+      imported
+        .map(({ key, files, snippets }) => [
+          key,
+          [...new Set(snippets)].filter((snippet) => !files.includes(snippet)),
+        ])
+        .filter(([, snippets]) => snippets.length > 0),
+    );
+    expect(unregistered).toEqual({});
+  });
+
+  // import の書き方が変わって importedFiles が拾えなくなると、上の検査は黙って通るので、ここで落とす。
+  it('reads an import of every bundled snippet from some bundled page', () => {
+    const snippets = [...DOCS.keys()].filter((file) =>
+      file.startsWith('docs/snippets/'),
+    );
+    expect(snippets.length).toBeGreaterThan(0);
+
+    const imported = new Set(
+      [...DOCS].flatMap(([file, source]) => importedFiles(file, source)),
+    );
+    expect(snippets.filter((snippet) => !imported.has(snippet))).toEqual([]);
   });
 
   it('finds official links in the reference section of every chapter but the TypeScript basics and the setup page, which may have none', () => {
