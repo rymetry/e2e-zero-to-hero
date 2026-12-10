@@ -1,4 +1,4 @@
-// tests-services/single-use-code.e2e.ts
+// 第 15 章「自分でやってみる」の解答例。自分で書いてから見ること。
 import { expect } from 'e2e';
 import { test } from './fixtures';
 

@@ -1,4 +1,4 @@
-// tests-services/email-verification.e2e.ts
+// 第 15 章「一緒にやってみる」のテスト。
 import { expect } from 'e2e';
 import { test } from './fixtures';
 

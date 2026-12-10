@@ -57,7 +57,7 @@ describe('chapter order', () => {
 });
 
 describe('PART_2_PREVIEW', () => {
-  it('numbers each previewed chapter after the last published Part 1 chapter, once each, with a title', () => {
+  it('numbers each previewed chapter after the last published Part 1 chapter, once each in ascending order, with a title', () => {
     expect(PART_2_PREVIEW.length).toBeGreaterThan(0);
     expect(PART_1_NUMBERS.length).toBeGreaterThan(0);
     const lastPublished = Math.max(...PART_1_NUMBERS);
@@ -66,7 +66,7 @@ describe('PART_2_PREVIEW', () => {
     );
 
     expect(numbers.filter((number) => !(number > lastPublished))).toEqual([]);
-    expect(new Set(numbers).size).toBe(numbers.length);
+    expect(numbers).toEqual([...new Set(numbers)].sort((a, b) => a - b));
     for (const { title } of PART_2_PREVIEW) {
       expect(title.trim()).not.toBe('');
     }

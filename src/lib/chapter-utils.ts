@@ -23,7 +23,6 @@ export interface ChapterMeta {
 
 export type CurriculumFilter = 'all' | 'no-model' | 'uses-model' | 'incomplete';
 
-// 公開中の Part 1 の章と番号が重ならないよう、最後の章より後の番号を振る。
 export const PART_2_PREVIEW: readonly {
   chapterNumber: string;
   title: string;

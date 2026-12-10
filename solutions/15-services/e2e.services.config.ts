@@ -1,4 +1,4 @@
-// e2e.services.config.ts
+// 第 15 章「一緒にやってみる」の専用の設定。
 import { web } from '@e2e-dev/web';
 import { defineConfig } from 'e2e';
 import { email } from './services/email';

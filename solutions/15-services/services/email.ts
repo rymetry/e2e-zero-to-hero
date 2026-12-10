@@ -1,4 +1,4 @@
-// services/email.ts
+// 第 15 章「一緒にやってみる」のメール API の代わりになる service。
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';

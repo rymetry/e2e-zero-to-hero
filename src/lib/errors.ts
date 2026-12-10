@@ -85,7 +85,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'SERVICE_START_FAILED',
     category: 'setup',
     symptom:
-      'テストが始まる前に `service "<名前>" failed to start: <原因>` と表示され、終了コード 3 で止まります。',
+      'テストが始まる前に `service "<名前>"` で始まるエラー（`failed to start: <原因>`、`finished without yielding`、`didn\'t yield within <秒数> seconds` など）が表示され、終了コード 3 で止まります。',
     cause:
       'service の `start` が例外を投げた、yield せずに終わった、非同期ジェネレータではない、または `startupTimeout`（既定 60 秒）以内に yield しませんでした。起動済みの service は止められます。',
     fix: 'メッセージの原因（ポートの衝突など）を直します。起動に時間がかかる依存なら `defineService` の `startupTimeout` を延ばし、`start` に渡る `signal` を起動と待ちの処理に渡します。',
@@ -607,7 +607,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'SERVICE_STOP_FAILED',
     category: 'runtime',
     symptom:
-      'テストは通ったのに、最後に `SERVICE_STOP_FAILED (cleanup)` と `service "<名前>" failed to stop: <原因>` が表示され、終了コード 3 で終わります。',
+      'テストは通ったのに、最後に `SERVICE_STOP_FAILED (cleanup)` と、`service "<名前>"` で始まるエラー（`failed to stop: <原因>`、`didn\'t stop within <秒数> seconds` など）が表示され、終了コード 3 で終わります。',
     cause:
       'service の `yield` の後の後始末が例外を投げた、2 回目の yield をした、または `shutdownTimeout`（既定 10 秒）以内に終わりませんでした。',
     fix: '後始末の処理のエラーを直します。止めるのに時間がかかる依存なら `defineService` の `shutdownTimeout` を延ばします。',
