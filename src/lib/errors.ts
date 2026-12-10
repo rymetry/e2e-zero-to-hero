@@ -481,8 +481,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     symptom:
       'テスト本体やフックの終了時に未待機ステップの検出エラーで失敗します。',
     cause:
-      '`locator.tap()` や `screen.getByRole(...).tap()`、`expect.poll()`、`toPass()` などの非同期呼び出しに `await` を付け忘れています。',
-    fix: 'エラー行に示された呼び出しへ `await` を追加し、すべてのステップが完了してからテストを抜けるようにします。',
+      '`locator.tap()` や `screen.getByRole(...).tap()`、`test.step()`、`expect.poll()`、`toPass()` などの非同期呼び出しに `await` を付け忘れています。テストスコープのフィクスチャで `use()` を `test.step()` の中で呼んだ場合も、ステップが終わらないうちに準備が戻るため、このエラーになります。',
+    fix: 'エラー行に示された呼び出しへ `await` を追加し、すべてのステップが完了してからテストを抜けるようにします。フィクスチャでは準備と片付けを別々のステップにし、`use()` はステップの外で呼びます。',
     chapterSlug: '08-debugging',
     chapterLabel: '第 08 章 デバッグ',
   },
