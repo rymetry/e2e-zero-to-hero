@@ -21,7 +21,8 @@
       "docs/reference/app.mdx",
       "docs/web.mdx",
       "docs/reference/web.mdx",
-      "docs/reference/config.mdx"
+      "docs/reference/config.mdx",
+      "docs/reference/test.mdx"
     ],
     "06-agent-steps": [
       "docs/models.mdx",

@@ -3,22 +3,30 @@ chapterNumber: "05"
 order: 5
 part: "part-1"
 title: "app と browser"
-summary: "app フィクスチャのライフサイクル操作、browser フィクスチャの evaluate・URL フィルタ付き cookies()・ビューポート・ダークモード・route モック・waitForResponse、および web() と app ターゲット設定を学びます。"
+summary: "app フィクスチャのライフサイクル操作、browser フィクスチャの evaluate・URL フィルタ付き cookies()・ビューポート・ダークモード・route モック・waitForResponse と waitForRequest・clock による時刻とタイマーの操作・name と version、web() と app ターゲット設定、推論された型を保つ設定の書き方を学びます。"
 modelRequirement: "none"
-estimatedMinutes: 25
+estimatedMinutes: 35
 prerequisites:
   - "第 04 章を終えていること"
 solutionFiles:
   - filename: "mock-me.e2e.ts"
     lang: "ts"
     sourcePath: "05-app-and-browser/mock-me.e2e.ts"
+  - filename: "add-request.e2e.ts"
+    lang: "ts"
+    sourcePath: "05-app-and-browser/add-request.e2e.ts"
+  - filename: "e2e.phone.config.ts"
+    lang: "ts"
+    sourcePath: "05-app-and-browser/e2e.phone.config.ts"
 ---
 
 ## この章で分かること
 
 - `app` フィクスチャ: ページを開く、戻る、ページを開き直す、状態を消す、スクリーンショットを撮る操作。
-- `browser` フィクスチャ: ページから値を読む、URL 指定で絞り込める `cookies()`、ビューポートとダークモード、API のモックとレスポンス待ち、ネイティブダイアログ・別タブ・iframe の操作。
-- config の `web()` オプションと、アプリを「どこで動かすか」（公開 URL / `APP_URL` / `APP_DIR`）の切り替え。
+- `browser` フィクスチャ: ページから値を読む、URL 指定で絞り込める `cookies()`、ビューポートとダークモード、API のモック、リクエストとレスポンスの待ち方、ネイティブダイアログ・別タブ・iframe の操作。
+- `browser.clock`: ページの時刻を決め、タイマーをテストの指示で進める方法。
+- config の `web()` オプション、`browser.name` と `browser.version`、アプリを「どこで動かすか」（公開 URL / `APP_URL` / `APP_DIR`）の切り替え。
+- 推論された型を保つ設定の書き方（`defineConfig` と `as const satisfies E2EConfig`）。
 
 ## 前提
 
@@ -148,7 +156,7 @@ test('viewport and media emulation', async ({ app, browser }) => {
 
 また、オフライン時の挙動をテストしたい場合は `await browser.setNetwork('offline')` / `await browser.setNetwork('online')` で全タブのネットワークを切り替えられます。
 
-### 5. `browser`: API をモックする、レスポンスを待つ
+### 5. `browser`: API をモックする、通信を待つ
 
 ```ts
 test('mock an API with route', async ({ app, browser, screen }) => {
@@ -177,14 +185,32 @@ test('wait for a response', async ({ app, browser, screen }) => {
   expect(response.status).toBe(201);
   const body = await response.json();
   expect(body).toMatchObject({ title: 'Watched', done: false });
+  // response.request は、このレスポンスに対応するリクエスト
+  expect(response.request.method).toBe('POST');
+  expect(JSON.parse(response.request.postData ?? '{}')).toEqual({ title: 'Watched' });
+});
+
+test('wait for a request', async ({ app, browser, screen }) => {
+  await app.open('/todos');
+  await screen.getByLabel('New todo').fill('Sent by the page');
+  const [request] = await Promise.all([
+    browser.waitForRequest(
+      (request) => request.method === 'POST' && new URL(request.url).pathname === '/api/todos',
+    ),
+    screen.getByRole('button', 'Add').tap(),
+  ]);
+  expect(request.headers['content-type']).toContain('application/json');
+  expect(JSON.parse(request.postData ?? '{}')).toEqual({ title: 'Sent by the page' });
 });
 ```
 
 **観察ポイント**
 
 - `browser.route` は、ページが `/api/todos` を呼んだときに本物のサーバーの代わりに答えます。サーバーに todo を作らなくても「2 件ある画面」を作れるので、表示の確認が速く安定します。ページを開く**前**に登録してください。
-- `route`・`waitForResponse`・`waitForURL` は Playwright 準拠の URL グロブルールで照合します。`*` はパスセグメント内、`**` は `/` をまたいで一致し、**`?` はワイルドカードではなくリテラル文字**（クエリ文字列をそのまま書ける）、`{a,b}` はいずれかに一致します。先頭が `*` や絶対 URL でない相対パス（例: `'/api/todos'`）は `app.url` 基準で解決され、空文字 `''` はすべての URL に一致します（一方 `expect(browser).toHaveURL()` は `*` や `{` をリテラルとして比較します）。さらに `route`・`unroute`・`waitForResponse` は `{ method: 'POST', url: '**/api/todos' }` のように HTTP メソッドで絞り込むパターンも受け取ります。`unroute` は URL で照合せず、登録時と同じパターン（同じ文字列、または同じメソッドと URL）で登録したルートを外します。
-- `waitForResponse` は「待ち始めてから」来たレスポンスを捕まえるので、クリックと同時に始める必要があります。`Promise.all([...])` で 2 つを同時に動かすのが定石です。
+- `route`・`waitForResponse`・`waitForRequest`・`waitForURL` は Playwright 準拠の URL グロブルールで照合します。`*` はパスセグメント内、`**` は `/` をまたいで一致し、**`?` はワイルドカードではなくリテラル文字**（クエリ文字列をそのまま書ける）、`{a,b}` はいずれかに一致します。先頭が `*` や絶対 URL でない相対パス（例: `'/api/todos'`）は `app.url` 基準で解決され、空文字 `''` はすべての URL に一致します（一方 `expect(browser).toHaveURL()` は `*` や `{` をリテラルとして比較します）。さらに `route`・`unroute`・`waitForResponse`・`waitForRequest` は `{ method: 'POST', url: '**/api/todos' }` のように HTTP メソッドで絞り込むパターンも受け取ります。`unroute` は URL で照合せず、登録時と同じパターン（同じ文字列、または同じメソッドと URL）で登録したルートを外します。
+- `waitForResponse` と `waitForRequest` は、待ち始めてから来た通信だけを捕まえます。待ちは操作より前に登録する必要があるので、`Promise.all([待ち, 操作])` の順に並べて同時に動かすのが定石です。
+- `waitForResponse` は一致したレスポンスを `PageResponse` として返します。パターンの代わりに関数（predicate）を渡すと、関数はレスポンスごとに `PageResponse` を受け取ります。`PageResponse.request` は、そのレスポンスに対応するリクエスト（`WebRequest`）です。ステータスと本文に加えて、ページが送った中身も同じ待ちから確かめられます。
+- `waitForRequest` はページがリクエストを送った時点で解決し、レスポンスは待ちません。戻り値は `WebRequest`（`url`・`method`・`headers`・`postData`）で、predicate もリクエストごとに `WebRequest` を受け取ります。`headers` の名前は小文字です。`postData` は本文の文字列で、本文がないリクエストでは `undefined` になるので、`?? '{}'` を添えてから `JSON.parse` します。
 - `response.json()` で中身を読めます。[第 10 章](/chapters/10-api-testing/)の API テストの入口です。
 
 #### 応用練習: ネットワーク・ダイアログ・別タブ・iframe
@@ -230,9 +256,117 @@ await expect(screen.getByRole('status', 'Iframe status')).toHaveText(
 );
 ```
 
-### 6. config: 接続先とブラウザの設定
+### 6. `browser.clock`: ページの時刻とタイマーを動かす
 
-`e2e.config.ts` をもう一度見ます。設定オブジェクトは `defineConfig({ ... })` で包む書き方（`typeof config` を `test.extend` の型引数に渡せるよう、推論された型が保たれます）のほか、`satisfies E2EConfig` を付ける書き方も選べます。
+`/practice/clock` には、時刻を扱う 3 つの領域があります。
+
+| 領域（region） | 画面の動き | 読む status |
+| --- | --- | --- |
+| Business hours | 開いた時点と **Check time** を押した時点の `Date.now()` を UTC で表示し、09:00〜17:59 を営業時間とする | `Current time`、`Service window` |
+| Token countdown | **Start 60s countdown** から 1 秒ごとに残り秒数を更新し、0 秒で失効する | `Countdown status` |
+| Heartbeat ticker | 500 ms ごとに数を 1 つ足す | `Heartbeat count` |
+
+本物の時計のままでは、営業時間の判定は実行した時刻で変わり、失効の確認には 60 秒待つ必要があります。`browser.clock` でページの時刻を決めて、タイマーをテストの指示で進めます。
+
+`tests/05-app-and-browser/clock.e2e.ts` を作ります。
+
+```ts
+// tests/05-app-and-browser/clock.e2e.ts
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('setFixedTime checks the UTC business hours', async ({ app, browser, screen }) => {
+  await browser.clock.install({ time: '2026-12-09T08:00:00Z' }); // ページを開く前に偽の時計を入れる
+  await browser.clock.pauseAt('2026-12-09T08:59:59Z'); // install より後の時刻まで進めて止める
+  await app.open('/practice/clock');
+
+  const hours = screen.getByRole('region', 'Business hours');
+  const currentTime = hours.getByRole('status', 'Current time');
+  const serviceWindow = hours.getByRole('status', 'Service window');
+  const checkTime = hours.getByRole('button', 'Check time');
+  await expect(currentTime).toHaveText('2026-12-09 08:59:59 UTC');
+  await expect(serviceWindow).toHaveText('Closed (outside 09:00-18:00 UTC)');
+
+  await browser.clock.setFixedTime('2026-12-09T09:00:00Z');
+  await checkTime.tap(); // ページに Date.now() を読み直させる
+  await expect(currentTime).toHaveText('2026-12-09 09:00:00 UTC');
+  await expect(serviceWindow).toHaveText('Open (09:00-18:00 UTC)');
+
+  await browser.clock.setFixedTime('2026-12-09T17:59:59Z');
+  await checkTime.tap();
+  await expect(serviceWindow).toHaveText('Open (09:00-18:00 UTC)');
+
+  await browser.clock.setFixedTime('2026-12-09T18:00:00Z');
+  await checkTime.tap();
+  await expect(serviceWindow).toHaveText('Closed (outside 09:00-18:00 UTC)');
+});
+
+test('fastForward, runFor and resume move the timers differently', async ({ app, browser, screen }) => {
+  await browser.clock.install({ time: '2026-12-09T10:00:00Z' });
+  await browser.clock.pauseAt('2026-12-09T10:00:05Z');
+  await app.open('/practice/clock');
+
+  const countdown = screen.getByRole('region', 'Token countdown');
+  const countdownStatus = countdown.getByRole('status', 'Countdown status');
+  const ticks = screen.getByRole('region', 'Heartbeat ticker').getByRole('status', 'Heartbeat count');
+  await expect(countdownStatus).toHaveText('Idle');
+  await expect(ticks).toHaveText('Ticks: 0'); // 時計が止まっているので tick は動かない
+
+  await countdown.getByRole('button', 'Start 60s countdown').tap();
+  await expect(countdownStatus).toHaveText('Expires in 60s');
+
+  await browser.clock.runFor(1000); // 1 秒の間に期限が来たタイマーをすべて発火する
+  await expect(countdownStatus).toHaveText('Expires in 59s');
+  await expect(ticks).toHaveText('Ticks: 2');
+
+  await browser.clock.fastForward('00:30'); // 30 秒先へ飛ぶ。各タイマーは最大 1 回
+  await expect(countdownStatus).toHaveText('Expires in 29s');
+  await expect(ticks).toHaveText('Ticks: 3');
+
+  await browser.clock.fastForward('00:29');
+  await expect(countdownStatus).toHaveText('Token expired');
+  await expect(ticks).toHaveText('Ticks: 4');
+
+  await browser.clock.resume(); // ここから実時間で進む
+  await expect(ticks).not.toHaveText('Ticks: 4');
+});
+```
+
+この章で使うメソッドは次の 6 つです。
+
+| メソッド | 何が起きるか |
+| --- | --- |
+| `install({ time })` | ページの時刻の関数を偽の時計に差し替え、`time` から始める。時計は実時間で進み続ける |
+| `pauseAt(time)` | `time` まで進めて止める。以降のタイマーは `runFor` と `fastForward` でだけ動く |
+| `setFixedTime(time)` | `Date.now()` と `new Date()` を `time` に固定する。タイマーは動き続ける |
+| `runFor(ticks)` | 指定した時間だけ進め、途中で期限が来たタイマーをすべて発火する |
+| `fastForward(ticks)` | 指定した時間だけ先へ飛び、期限が来たタイマーをそれぞれ最大 1 回だけ発火する |
+| `resume()` | 止めた時計を実時間で進め直す |
+
+**観察ポイント**
+
+- `install({ time })` は `app.open` の**前**に呼びます。ページは最初から偽の時計で読み込まれ、`Date`・`performance`・タイマーがその時計に従います。`install` だけでは時計が実時間で進み続けるので、`install` の時刻より後の時刻で `pauseAt` を呼んで止めます。止めた時計のタイマーは、テストが `runFor` か `fastForward` で進めたときだけ動きます。
+- 時刻は epoch ミリ秒、`Date`、文字列のいずれかで渡します。文字列は runner 側の `new Date()` で解釈されるので、末尾に `Z` を付けて UTC で書くと、手元のタイムゾーンに左右されません。`runFor` と `fastForward` の引数はミリ秒の数値か、`'ss'`・`'mm:ss'`・`'hh:mm:ss'` の文字列です。`'00:30'` は 30 秒です。
+- 1 つ目のテストは営業時間の境界を確かめます。`setFixedTime` で時刻を決めてから **Check time** を押すと、ページがその時刻を読み直します。08:59:59 は Closed、09:00:00 は Open、17:59:59 は Open、18:00:00 は Closed です。
+
+2 つ目のテストでは、止めた時計の進め方で結果が変わります。各呼び出しの後の画面は次のとおりです。
+
+| 呼び出し | Countdown status | Heartbeat count | 起きたこと |
+| --- | --- | --- | --- |
+| ページを開く | `Idle` | `Ticks: 0` | 時計が止まっていて、tick は発火しない |
+| **Start 60s countdown** を押す | `Expires in 60s` | `Ticks: 0` | 残り時間の更新が始まる |
+| `runFor(1000)` | `Expires in 59s` | `Ticks: 2` | 1 秒の間に期限が来たタイマーをすべて発火し、500 ms の tick は 2 回動く |
+| `fastForward('00:30')` | `Expires in 29s` | `Ticks: 3` | 30 秒先へ飛び、各タイマーを 1 回だけ発火する |
+| `fastForward('00:29')` | `Token expired` | `Ticks: 4` | 開始から 60 秒に達して失効する |
+| `resume()` | `Token expired` | `Ticks: 4` から増え続ける | 時計が実時間で進む |
+
+`fastForward('00:30')` の後、カウントダウンは `29s` まで進むのに、Heartbeat は 1 しか増えません。カウントダウンは発火のたびに締め切りまでの残りを `performance.now()` から計算するので、1 回の発火で 30 秒分進みます。Heartbeat は発火の回数を数えるので、1 回分しか増えません。繰り返しタイマーの回数を数える画面では、途中の発火をすべて起こす `runFor` を使います。
+
+動くのはページの時刻だけです。テストのタイムアウトや `expect` の再試行は実時間のままなので、止めた時計が `expect` の待ちを止めることはありません。最後の `not.toHaveText('Ticks: 4')` は、`resume()` の後に実時間で増える tick を、いつもの再試行で待っています。
+
+### 7. config: 接続先とブラウザの設定
+
+`e2e.config.ts` をもう一度見ます。
 
 ```ts
 targets: [{ engine: web(), app }],
@@ -252,6 +386,18 @@ targets: [{ engine: web(), app }],
 | `headers` / `basicAuth` | なし | 保護されたプレビュー環境への認証ヘッダーや Basic 認証 |
 
 `web({ headers })` や `web({ basicAuth })` の認証情報は、既定では `app.url` と同じオリジン（スキーム・ホスト・ポート）にだけ送信されます。認証が必要な別ドメインの API がある場合は、信頼できるオリジンだけ `credentialOrigins` に明示します。Testing Sandbox の公開アプリでは追加設定は不要です。
+
+テストの中では、どのブラウザで動いているかを `browser.name` と `browser.version` で読めます。`browser.e2e.ts` に次のテストを足します。
+
+```ts
+// tests/05-app-and-browser/browser.e2e.ts に足す
+test('name and version', async ({ browser }) => {
+  console.log('browser', browser.name, browser.version);
+  expect(browser.name).toBe('chromium');
+});
+```
+
+`browser.name` は `web({ browser })` の値（`'chromium'`・`'firefox'`・`'webkit'`）、`browser.version` は起動したブラウザが報告する版です。このテストは 2 つを `stdout` に出します。どちらもステップではなくプロパティなので、`await` は要らず、最初のページを開く前にも読めます。特定のブラウザにしかない機能のテストは、[第 04 章](/chapters/04-test-structure/)の `test.skip(条件, 理由)` と組み合わせて、`test.skip(browser.name !== 'chromium', 'PDF export is Chromium only')` のように飛ばします。
 
 ターゲットは複数並べられます。`{ name: 'phone', engine: web({ viewport: { width: 390, height: 844 } }), app }` を足せば、同じテストがスマホ幅でも走ります。`--target phone` で片方だけ実行できます。
 
@@ -289,6 +435,16 @@ npm --prefix ../testing-sandbox install
 
 実務では「アプリと同じリポジトリにテストがあり、ランナーが起動する」形が一番多く、ステージングやプレビュー環境に向けるときは `APP_URL` を使います。
 
+#### 設定の型を保つ書き方
+
+設定テンプレートは、設定オブジェクトを `defineConfig({ ... })` で包んでいます。エディタがキーを補完し、知らないトップレベルのキーは型エラーになります。そのうえで、TypeScript が推論した設定の型がそのまま残るので、`typeof config` を `test.extend` の第 3 型引数に渡して、設定のターゲットからフィクスチャに型を付けられます。テスト側では `import type config from '../e2e.config.ts'` で設定を読み込み、`base.extend<{}, {}, typeof config>()` と書きます。
+
+さらに `defineConfig` のおかげで、同じ設定の中でほかのオプションの値を使うオプションにも型が付きます。たとえば、`services` の値を受け取る `app.command.env` です（`satisfies E2EConfig` では付きません）。このあとの章の設定例も `defineConfig` で書いているので、`e2e.config.ts` はこのままにしておきます。
+
+`defineConfig` を使わずに `{ ... } as const satisfies E2EConfig` と書いても、推論された型は残り、`typeof config` を `test.extend` の第 3 型引数に渡せます。`satisfies E2EConfig` は形を確かめるだけで、値の型を `E2EConfig` に広げません。`as const` は文字列や配列を、書いたとおりのリテラル型と読み取り専用の型で残します。「自分でやってみる」では、この書き方で別の config を作ります。
+
+一方、`const config: E2EConfig = { ... }` のように型注釈を付けると、`typeof config` はただの `E2EConfig` になり、ターゲットの型が推論されません。e2e 0.26.0 からは、この型を `test.extend<{}, {}, typeof config>()` に渡すと型エラーになり、メッセージに `as const satisfies E2EConfig` か `defineConfig` で書くよう案内が出ます。
+
 ### 完成形
 
 ```bash
@@ -297,18 +453,29 @@ npx e2e run tests/05-app-and-browser
 
 ```text
  ✓ |web| tests/05-app-and-browser/app.e2e.ts (4 tests)
- ✓ |web| tests/05-app-and-browser/browser.e2e.ts (4 tests)
-      Tests  8 passed (8)
+ ✓ |web| tests/05-app-and-browser/browser.e2e.ts (6 tests)
+ ✓ |web| tests/05-app-and-browser/clock.e2e.ts (2 tests)
+ Test Files  3 passed (3)
+      Tests  12 passed (12)
 ```
+
+ファイルごとの行は終わった順に出るので、並び順は実行のたびに変わります。`browser.e2e.ts` の `name and version` は、`stdout` に `browser chromium` と版番号を出します。
 
 ## 参考ドキュメント
 
 - [app リファレンス](https://e2e.com/docs/reference/app): 全体（短くまとまっています）。
 - [Web ガイド](https://e2e.com/docs/web): 「Starting your app」「Viewports」。
 - [Browser リファレンス](https://e2e.com/docs/reference/web): 「Options」の表と「The browser fixture」の表。この章で使う `route`、`onDialog`、`cookies`、「Media emulation」、`browser` オプションの節もここにあります。各メソッドは必要になったときに引きます。
-- オフライン参照・CLI 補足: `node_modules/e2e/docs/reference/app.mdx`、`node_modules/e2e/docs/reference/web.mdx`、`npx e2e guide setup` も参照できます。
+- [waitForRequest](https://e2e.com/docs/reference/web#waitforrequest) と [waitForResponse](https://e2e.com/docs/reference/web#waitforresponse): 戻り値の `WebRequest` と `PageResponse`、predicate の受け取る値。
+- [clock](https://e2e.com/docs/reference/web#clock): メソッドの表と、ページの時刻だけが動くことの説明。
+- [name と version](https://e2e.com/docs/reference/web#name-version): ブラウザの名前と版の読み方。
+- [defineConfig](https://e2e.com/docs/reference/config#defineconfig): `satisfies E2EConfig` との関係と、`typeof config` が使える理由。
+- [Engine fixtures across targets](https://e2e.com/docs/reference/test#engine-fixtures-across-targets): `typeof config` を `test.extend` の第 3 型引数に渡すときの注意。
+- オフライン参照・CLI 補足: `node_modules/e2e/docs/reference/app.mdx`、`node_modules/e2e/docs/reference/web.mdx`、`node_modules/e2e/docs/reference/config.mdx`、`node_modules/e2e/docs/reference/test.mdx`、`npx e2e guide setup` も参照できます。
 
 ## 自分でやってみる
+
+### `/api/me` をモックする
 
 `tests/05-app-and-browser/mock-me.e2e.ts` を作り、次を満たすテストを書いてください。
 
@@ -317,7 +484,30 @@ npx e2e run tests/05-app-and-browser
 3. ログインしていないのに、ヘッダーに "Signed in as alice" と "Sign out" ボタンが出ていることを確認します。
 4. "Sign in" リンクが無いことを確認します（ヒント: `toHaveCount(0)`）。
 
-`npx e2e run tests/05-app-and-browser` で全部通れば合格です。詰まったらページ下部の「解答例を見る」を開いて確認してください。
+### Add が送るリクエストを確かめる
+
+`tests/05-app-and-browser/add-request.e2e.ts` を作り、`/todos` の Add ボタンが送る `POST /api/todos` を 2 通りの待ち方で確かめるテストを書いてください。
+
+1. `browser.waitForRequest` で `POST /api/todos` を待ち、`postData` が入力したタイトルだけを持つ JSON（`{ title: '…' }`）であることを確認します。
+2. 同じ操作を `browser.waitForResponse` で待ち、ステータスが `201` であること、`response.request` の `method` が `POST` で、`postData` が 1 と同じ形であることを確認します。
+
+ここまでの 2 つは、`npx e2e run tests/05-app-and-browser` で全部通れば合格です。
+
+### スマホ幅の config を別に作る
+
+`e2e.config.ts` はそのままにして、スマホ幅で動かす `e2e.phone.config.ts` をプロジェクト直下に作ってください。通常の config とは別のファイルにして、`--config` で切り替えます（[第 10 章](/chapters/10-api-testing/)でも、ブラウザなしのターゲットを `e2e.api.config.ts` に分けて同じように使います）。
+
+1. 設定オブジェクトに `as const satisfies E2EConfig` を付けて書きます。`E2EConfig` は型だけを使うので、`import type` で読み込みます。
+2. ターゲットは Web の 1 つだけにして、`name` を `'phone'`、ビューポートを `{ width: 390, height: 844 }` にします。
+3. 接続先は `e2e.config.ts` と同じく `process.env.APP_URL ?? PUBLIC_APP_URL` にします。
+
+```bash
+npx e2e run --config e2e.phone.config.ts tests/05-app-and-browser/browser.e2e.ts
+```
+
+各行の先頭が `|phone|` になり、全部通れば合格です。
+
+詰まったらページ下部の「解答例を見る」（`mock-me.e2e.ts`、`add-request.e2e.ts`、`e2e.phone.config.ts`）を開いて確認してください。
 
 ## よくある失敗
 
@@ -325,14 +515,19 @@ npx e2e run tests/05-app-and-browser
 | --- | --- | --- |
 | `browser.title()` や `url()` が古い値 | 読み取りは待たない | `expect(browser).toHaveTitle` / `toHaveURL` で待つ |
 | `route` が効かない | ページを開いた後に登録した | `app.open` の前に `browser.route` |
-| `waitForResponse` が時間切れ | 待ち始める前にレスポンスが来た | `Promise.all` でクリックと同時に始める |
+| `waitForResponse` や `waitForRequest` が `ACTION_FAILED` で時間切れ | 操作を終えてから待ち始めたので、通信はもう済んでいた | `Promise.all([待ち, 操作])` で操作より前に待ちを登録する |
+| `fastForward` の後、繰り返しタイマーの回数が足りない | `fastForward` は期限が来たタイマーを最大 1 回しか発火しない | 途中の発火をすべて起こすなら `runFor` |
 | `evaluate` で `ReferenceError` | ページ側で動く関数からテストの変数を参照した | 値は第 2 引数で渡す |
 | `APP_UNREACHABLE` が `APP_DIR` で出る | `cwd` が違う、`npm install` していない、60 秒で起動しない | `.e2e/logs/app.log` を見る。必要なら `startupTimeout` を伸ばす |
+| `test.extend<{}, {}, typeof config>()` が型エラー | `const config: E2EConfig` と型注釈を付けたので、ターゲットの型が推論されない | `defineConfig({ ... })` で包むか、`as const satisfies E2EConfig` を付ける |
 
 ## まとめ
 
 - `app` は「開く・戻る・作り直す・消す・撮る」といった操作を担当します。`restart` は状態を残し、`clearState` は消します。
-- `browser` はページから読み（`evaluate`、URL 絞り込み対応の `cookies`）、環境を変え（`setViewport`、`emulateMedia`、`setNetwork`）、通信・ダイアログ・別タブ・iframe を扱います（`route`、`waitForResponse`、`onDialog`、`waitForPopup`、`frameLocator`）。
-- `web()` でブラウザを設定し、`app` でテスト対象の場所を決めます。接続先は `APP_URL` / `APP_DIR` で切り替えられます。
+- `browser` はページから読み（`evaluate`、URL 絞り込み対応の `cookies`）、環境を変え（`setViewport`、`emulateMedia`、`setNetwork`）、通信・ダイアログ・別タブ・iframe を扱います（`route`、`waitForResponse`、`waitForRequest`、`onDialog`、`waitForPopup`、`frameLocator`）。
+- 通信の待ちは操作より前に登録します。`waitForRequest` は送った時点の `WebRequest` を返し、`waitForResponse` が返す `PageResponse` からは `.request` で送った中身も読めます。
+- `app.open` の前に `browser.clock.install` と `pauseAt` を呼ぶと、ページのタイマーはテストが進めたときだけ動きます。`runFor` は途中の発火をすべて起こし、`fastForward` は各タイマーを最大 1 回だけ発火します。
+- `web()` でブラウザを設定し、`app` でテスト対象の場所を決めます。接続先は `APP_URL` / `APP_DIR` で切り替えられます。動いているブラウザは `browser.name` と `browser.version` で読めます。
+- `e2e.config.ts` は `defineConfig({ ... })` のまま使い、ほかのオプションに依存するオプションにも型を付けます。`as const satisfies E2EConfig` でも推論された型は残ります。型注釈を付けると `typeof config` を `test.extend` に渡せません。
 
 ここまでがモデルなしで書ける範囲です。次の[第 06 章: agent ステップ](/chapters/06-agent-steps/)から、自然言語でゴールを渡す `agent.act` を使います。使うプロバイダに合わせてモデル設定とサインインを準備しておきましょう。
