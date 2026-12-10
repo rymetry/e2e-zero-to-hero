@@ -28,7 +28,8 @@
       "docs/agents.mdx",
       "docs/agent-steps.mdx",
       "docs/reference/agent.mdx",
-      "docs/subscriptions.mdx"
+      "docs/subscriptions.mdx",
+      "docs/executors.mdx"
     ],
     "07-replay-cache": [
       "docs/cache.mdx",

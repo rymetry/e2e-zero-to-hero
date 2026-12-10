@@ -363,10 +363,10 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'MODEL_UNAVAILABLE',
     category: 'agent',
     symptom:
-      '`agent` フィクスチャ取得時または初回モデル呼び出し時に実行が停止します。',
+      '実行全体が止まります（終了コード 2）。`agent` フィクスチャの初回取得時、初回のモデル呼び出し時、カスタム executor の `waitFor` / `extract` の初回呼び出し時のいずれかで起き、`e2e explore` では探索を始める前に止まります。',
     cause:
-      '`agents.<name>.model` にモデルが未設定、または使用中のアカウントが指定モデルを提供していません。',
-    fix: '`e2e.config.ts` で有効なモデルを設定するか、モデル不要の決定論的ステップ（`screen` / `expect`）で記述します。',
+      'ビルトイン agent（`executor` の無いエントリ）の `agents.<name>.model` が未設定、GitHub Copilot が指定したモデルをこのアカウントに提供していない、またはカスタム executor に `answer` が無く、エントリにも executor にも `judge` と `model` が無い、のいずれかです。`@e2e-dev/acp` の `claudeCode()` / `codex()` は自分で答える（`answer` を持つ）ので、`executor` だけの設定では起きません。',
+    fix: 'ビルトイン agent なら `agents.<name>.model` を設定し、Copilot ならプランが提供するモデル ID に替えます。カスタム executor なら、同じエントリに `judge` か `model` を足すか、executor に `answer` を実装します。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
   },

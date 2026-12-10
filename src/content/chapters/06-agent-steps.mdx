@@ -37,11 +37,11 @@ solutionFiles:
 
 このほか、Claude Code や Codex のログインをそのまま使う `@e2e-dev/acp`、あるいは Vercel AI Gateway や OpenRouter、ローカル LLM（OpenAI 互換エンドポイント）も選べます。
 
-ただし `@e2e-dev/acp` の executor が動かすのは `agent.act` と `agent.assert` だけです（公式ドキュメント [Subscriptions](https://e2e.com/docs/subscriptions) の「Use your coding agent」）。`agents.default` に `executor` だけを設定すると、次の機能に影響します（`tools` の併用は `e2e list`、`explore` は `e2e explore` を `e2e@0.25.0` で実行して、エラーを確認）。
+`@e2e-dev/acp` を使うときは、`agents.<name>.executor` に `claudeCode()` か `codex()` を設定します。パッケージと一緒に、Claude Code なら `@agentclientprotocol/claude-agent-acp`、Codex なら `@agentclientprotocol/codex-acp` のアダプタも入れておきます（無いと設定の読み込みが `INVALID_CONFIG` で失敗します）。この設定だけで、本章の `agent.act`・`agent.assert`・`agent.waitFor`・`agent.extract` と第 13 章の `e2e explore` がそのコーディングエージェントで動き、`agents.<name>.model` は要りません（公式ドキュメント [Subscriptions](https://e2e.com/docs/subscriptions#use-your-coding-agent) の「Use your coding agent」）。
 
-- `agent.waitFor` と `agent.extract`（本章の 4）は、ビルトインの判定を使います。同じエントリに `model`（`chatgpt()` や `gateway()` などの AI SDK のモデル）も設定しないと `MODEL_UNAVAILABLE` になります。`executor` と `model` は同じエントリに併用できます。
-- `e2e explore`（第 13 章）は、`executor` の代わりにビルトイン agent を使い、同じエントリの `model` で動きます。`model` が無いと、探索を始める前に `MODEL_UNAVAILABLE` で止まります。
-- プロジェクトツール（付録 A の `tools`）と `system` は、`executor` と同じエントリに置けません（`INVALID_CONFIG`）。`tools` を使うエントリでは、`executor` を使わず `model` で動かします。ACP の executor にルールを足したいときは、`claudeCode()` や `codex()` の `system` オプション（最初のステップのルールに追記）を使います。
+- `agent.waitFor` と `agent.extract`（本章の 4）は、同じエントリに `judge` か `model` があれば、そのモデルで判定します。どちらも無ければ、テストの試行ごとに開く、ツールを持たない 2 つ目のセッションでエージェントが答えます。このセッションで `vision` を使うには、画像を受け取れるエージェントが必要です。
+- `e2e explore`（第 13 章）は、`claudeCode()` / `codex()` をそのまま探索に使います。
+- `executor` と同じエントリには、`system` もプロジェクトツール（付録 A の `tools`）も置けません。置くと設定の読み込みが `INVALID_CONFIG` で失敗します。ルールを足すときは `claudeCode({ system })` / `codex({ system })` に渡します（エージェントへの最初の指示に追記されます）。プロジェクトツールは、付録 A の `agents.tooled` のように、`model` を持つ別の名前付きエントリに置きます。
 
 ここでは ChatGPT サブスクリプションを例にします（他のプランでもテストコード自体はまったく同じです）。サインインが未完了だと `MODEL_PROVIDER_FAILED` で失敗します。
 
@@ -240,6 +240,8 @@ describe('vocabulary for the agent', {
 
 目安は「どのテスターにも当てはまるアプリの事実は `context`、どのアプリでも当てはまるエージェントの行動方針は `system`」です。`agentContext` に判定ルールを書かないでください。判定側も読むので、「〜なら合格にしてよい」のような文は判定を甘くします。
 
+`context` は既定で 16 KiB（16,384 バイト）までです。用語が多くてこれを超えると、設定の読み込みが `INVALID_CONFIG` で失敗します。そのときは同じエントリの `maxContextBytes` で上限を上げます（1,024〜65,536。例: `maxContextBytes: 32_768`）。`context` はモデルへの入力の上限（`maxInputTokens`、既定 64,000 トークン）に 1 バイト 1 トークンとして数えられ、そのぶん画面に回せる量が減ります。上限を上げるときは `maxInputTokens` も合わせて上げてください（[config リファレンス](https://e2e.com/docs/reference/config#maxcontextbytes)）。
+
 ゴールの書き方の原則をまとめます。
 
 - **画面に出ている言葉を使う**。"Add" ボタンがあるなら "add"、"Upgrade to Pro" なら "upgrade to Pro" と書きます。
@@ -269,6 +271,7 @@ npx e2e run tests/06-agent-steps
 - [agent リファレンス](https://e2e.com/docs/reference/agent): 「agent.act」「agent.assert」「agent.waitFor」「agent.extract」「Budgets」。
 - [Agents and personas](https://e2e.com/docs/agents): 名前付き agent と `--agent` の使い分け。
 - [Subscriptions](https://e2e.com/docs/subscriptions) と [Models](https://e2e.com/docs/models): 各種サブスクリプション（`openai`、`github-copilot`、`opencode-console`、`spacexsi`）や API プロバイダの設定。
+- [Custom executors](https://e2e.com/docs/executors): `executor` を置いたエントリで使える設定と、`waitFor`・`extract`・`e2e explore` の扱い。
 - オフライン参照・CLI 補足: `node_modules/e2e/docs/reference/agent.mdx` や `npx e2e guide agent` も参照できます。
 
 ## 自分でやってみる
@@ -292,7 +295,7 @@ npx e2e run tests/06-agent-steps
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
 | `MODEL_PROVIDER_FAILED` | サブスクリプション未ログイン、または API キー未設定 | `npx e2e login openai`（利用プロバイダに合わせて `github-copilot` / `opencode-console` / `spacexsi`）または環境変数を確認 |
-| `MODEL_UNAVAILABLE` | config に `agents.default.model` が無い | `e2e.config.ts` にモデルを設定する |
+| `MODEL_UNAVAILABLE` | ビルトイン agent（`executor` の無いエントリ）に `model` が無い、Copilot がそのモデルをアカウントに提供していない、またはカスタム executor に `waitFor` / `extract` を答える `answer`・`judge`・`model` のどれも無い | `model` を設定する。Copilot ではプランが提供するモデルに替える。カスタム executor には `judge` か `model` を足す（`claudeCode()` / `codex()` は自分で答えるので、`executor` だけでは起きない） |
 | `ACTION_FAILED` で `act` | モデルがゴールに達せなかった | ゴールの言葉を画面の言葉に直す。`--debug` で何を見て何を試したか確認（[第 08 章](/chapters/08-debugging/)） |
 | `ASSERTION_INCONCLUSIVE` | 画面に判断材料が無い | 先に `expect` で画面を整える。画像が要るなら `vision: true` |
 | `STEP_BUDGET_EXHAUSTED` / `STEP_TIMEOUT` | ゴールが大きすぎる | ゴールを分ける |

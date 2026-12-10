@@ -7,7 +7,7 @@ summary: "テストファイルを書かずにゴールだけ渡してアプリ�
 modelRequirement: "required"
 estimatedMinutes: 30
 prerequisites:
-  - "第 12 章までを終えていること（モデルが必要）"
+  - "第 12 章までを終えていること（モデル、または @e2e-dev/acp で設定したコーディングエージェントが必要）"
 solutionFiles:
   - filename: "repro-login.e2e.ts"
     lang: "ts"
@@ -23,7 +23,7 @@ solutionFiles:
 
 ## 前提
 
-- [第 12 章](/chapters/12-ci-and-reporters/)までを終えていること。モデルが必要です。
+- [第 12 章](/chapters/12-ci-and-reporters/)までを終えていること。第 06 章で設定したモデル（`agents.default.model`）か、`@e2e-dev/acp` の `claudeCode()` / `codex()` を設定した agent が必要です。ACP の agent は、`model` が無くてもそのコーディングエージェントで探索します（[第 06 章](/chapters/06-agent-steps/)の「前提」）。
 - 1 回の探索で数十万トークンを使います。この章は `--max-steps 3 --timeout 180000` の小さな予算で進めます。
 
 ## 一緒にやってみる
@@ -190,7 +190,7 @@ jobs:
 | オプション | 意味 |
 | --- | --- |
 | `--headed` | ブラウザを表示して探索を見る |
-| `--agent <name>` | config の名前付き agent（ペルソナ）で探索する |
+| `--agent <name>` | config の名前付き agent（ペルソナ）で探索する。`claudeCode()` / `codex()` の agent はそのコーディングエージェントで探索する |
 | `--target <name>` | 複数ターゲットがあるとき |
 | `--output <dir>` | 結果の置き場所。並列に複数の探索を走らせるとき（第 14 章の bug bash） |
 | `--video` | 探索を録画する |
