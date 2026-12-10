@@ -363,9 +363,9 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'MODEL_UNAVAILABLE',
     category: 'agent',
     symptom:
-      '実行全体が止まります（終了コード 2）。`agent` フィクスチャの初回取得時、初回のモデル呼び出し時、カスタム executor の `waitFor` / `extract` の初回呼び出し時のいずれかで起き、`e2e explore` では探索を始める前に止まります。',
+      'ビルトイン agent の `model` 未設定（`agent` フィクスチャ初回取得時）、GitHub Copilot の未提供モデル（初回のモデル呼び出し時）、および `e2e explore` でのモデル・判定手段不足（探索開始前）では、実行全体が終了コード 2 で止まります。一方、`model` も判定手段も持たないカスタム executor では、`act` と `assert` は動き、`waitFor` / `extract` の初回呼び出しでそのテストが失敗して終了コード 2 で終わります。',
     cause:
-      '`agents.<name>.model` が未設定（`executor` の無いエントリ、または `e2e explore` で executor の `extend` メソッドが無いときに代わりに動くビルトイン agent）、GitHub Copilot が指定したモデルをこのアカウントに提供していない、またはカスタム executor に `answer` が無く、エントリにも executor にも `judge` と `model` が無い、のいずれかです。`@e2e-dev/acp` の `claudeCode()` / `codex()` は自分で答える（`answer` を持つ）ので、`executor` だけの設定では起きません。',
+      '`agents.<name>.model` が未設定（`executor` の無いエントリ、または `e2e explore` で executor の `extend` メソッドが無いときに代わりに動くビルトイン agent）、GitHub Copilot が指定したモデルをこのアカウントに提供していない、またはカスタム executor に `answer` が無く、エントリにも executor にも `judge` と `model` が無い、のいずれかです。`@e2e-dev/acp` の `claudeCode()` / `codex()` は自分で答える機能（`answer`）と探索用の拡張（`extend`）を持つため、`executor` だけの設定では起きません。',
     fix: 'ビルトイン agent なら `agents.<name>.model` を設定し、GitHub Copilot ならプランが提供するモデル ID に替えます。カスタム executor なら、同じエントリに `judge` か `model` を足すか、executor に `answer` を実装します。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
@@ -429,7 +429,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     symptom:
       'そのテストが失敗し、実行は終了コード 2 で終わります。エンジンや executor が持たない機能を使った呼び出しで起きます。`e2e run --device` で `web()` のターゲットだけを選んだときや、macOS 以外で `desktop()` のターゲットを含めたときは、テストが始まる前に止まります。',
     cause:
-      '`agent.assert` に `vision` を渡したが executor が `vision: true` を宣言していない、またはエンジンが宣言していない機能（スクリーンショット、状態の復元など）を使った、などです。`@e2e-dev/acp` の `claudeCode()` / `codex()` は `vision` を宣言しないので、`agent.assert` の `vision` は値によらずこのエラーになります。',
+      '`agent.assert` に `vision` を渡したが executor が `vision: true` を宣言していない場合や、エンジンが宣言していない機能（スクリーンショット、状態の復元など）を使った場合です。`@e2e-dev/acp` の `claudeCode()` / `codex()` は `vision` を宣言しないので、`agent.assert` の `vision` は値によらずこのエラーになります。',
     fix: '`claudeCode()` / `codex()` では `agent.assert` から `vision` を外します。エンジンの機能なら、メッセージが挙げる機能を持つエンジンで実行するか、その呼び出しを外します。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',

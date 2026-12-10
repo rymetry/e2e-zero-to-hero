@@ -6,7 +6,8 @@
       "docs/reference/config.mdx",
       "docs/reference/cli.mdx",
       "docs/models.mdx",
-      "docs/frameworks/nextjs.mdx"
+      "docs/frameworks/nextjs.mdx",
+      "docs/subscriptions.mdx"
     ],
     "00-typescript-basics": [],
     "01-setup-and-first-run": [
@@ -69,7 +70,8 @@
     "13-explore": [
       "docs/explore.mdx",
       "docs/reference/cli.mdx",
-      "docs/executors.mdx"
+      "docs/executors.mdx",
+      "docs/subscriptions.mdx"
     ],
     "14-coding-agents-mcp-bug-bash": [
       "docs/coding-agents.mdx",
@@ -94,7 +96,8 @@
     "errors": [
       "docs/reference/errors.mdx",
       "docs/debugging.mdx",
-      "docs/executors.mdx"
+      "docs/executors.mdx",
+      "docs/subscriptions.mdx"
     ],
     "reference": [
       "docs/reference/screen.mdx",
