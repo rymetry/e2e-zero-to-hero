@@ -52,7 +52,7 @@ export const test = base.extend<{ seed: void }, { apiToken: string }>({
   ],
 });
 
-test('Web 限定で実行', { platforms: ['web'] }, async ({ app, screen }) => {
+test('runs only on web', { platforms: ['web'] }, async ({ app, screen }) => {
   // await test.step で手順に名前を付ける。入れ子にするとレポートで階層になる
   await test.step('Open the todos page', async () => {
     await app.open('/todos');
