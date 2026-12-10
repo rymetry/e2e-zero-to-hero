@@ -7,6 +7,7 @@ import {
   type ErrorEntry,
   filterErrorEntries,
 } from './errors';
+import { errorCodesInTables } from './official-docs';
 
 const CHAPTERS_DIR = new URL('../content/chapters/', import.meta.url);
 
@@ -22,6 +23,10 @@ const ERROR_CODES = readJson<{
 }>('../../tracking/error-codes.json');
 const RELEASE_LOCK = readJson<{ e2e: string }>(
   '../../tracking/release.lock.json',
+);
+const BUNDLED_ERRORS_MDX = readFileSync(
+  new URL('../../node_modules/e2e/docs/reference/errors.mdx', import.meta.url),
+  'utf8',
 );
 
 function frontmatterValue(source: string, key: string): string {
@@ -76,11 +81,26 @@ describe('ERROR_ENTRIES', () => {
     );
   });
 
+  it('lists each code of the bundled errors.mdx once', () => {
+    const bundled = errorCodesInTables(BUNDLED_ERRORS_MDX);
+    expect(bundled.length).toBeGreaterThan(0);
+    expect(new Set(ERROR_CODES.codes).size).toBe(ERROR_CODES.codes.length);
+    expect([...ERROR_CODES.codes].sort()).toEqual(bundled.sort());
+  });
+
   it('splits the official codes between the reverse lookup and the recorded omissions', () => {
     expect(ERROR_CODES.codes.length).toBeGreaterThan(0);
-    expect([...codes, ...ERROR_CODES.notInReverseLookup].sort()).toEqual(
-      [...ERROR_CODES.codes].sort(),
+    const split = [...codes, ...ERROR_CODES.notInReverseLookup];
+    const duplicated = split.filter(
+      (code, index) => split.indexOf(code) !== index,
     );
+    const unofficial = split.filter(
+      (code) => !ERROR_CODES.codes.includes(code),
+    );
+    const missing = ERROR_CODES.codes.filter((code) => !split.includes(code));
+    expect(duplicated, 'duplicated').toEqual([]);
+    expect(unofficial, 'not in the official table').toEqual([]);
+    expect(missing, 'neither in the reverse lookup nor omitted').toEqual([]);
   });
 
   it('lists every official error code the chapters mention', () => {
