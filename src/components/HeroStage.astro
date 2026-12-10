@@ -1,5 +1,6 @@
 ---
 import { Code } from 'astro-expressive-code/components';
+import { PINNED_VERSIONS } from '../lib/release-lock';
 
 type TokenKind = 'muted' | 'primary' | 'strong' | 'accent' | 'pass' | 'agent';
 
@@ -22,6 +23,8 @@ interface StageMode {
   traceTitle: string;
   traceLines: OutputLine[];
 }
+
+const runHeaderVersion = ` e2e v${PINNED_VERSIONS.e2e}`;
 
 const todoAgentCode = `import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
@@ -62,7 +65,7 @@ test('adds a todo item', async ({ app, screen }) => {
       ],
       [
         { text: ' RUN ', kind: 'accent' },
-        { text: ' e2e v0.25.0', kind: 'muted' },
+        { text: runHeaderVersion, kind: 'muted' },
       ],
       [
         { text: ' ✓ ', kind: 'pass' },
@@ -123,7 +126,7 @@ test('adds a todo item', async ({ app, screen }) => {
       ],
       [
         { text: ' RUN ', kind: 'accent' },
-        { text: ' e2e v0.25.0', kind: 'muted' },
+        { text: runHeaderVersion, kind: 'muted' },
       ],
       [
         { text: ' ✓ ', kind: 'pass' },
@@ -185,7 +188,7 @@ test('adds a todo item', async ({ app, screen }) => {
       ],
       [
         { text: ' RUN ', kind: 'accent' },
-        { text: ' e2e v0.25.0', kind: 'muted' },
+        { text: runHeaderVersion, kind: 'muted' },
       ],
       [
         { text: ' ✓ ', kind: 'pass' },

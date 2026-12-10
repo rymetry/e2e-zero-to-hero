@@ -7,6 +7,7 @@
   - ブラウザ永続状態（`localStorage`）の学習進捗は `src/lib/progress-store.ts` のみに閉じ込める（テーマ保存の例外は下表）。
   - Astro Content Collections（`astro:content` 仮想モジュール）へのアクセスは `src/lib/chapters.ts` に閉じ込め、純粋な計算ロジックは `src/lib/chapter-utils.ts` へ分離する。
   - 解答例（`solutions/<slug>/*`）のビルド時 raw 読込・存在検証は `src/lib/solutions.ts` に閉じ込める。
+  - 基準リリース（`tracking/release.lock.json`）のビルド時読込と版の取り出しは `src/lib/release-lock.ts` に閉じ込める。
 - I/O の手段（`localStorage` 直接アクセス、`getCollection`、`node:fs`）は層の外に渡さない。UI・ページからは入口のみを使う。
 - 守り方は、`tsconfig.json`・`biome.json`・`mutator.config.ts` による境界分離と、テスト・レビューで担保する。
 - interface と抽象化は、2 つ目の実装が必要になってから作る。
@@ -27,7 +28,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | Search | Pagefind | `astro build && pagefind --site dist`、動的 `/* @vite-ignore */` import、`SolutionReveal` は `data-pagefind-ignore` |
 | Data | Astro Content Collections (`src/content/chapters/*.mdx`) + `solutions/<slug>/*` + `localStorage` | 解答コードは `src/` 外に隔離し `tsconfig`/`biome`/`mutator` から除外 |
 | Lint / Format | Biome + `astro check` + `tsc` | Biome は `.ts/.mts/.js/.mjs/.json/.jsonc/.css`（Tailwind v4 directives 対応）、`.astro` は `astro check` に責務分離。解答例は `tsc -p tsconfig.solutions.json` で型検査 |
-| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）とリリース追従の判定（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト。主要 3 パッケージの `devDependencies` とロックの版の一致、同梱の `docs/reference/errors.mdx` とエラー逆引きの照合、公式ドキュメントのリンク・見出しアンカー・`tracking/docs-map.json` の参照先と同梱 docs の照合も検査 |
+| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）とリリース追従の判定（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト。主要 3 パッケージについて `devDependencies` と主要文書（README・AGENTS・環境セットアップ・第 01 章・付録 A）の版がロックと一致すること、同梱の `docs/reference/errors.mdx` とエラー逆引きの照合、公式ドキュメントのリンク・見出しアンカー・`tracking/docs-map.json` の参照先と同梱 docs の照合も検査 |
 
 ### 層と入口
 
@@ -36,6 +37,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | コンテンツ取得 | `src/lib/` | `src/lib/chapters.ts` | `astro:content` (`getCollection`) の呼び出しを 1 箇所に閉じ込め、ソート・フィルタ等の純粋ロジック（`src/lib/chapter-utils.ts`）を Vitest / mutator で直接テスト可能に保つ | `src/content.config.ts`（Astro がスキーマ定義の配置をルート固定で要求するため） |
 | ブラウザ進捗永続化 | `src/lib/` | `src/lib/progress-store.ts` | `localStorage` の読み書き・キー名・スキーマ検証・フォールバックを 1 箇所に閉じ込める | `src/layouts/BaseLayout.astro` のテーマ FOUC 防止 `<script is:inline>`（初回描画前に同期実行する必要があるため）、および `src/components/ThemeToggle.astro` のテーマ保存（`e2e-zero-to-hero:theme` への書き込み） |
 | 解答例 raw 読込 | `src/lib/` | `src/lib/solutions.ts` | `solutions/<slug>/*` のビルド時ファイル読込・パストラバーサル防止・存在検証を 1 箇所に閉じ込める | なし |
+| 基準リリース読込 | `src/lib/` | `src/lib/release-lock.ts` | `tracking/release.lock.json` のビルド時読込と、主要 3 パッケージのタグの検証・版の取り出しを 1 箇所に閉じ込め、トップとフッターへ版を渡す（ロックの書き込みはリリース追従 CLI が担う） | なし |
 | リリース追従 CLI | `scripts/` | `scripts/release-diff.mjs`、`scripts/release-issue.mjs` | `gh` による上流 `e2e-inc/e2e` の読み出し、`tracking/release.lock.json` の読み書き、追従 Issue の作成・更新・通知を入口に閉じ込め、リリースの選別・docs ツリーの比較・レポートの整形・Issue 操作の計画は `scripts/lib/*.mjs` の純粋関数として Vitest / mutator で直接テスト可能に保つ（ビルド成果物とは独立した運用スクリプト） | なし |
 
 守り方:
@@ -59,3 +61,4 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 - 2026-12-10(rymetry): リリース差分の検出を Compare API（300 ファイル上限）から Git Trees API の blob SHA 比較へ移し、英語原本を `docs/*.mdx`・`docs/docs.json`・`docs/{ci,examples,frameworks,guides,integrations,migrate,reference,snippets}/**` のホワイトリストで追跡する。判定と整形は `scripts/lib/` の純粋関数に分け、`gh` の呼び出しは入口のスクリプトに残す。理由: 大きなリリースや翻訳ディレクトリの追加で差分を取りこぼさず、固定データで検証できるようにするため。退けた案: 翻訳ディレクトリの除外リスト（言語が増えるたびに漏れる）。
 - 2026-12-10(rymetry): 週次のリリース追従 Issue の状態は GitHub だけに置く。本文 1 行目には固定の管理マーカー（`<!-- release-watch:report -->`）だけを置き、通知したタグは通知コメント 1 行目のマーカーにだけ書く。起票時には、レポートのすべてのタグを知らせる通知コメントも投稿する。再実行のたびに実際の本文とコメントを読み、未反映の更新と、どの通知コメントにもないタグの通知だけを補う。更新先は open・`docs-sync` ラベル付き・本文 1 行目がマーカーと一致の 3 条件で Issue から選び（Pull Request は除く）、2 件以上なら新しいリリースの有無にかかわらず編集せずに失敗させる。通知済みのタグは、Issue の作成者が書いた通知コメントだけから読む。理由: 本文更新と通知の片方だけが成功した実行を再実行で収束させ、ラベルだけが付いた手動・親 Issue（#13）を書き換えず、公開リポジトリで第三者が通知マーカー付きのコメントを書いて通知を止められないようにし、本文の長さをタグの数によらず `--max-chars` で決めるため。退けた案: タイトル検索（改名で見失い、検索インデックスが遅れる）、リポジトリ内の状態ファイル（Actions からのコミットが要り、GitHub 側と食い違いうる）、本文マーカーへのタグの JSON（タグの数に比例して伸び、150 タグで 6,354 文字になり、`--max-chars 60000` のレポートと合わせて本文の上限 65536 文字を超える）。
 - 2026-12-09(rymetry): `e2e`・`@e2e-dev/web`・`@e2e-dev/core` を `tracking/release.lock.json` と同じ版で `devDependencies` に完全一致で固定し、静的検証に使う（[ADR 0001](../adr/0001-e2e-dev-dependencies-for-static-verification.md)）。検証の範囲は、解答例（`solutions/`）の型検査、同梱 docs（`node_modules/e2e/docs/`）との照合（エラーコード表、公式ドキュメントのリンクと見出しアンカー、`tracking/docs-map.json` の参照先）、依存とロックの版の一致とする。実ブラウザでの E2E 実行は `testing-sandbox` の CI に任せる。理由: 上流のリリースで解答例の型、エラーコード、リンクが壊れたことを、AI モデルのキーなしで CI が毎回検出できるようにするため。e2e 系のパッケージには `postinstall` もブラウザの自動ダウンロードもなく、ビルド環境は軽いまま保てる。退けた案: 依存を入れない（解答例の型の破壊を検出できず、エラーコードとリンクの確認が手作業になる）、一時ディレクトリで解答例を実行するハーネス（章で作る設定やモデルに依存するファイルを教材と二重に管理することになる）、`solutions/package.json` への分離（ロックファイル、CI、Dependabot の設定が二重になる）。
+- 2026-12-10(rymetry): トップとフッターに出す主要 3 パッケージの版を `tracking/release.lock.json` から取り、読込の入口を `src/lib/release-lock.ts` に置いた（`solutions.ts` と同じ形の層）。ロックは `node:fs` ではなく JSON の import で読み、タグが `<パッケージ名>@<major>.<minor>.<patch>` でなければビルドを失敗させる。章の frontmatter・スキーマ・`ChapterMeta` の `e2eVersion`・`webVersion` はどこからも読まれていなかったので廃止した。理由: リリースを進めるたびに表示の版を手で直す箇所をなくすため。JSON の import は作業ディレクトリに依存せず、Vite がロックを依存として追跡する。
