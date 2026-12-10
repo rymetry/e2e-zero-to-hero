@@ -333,6 +333,10 @@ const tocItems = [
                   <td>@e2e-dev/html-reporter が生成した HTML レポートをブラウザで開く</td>
                 </tr>
                 <tr>
+                  <td class="mono-cell">npx e2e merge-reports .e2e/shard-* --output .e2e/merged</td>
+                  <td>--shard で分けた全シャードの出力を 1 つのレポートに統合（0 件のシャードを含め 1 つでも欠けると終了コード 2）</td>
+                </tr>
+                <tr>
                   <td class="mono-cell">npx e2e explore --changed-since origin/main</td>
                   <td>コミットメッセージと差分（pull_request ジョブでは PR のタイトル・本文も）を踏まえて影響範囲を自律探索</td>
                 </tr>

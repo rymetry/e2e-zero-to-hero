@@ -3,9 +3,9 @@ chapterNumber: "12"
 order: 12
 part: "part-1"
 title: "CI とレポーター"
-summary: "CI モードの挙動、タグ・シャードによる絞り込み、各種レポーター（dot / line / ctrf / htmlReporter など）、e2e report、GitHub Actions や Vercel Previews 連携を学びます。"
+summary: "CI モードの挙動、タグ・シャードによる絞り込み、各種レポーター（dot / line / ctrf / htmlReporter など）、e2e report、GitHub Actions でのシャード実行と e2e merge-reports による統合、Vercel Previews 連携を学びます。"
 modelRequirement: "optional"
-estimatedMinutes: 35
+estimatedMinutes: 50
 prerequisites:
   - "第 11 章までを終えていること"
 solutionFiles: []
@@ -17,11 +17,13 @@ solutionFiles: []
 - タグとフィルタ、シャードで「CI で走らせるもの」を選ぶ方法（`--tag`、`--exclude-tag`、`--grep`、`--target`、`--last-failed`、`--shard`）。
 - 各種レポーター（`list`、`dot`、`line`、`json`、`junit`、`markdown`、`ctrf`、`@e2e-dev/github`、`@e2e-dev/html-reporter`）、stdout / stderr 分離、`e2e/reporters` ファクトリ、`e2e report`。
 - `e2e init --ci` によるワークフロー自動生成、GitHub Actions の書き方、Vercel Previews 連携。
+- シャードの出力を artifact に保存し、集約ジョブの `e2e merge-reports` で 1 つのレポートに統合する演習（テストが通るとき、失敗するとき、シャードが欠けたとき）。
 
 ## 前提
 
 - [第 11 章](/chapters/11-page-objects-and-visual/)までを終えていること。
 - ローカルの手順にモデルは不要です。GitHub 上で `agent` タグのテストまで走らせるのは任意で、Vercel AI Gateway などの API キーが要ります。
+- 第 7 節の演習では、`my-e2e-hands-on` を GitHub のリポジトリに push し、artifact のダウンロードに `gh`（GitHub CLI）、レポートの確認に `jq` を使います。
 
 ## 一緒にやってみる
 
@@ -171,7 +173,7 @@ npx e2e run --shard 3/3 --exclude-tag agent --exclude-tag visual --pass-with-no-
 npx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
 ```
 
-`--output` は必須で、統合した `report.json`、コピーした成果物、`trace.md`、レポーターの出力を置く新しいディレクトリを指定します。`--reporter` に指定できるのは `json`・`junit`・`markdown`・`ctrf` で、実行中の進捗を表示する `list`・`dot`・`line` は使えません。統合には同じ実行の全シャードの出力ディレクトリが丸ごと必要で、テストが 0 件だったシャードも含めて 1 つでも欠けると失敗します。各シャードのレポートには、どのシャードかが `run.shard` に記録されます。統合したレポートには `run.shard` がなく、元のシャードの一覧が `run.merge` に入ります。CI で各ジョブの出力を 1 か所に集める手順は、公式ドキュメントの「[Sharding](https://e2e.com/docs/ci#sharding)」にあります。
+`--output` は必須で、統合した `report.json`、コピーした成果物、`trace.md`、レポーターの出力を置く新しいディレクトリを指定します。`--reporter` に指定できるのは `json`・`junit`・`markdown`・`ctrf` で、実行中の進捗を表示する `list`・`dot`・`line` は使えません。統合には同じ実行の全シャードの出力ディレクトリが丸ごと必要で、テストが 0 件だったシャードも含めて 1 つでも欠けると失敗します。各シャードのレポートには、どのシャードかが `run.shard` に記録されます。統合したレポートには `run.shard` がなく、元のシャードの一覧が `run.merge` に入ります。CI で各ジョブの出力を集めて統合する手順は、第 7 節で GitHub Actions を使って試します（公式ドキュメントの「[Sharding](https://e2e.com/docs/ci#sharding)」に沿っています）。
 
 ### 5. ワークフローを書く（または `e2e init --ci` で生成する）
 
@@ -268,7 +270,236 @@ jobs:
 
 秘密情報の注意です。モデルのキーを渡したジョブは、そのキーをテストと依存パッケージの全コードに渡しています。公開リポジトリでは、`pull_request` イベントで fork からの PR に GitHub が Secrets を渡さないので、このワークフローでも外部の PR から鍵は漏れません。非公開リポジトリは事情が違い、設定の「Send secrets to workflows from pull requests」を有効にすると fork の PR にも Secrets が渡ります。どちらの場合も、信頼できないブランチのコードに鍵を渡さないようにしてください。
 
-### 7. 変更に関係するテストだけ走らせる（紹介のみ）
+### 7. シャードを CI で実行して統合する（演習）
+
+第 4 節の `--shard` と `e2e merge-reports` を、GitHub Actions のワークフローにします。3 つのジョブでシャードを実行し、それぞれの出力を artifact に保存します。最後に集約ジョブが全シャードの出力をダウンロードし、1 つのレポートに統合します。テストが全部通るときと失敗するときの両方を GitHub で動かし、ダウンロードした出力で統合先のレポートと成果物を確かめます。
+
+#### PR コメントを集約ジョブに移す
+
+シャードの各ジョブが `github()` を持つと、それぞれが自分のシャードの結果だけを報告します。マトリクスのジョブは同じ PR コメントを共有するので、最後に終わったシャードの結果で上書きされます（公式ドキュメントの [Pull request comments](https://e2e.com/docs/github#matrix-jobs) の「Matrix jobs」）。統合した結果を 1 回だけ投稿するため、第 3 節の config 例にある `github()` を `e2e.config.ts` の `reporters` から外し、集約ジョブだけが読む設定ファイルを作ります。
+
+```ts title="my-e2e-hands-on/e2e.merge.config.ts"
+// 集約ジョブの e2e merge-reports だけが読む設定
+import { github } from '@e2e-dev/github';
+import { defineConfig } from 'e2e';
+import base from './e2e.config.ts';
+
+export default defineConfig({
+  ...base,
+  reporters: [github()],
+});
+```
+
+- `e2e merge-reports` は終わった実行のレポートを読むので、使えるのは実行の完了時に呼ばれるレポーター（`onRunFinished`）だけです。`github()` はここで PR にコメントします。
+- `reporters` を `github()` だけにしたのは、第 3 節の config 例にある `junit({ outputFile: 'reports/junit.xml' })` を引き継がないためです。引き継ぐと、統合した `junit.xml` が `--output` の外の `reports/` に出ます。`--reporter junit,markdown` で足す 2 つは、`--output` のディレクトリに書きます。
+- `github()` を外すと、第 5 節の `e2e.yml` は PR にコメントしなくなります。この演習では、`e2e.yml` を次のワークフローに置き換えます。
+
+#### ワークフローを書く
+
+`.github/workflows/e2e.yml` を次の内容に置き換えます。シャードを実行するジョブ `e2e` と、統合する集約ジョブ `merge` の 2 段です。この演習はモデルを使わないので、`agent` と `visual` のタグを常に除きます。キーがあるときに `agent` タグのテストも走らせるなら、第 5 節の `Decide which tags to leave out` ステップと `AI_GATEWAY_API_KEY` をシャードのジョブに移します。
+
+```yaml
+name: e2e
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      break_sign_in:
+        description: 第 09 章のサインインをわざと失敗させる
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+
+      - name: Install browsers
+        run: npx e2e-web install chromium --with-deps
+
+      - name: Break the sign-in on purpose
+        if: ${{ inputs.break_sign_in }}
+        run: echo "E2E_USER_ALICE_PASSWORD=wrongpass" >> "$GITHUB_ENV"
+
+      - name: Run e2e
+        run: npx e2e run --shard ${{ matrix.shard }}/3 --exclude-tag agent --exclude-tag visual --pass-with-no-tests --output .e2e/shard-${{ matrix.shard }}
+
+      - name: Upload shard output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: .e2e/shard-${{ matrix.shard }}
+          include-hidden-files: true
+
+  merge:
+    needs: e2e
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # e2e.merge.config.ts の github() が PR にコメントするため
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+
+      - name: Download shard outputs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: shard-*-attempt-${{ github.run_attempt }}
+          path: .e2e
+          merge-multiple: false
+
+      - name: Merge reports
+        run: npx e2e merge-reports .e2e/shard-* --config e2e.merge.config.ts --output .e2e/merged --reporter junit,markdown
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Upload merged report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: merged-attempt-${{ github.run_attempt }}
+          path: .e2e/merged
+          include-hidden-files: true
+```
+
+**観察ポイント**
+
+- `fail-fast: false` は、1 つのシャードが失敗してもほかのシャードを最後まで走らせます。既定の `true` では、失敗した時点で実行中のシャードが取り消され、その出力が保存されません。
+- `--pass-with-no-tests` は、テストが 0 件になったシャードを成功で終わらせます。0 件のシャードも `report.json` を書き、統合にはその出力も要ります。
+- `Upload shard output` は、テストが失敗したシャードの出力も `if: ${{ !cancelled() }}` で保存します。`.e2e/shard-<番号>` を丸ごと上げるので、`report.json`、`results/`（失敗時のスクリーンショットと `trace.md`）、`--last-failed` で再実行したときの `report-with-reruns.json` がそろいます。`e2e merge-reports` はレポートが指すファイルがそろっているかを確かめるので、`report.json` だけでは統合できません。
+- artifact 名の `github.run_attempt` は、同じ実行を再実行するたびに 1 ずつ増える試行番号です。シャードのレポートには実行や試行の ID が入っていないので、`e2e merge-reports` は別の試行のシャードが混ざっても見分けられません。集約ジョブは `pattern` で今の試行の artifact だけを選び、`merge-multiple: false` で artifact ごとに `.e2e/shard-1-attempt-1` のような別のディレクトリへ展開します。
+- 集約ジョブは `needs: e2e` で全シャードの終了を待ち、`if: ${{ !cancelled() }}` によってシャードが失敗したときも動きます。この `if` が無いと、シャードが 1 つ失敗しただけで集約ジョブは実行されません。終わったレポートを読むだけなので、ブラウザは入れません。
+- `e2e merge-reports` は、統合した実行の終了コード（テストが失敗していれば `1`）を返し、統合できなかったときは `2` を返します。シャードが 1 つでも欠けると `2` です。どちらの場合も集約ジョブは失敗します。
+- `Upload merged report` は `.e2e/merged` を丸ごと保存します。統合した `trace.md` は、シャードごとにコピーされたスクリーンショットを相対パスで指すので、ディレクトリごと上げないとリンクが切れます。
+- ワークフロー全体の権限は `contents: read` にし、`pull-requests: write` と `GITHUB_TOKEN` は集約ジョブにだけ渡します。ジョブの権限はそのジョブで動くすべてのコードに及ぶので、テストと依存パッケージを動かすシャードのジョブには書き込み権限を渡しません。
+
+#### テストが通るときを確かめる
+
+1. `e2e.config.ts`、`e2e.merge.config.ts`、`.github/workflows/e2e.yml` をコミットして push します。PR を作ると、集約ジョブが PR にコメントを 1 件付けます。PR の無い実行では、集約ジョブのジョブサマリーに同じ内容が出ます。
+2. `Actions` タブで、`e2e (1)`、`e2e (2)`、`e2e (3)`、`merge` がすべて成功したことを確かめます。実行ページの Artifacts には `shard-1-attempt-1`、`shard-2-attempt-1`、`shard-3-attempt-1`、`merged-attempt-1` が並びます。
+3. 実行の ID を調べ、artifact をすべてダウンロードします。`gh run download` は artifact ごとに、その名前のディレクトリへ展開します。ダウンロードしたファイルはコミットしないので、`.gitignore` に `.e2e/ci-*/` を足しておきます。
+
+```bash
+gh run list --workflow e2e.yml --limit 3
+gh run download <実行の ID> --dir .e2e/ci-pass
+ls .e2e/ci-pass
+```
+
+```text
+merged-attempt-1
+shard-1-attempt-1
+shard-2-attempt-1
+shard-3-attempt-1
+```
+
+4. 統合先のレポートを確かめます。
+
+```bash
+jq '.run.shard' .e2e/ci-pass/merged-attempt-1/report.json
+jq -c '.run.merge.shards[] | {index, status, exitCode}' .e2e/ci-pass/merged-attempt-1/report.json
+grep -m1 '<testsuites' .e2e/ci-pass/merged-attempt-1/junit.xml
+ls .e2e/ci-pass/merged-attempt-1
+```
+
+```text
+null
+{"index":1,"status":"passed","exitCode":0}
+{"index":2,"status":"passed","exitCode":0}
+{"index":3,"status":"passed","exitCode":0}
+<testsuites name="e2e" tests="7" failures="0" errors="0" skipped="0" time="…">
+junit.xml
+report.json
+results
+summary.md
+```
+
+統合したレポートには `run.shard` が無く、`run.merge.shards` に 3 つのシャードが番号順に並びます。JUnit の `tests` は全シャードのテストの合計で、件数（ここでは 7）は手元のテストの数で変わります。`summary.md` は PR コメントと同じ形の要約で、1 行目が `e2e: 7 passed` のような見出しです。`results/` には、テストごとのディレクトリに `trace.md` があります。
+
+#### テストが失敗するときを確かめる
+
+`workflow_dispatch` の入力 `break_sign_in` を有効にすると、`Break the sign-in on purpose` が [第 09 章](/chapters/09-authentication/)の `E2E_USER_ALICE_PASSWORD` を誤ったパスワードにします。コードを変えずに、サインインの setup テストを失敗させる方法です。値を `env:` に直接書かず、入力が有効なときだけ `$GITHUB_ENV` に書き込むのは、`E2E_USER_ALICE_PASSWORD` が空の値でも設定されると、config の検査で `INVALID_CONFIG` になるからです。
+
+```bash
+gh workflow run e2e.yml -f break_sign_in=true
+```
+
+`Actions` タブの `Run workflow` で `break_sign_in` に印を付けても同じです。手動の実行は、ワークフローがデフォルトブランチにあるときに使えます。
+
+1. サインインに関わるテストを含むシャードのジョブが失敗し、ほかのシャードは最後まで走って成功します。
+2. `merge` も動き、統合したレポートでテストの失敗を報告して、終了コード `1` で失敗します。Artifacts は成功時と同じ 4 つです。
+3. 新しい実行の ID でダウンロードし、統合先を確かめます。
+
+```bash
+gh run download <実行の ID> --dir .e2e/ci-fail
+jq -c '.run.merge.shards[] | {index, status, exitCode}' .e2e/ci-fail/merged-attempt-1/report.json
+grep -m1 '<testsuites' .e2e/ci-fail/merged-attempt-1/junit.xml
+find .e2e/ci-fail/merged-attempt-1/results -name '*.png'
+```
+
+```text
+{"index":1,"status":"passed","exitCode":0}
+{"index":2,"status":"failed","exitCode":1}
+{"index":3,"status":"passed","exitCode":0}
+<testsuites name="e2e" tests="7" failures="1" errors="0" skipped="1" time="…">
+.e2e/ci-fail/merged-attempt-1/results/shard-2/auth-setup-sign-in-as-alice-…/attempt-1/screenshots/001-failure.png
+.e2e/ci-fail/merged-attempt-1/results/shard-2/auth-setup-sign-in-as-alice-…/attempt-2/screenshots/001-failure.png
+```
+
+**観察ポイント**
+
+- 失敗したシャードは `status` が `failed`、`exitCode` が `1` です。どのシャードが失敗するか、失敗と skip が何件かは、手元のテストの分かれ方で変わります。
+- `sign in as alice` が失敗し、`session: 'alice'` のテストは setup の失敗で skip されます。JUnit では `failures` と `skipped` に数えられます。
+- 失敗したテストのスクリーンショットは、`results/shard-<番号>/` の下にシャードと試行ごとにコピーされます。CI では再試行が 1 回入るので、`attempt-1` と `attempt-2` の 2 つがあります。`results/<テスト>/trace.md` には失敗の内容とこれらのファイルへのリンクがあり、第 08 章と同じ手順で読めます。
+
+#### 欠けたシャードで統合が失敗することを確かめる
+
+ダウンロードしたシャードの出力は、手元でも統合できます。全シャードを渡す統合と、シャード 2 を外した統合を比べます。
+
+```bash
+npx e2e merge-reports .e2e/ci-pass/shard-* --config e2e.merge.config.ts --output .e2e/ci-pass/merged-local --reporter junit,markdown
+echo $?
+npx e2e merge-reports .e2e/ci-pass/shard-1-attempt-1 .e2e/ci-pass/shard-3-attempt-1 --output .e2e/ci-pass/merged-missing
+echo $?
+```
+
+```text
+Merged 3 shard reports: passed (7 selected, 0 failed)
+0
+e2e merge-reports: missing shard 2 of 3; download the output of every shard from this CI run
+2
+```
+
+- 1 つ目は集約ジョブと同じ統合です。`.e2e/ci-pass/merged-local` に、`merged-attempt-1` と同じ構成のレポートができます。手元では `github()` は何も書きません。
+- 2 つ目はシャード 2 が無いので統合できず、終了コード `2` で止まります。`merged-missing` は作られません。テストが 0 件のシャードを外しても同じです。CI でシャードのジョブが取り消されたときや出力の保存に失敗したときも、集約ジョブはこのエラーで失敗します。
+- `--output` には、まだ無いディレクトリを指定します。既にあると `--output must be a new directory outside the shard inputs` で止まります。
+
+### 8. 変更に関係するテストだけ走らせる（紹介のみ）
 
 `--changed-since origin/main` と `@e2e-dev/decision` の「decision filter」を組み合わせると、変更に影響されないテストをモデルの判断で省けます。設定の詳細は [Test filters](https://e2e.com/docs/filters) を読んでください。
 
@@ -277,9 +508,9 @@ jobs:
 - [Continuous integration](https://e2e.com/docs/ci)（公式ドキュメント）: 「Upload the reports」「Model credentials」「What CI changes」「Sharding」。
 - [GitHub Actions](https://e2e.com/docs/ci/github-actions): 「Web」のワークフロー全文。
 - [Vercel Previews](https://e2e.com/docs/ci/vercel-previews): プレビュー環境テストと本番ゲート。
-- [Reporters リファレンス](https://e2e.com/docs/reference/reporters): 「Built-in reporters」（`dot`、`line`、`ctrf`、`htmlReporter()`、stdout/stderr 契約）。
-- [Pull request comments](https://e2e.com/docs/github): `@e2e-dev/github` の設定と PR コメントの形。
-- [CLI リファレンス](https://e2e.com/docs/reference/cli): `e2e init --ci`、`e2e report`。
+- [Reporters リファレンス](https://e2e.com/docs/reference/reporters): 「Built-in reporters」（`dot`、`line`、`ctrf`、`htmlReporter()`、stdout/stderr 契約）、「Merged shard reports」（`run.merge`）。
+- [Pull request comments](https://e2e.com/docs/github): `@e2e-dev/github` の設定と PR コメントの形、「Matrix jobs」。
+- [CLI リファレンス](https://e2e.com/docs/reference/cli): `e2e init --ci`、`e2e report`、`e2e merge-reports`。
 - オフライン補足: `npx e2e guide running`。
 
 ## 自分でやってみる
@@ -301,11 +532,17 @@ jobs:
 | `BROWSER_INSTALL_FAILED` | ブラウザのダウンロードやインストール自体が失敗した（ブラウザが無いだけなら自動でダウンロードされる） | ログで失敗の理由を確かめ、`npx e2e-web install chromium --with-deps` を別ステップで実行する |
 | `APP_ALREADY_RUNNING` | CI は `reuseExisting` を無視する | CI では自分で起動したプロセスを残さない |
 | 失敗したのに成果物が無い | `if: ${{ !cancelled() }}` が無い | upload ステップに付ける |
+| 集約ジョブが `missing shard 2 of 3` で失敗 | シャードの出力が届いていない（ジョブの取り消し、保存ステップの `if` 漏れなど）。「Re-run failed jobs」では、再実行しなかったシャードの artifact が前の試行の名前のまま残る | 同じ試行の全シャードを集める。再実行は「Re-run all jobs」にする |
+| 集約ジョブが `artifact "…" is missing from shard 2` で失敗 | シャードの出力を `report.json` だけ保存した | `.e2e/shard-<番号>` を丸ごと保存する |
+| 失敗したはずの統合結果が `passed` | 別の実行・試行のシャードの出力が混ざった（`e2e merge-reports` は見分けられない） | artifact 名に `github.run_attempt` を入れ、`pattern` で今の試行だけを集める |
+| `unknown finished-run reporter "list"` | `e2e merge-reports` の `--reporter` に `list`・`dot`・`line` を渡した | `json`・`junit`・`markdown`・`ctrf` から選ぶ |
+| 集約ジョブが `credential "alice" password must be …` で失敗 | `e2e merge-reports` も config を読み込んで検査する。config が読む環境変数をシャードのジョブにだけ渡した | 集約ジョブにも同じ環境変数を渡す |
 
 ## まとめ
 
 - `CI=1` にすると、再試行 1 回、並列 1、キャッシュ `read-only`、`.only` の禁止、`reuseExisting` の無視に切り替わります。
-- タグやシャードで CI の対象を選び、`e2e list` で事前に確かめます。シャードごとの出力は `e2e merge-reports` で 1 つのレポートに統合できます。
+- タグやシャードで CI の対象を選び、`e2e list` で事前に確かめます。
+- シャードの出力は、失敗したシャードと 0 件のシャードを含めて同じ試行の全シャード分を集め、集約ジョブの `e2e merge-reports` で統合します。1 つでも欠けると統合は終了コード `2` で失敗します。PR コメントの `github()` と書き込み権限は、集約ジョブにだけ置きます。
 - `--reporter list,json` を併用できるようになり、`dot`・`line`・`ctrf`・`htmlReporter()`（`npx e2e report`）など用途に合ったレポーターを選べます。
 - ワークフローは `e2e init --ci` で生成でき、GitHub Actions や Vercel Previews とも連携できます。
 
