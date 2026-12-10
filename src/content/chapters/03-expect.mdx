@@ -104,7 +104,7 @@ test('text matchers: exact, contained, pattern', async ({ app, screen }) => {
 
 ### 4. スピナーが見えないことと、処理が終わったことは違う
 
-第 3 節の観察ポイントを、実際の trace で確かめます。`/slow` は "Loading…" という `status`（スピナーの代わり）を 2 秒出し、それと入れ替わりに "Loaded" の見出しを出すページです。
+第 3 節の観察ポイントを、実際の trace で確かめます。`/slow` は "Loading…" という `status`（スピナーの代わり）を 2 秒出し、それと入れ替わりに "Loaded" の見出しを出すページです。ここでは `trace.md` で待ち時間の差を比べる実験として、`toBeVisible()` の前に `.not.toBeVisible()` を置いています（実際のテストでは `.not.toBeVisible()` を書かず、完了を示す "Loaded" の表示だけを確かめます）。
 
 ```ts
 test('a hidden spinner does not mean the page has loaded', async ({ app, screen }) => {
@@ -136,10 +136,10 @@ npx e2e run tests/03-expect/expect.e2e.ts --grep "hidden spinner"
 
 - Steps の 2 の `.not.toBeVisible()` は数十ミリ秒で通り、読み直した記録（`expect passed after N reads`）がありません。最初の読み取りで通っています。
 - このページでは "Loading…" が消えるのと同時に "Loaded" が出ます。それなのに Steps の 3 では "Loaded" が出るまで約 2 秒待っているので、Steps の 2 が読んだのは "Loading…" が描画される前の画面です。`app.open` は、アプリが中身を描画し終える前に戻ることがあります。
-- 初回の描画が速い環境（ページを開いた直後の通信がすぐ返る場合など）では、Steps の 2 と 3 の待ち方が逆になります。2 が "Loading…" を読み、消えるまで約 2 秒待ってから通り（`expect passed after 22 reads in 2.0s: default states (1 match) x21 -> at 2005ms no node (0 matches)`）、3 はすぐ通ります。どちらになるかは `app.open` から戻った時点で描画が済んでいるかどうかで決まるので、同じテストでも環境によって変わります。
+- 初回の描画が速い環境（ページを開いた直後の通信がすぐ返る場合など）では、Steps の 2 と 3 の待ち方が逆になります。2 が "Loading…" を読んで消えるまで約 2 秒待ち、3 はすぐ通ります（このとき 2 の trace には `expect passed after 22 reads in 2.0s: default states (1 match) x21 -> at 2005ms no node (0 matches)` のように記録されます）。どちらになるかは `app.open` から戻った時点で描画が済んでいるかどうかで決まるので、同じテストでも環境によって変わります。
 - このように、スピナーが一時的に見えない状態でも `.not.toBeVisible()` は通ります。スピナーが消えた後でも同じように通るので、`.not` が通ったことだけでは、処理が終わったかどうかを区別できません。見えない状態を待つ `toBeHidden()` も、同じく最初の読み取りで通ります。
 - 処理の完了は、スピナーの後に出る表示（ここでは "Loaded" の見出し）を肯定のマッチャーで確かめます。その表示が出るまで待つので、通ったことが完了の根拠になります。
-- 第 2 節の `toBeHidden()` が "Loading…" の消えるのを待てたのは、直前の `textContent()` が "Loading…" を読んでいたからです。
+- 第 2 節の `toBeHidden()` が "Loading…" の消えるのを待てたのは、直前の `textContent()` が "Loading…" の表示を待ってから読んでいたからです。
 
 ### 5. 値、個数、状態、表示領域のマッチャー
 
@@ -314,9 +314,11 @@ npx e2e run tests/03-expect
 `tests/03-expect/delayed-response.e2e.ts` を作り、次を満たすテストを書いてください。題材は `/practice/network` の "Delayed response" です。"Send delayed request" を押すと、`status` に "Waiting for response…" が出て、"Delay (ms)" に入れたミリ秒だけ待った後に `Responded after <ミリ秒>ms` の形に変わります。
 
 1. `/practice/network` を開きます。
-2. "Delayed response" の領域（`region`）の中で、"Delay (ms)" に `1500` を入れ、"Send delayed request" を押します。
+2. "Delayed response" の領域（`region`）の中で、数値入力欄（`spinbutton`）の "Delay (ms)" に `1500` を入れ、"Send delayed request" ボタンを押します。
 3. "Waiting for response…" が消えたことではなく、その後に出る成功の表示で完了を確かめます。名前が "Delay status" の `status` が "Responded after 1500ms" になることを確認します。
-4. 成功を確かめた後で、領域の中にエラーの `alert` が見えていないことを `.not.toBeVisible()` で確認します。この `.not` は部品が 1 つも無くても通ります。一方、`.not.toHaveText('...')` や `.not.toBeChecked()` のように 1 つの部品の文字や状態を読む `.not` は、部品が 1 つも無いと通らず、タイムアウトまで読み続けて失敗します。
+4. 成功を確かめた後で、領域の中にエラーの `alert` が見えていないことを `.not.toBeVisible()` で確認します。
+
+手順 4 の `.not.toBeVisible()` は、部品が 1 つも無くても通ります。一方、`.not.toHaveText('...')` や `.not.toBeChecked()` のように 1 つの部品の文字や状態を読む `.not` は、部品が 1 つも無いと通らず、タイムアウトまで読み続けて失敗します。
 
 `npx e2e run tests/03-expect` で全部通れば合格です。通ったら `trace.md` を開き、`toHaveText` の行で "Waiting for response…" を何回か読んだ後に "Responded after 1500ms" に変わったことも確かめます。詰まったらページ下部の「解答例を見る」を開いて確認してください。
 
@@ -325,10 +327,10 @@ npx e2e run tests/03-expect
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
 | `ASSERTION_FAILED` で `observed: no node` | 待ち時間内に部品が出なかった。ロケータの間違いか、アプリが遅い | 第 02 章の手順でロケータを確認。本当に遅いなら `{ timeout }` |
-| `.not.toHaveText('...')` などが `observed: no node` で失敗 | 1 つの部品の文字や状態を読む `.not` は、部品が 1 つも無い状態では通らない（`.not.toBeVisible()`・`.not.toBeAttached()` は通る） | 見えないことを確かめるなら `.not.toBeVisible()` か `toBeHidden()`、部品が無いことまで確かめるなら `.not.toBeAttached()` を使う |
+| `.not.toHaveText('...')` などが `observed: no node` で失敗 | 1 つの部品の文字や状態を読む `.not` は、部品が 1 つも無い状態では通らない（`.not.toBeVisible()`・`.not.toBeAttached()`・`.not.toBeInViewport()` は通る） | 見えないことを確かめるなら `.not.toBeVisible()` か `toBeHidden()`、部品が無いことまで確かめるなら `.not.toBeAttached()` を使う |
 | `textContent()` で読んだ値が古い | 読み取りは値の変化を待たない | `expect(ロケータ).toHaveText(...)` に書き換える |
 | 操作やページを開いた直後の `.not` がすぐ通り、確かめたい変化を見逃す | `.not` は否定の条件を満たす最初の読み取りで通る。操作の結果やスピナーが描画される前の画面でも通る | その後に来る状態（スピナーと入れ替わりに出る内容など）を肯定のマッチャーで確かめる |
-| `LOCATOR_AMBIGUOUS` が `expect` で出る | 複数に一致した | `toHaveCount` 以外は 1 つに絞る |
+| `LOCATOR_AMBIGUOUS` が `expect` で出る | 複数に一致した | `toHaveCount` とリスト形式の `toHaveText([...])`・`toContainText([...])` 以外は 1 つに絞る |
 | `expect(await ...)` と `await expect(...)` の違いが分からない | 前者は値（待たない）、後者はロケータ（待つ） | 画面の確認は後者 |
 | `STEP_NOT_AWAITED` | `expect.poll` や `toPass()` の `await` を忘れた | 先頭に `await` を付ける |
 
