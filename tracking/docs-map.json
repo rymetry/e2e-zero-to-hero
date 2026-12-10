@@ -6,13 +6,21 @@
       "docs/reference/config.mdx",
       "docs/reference/cli.mdx",
       "docs/models.mdx",
-      "docs/frameworks/nextjs.mdx"
+      "docs/frameworks/nextjs.mdx",
+      "docs/snippets/model-provider.jsx",
+      "docs/snippets/setup-prompt-card.jsx",
+      "docs/snippets/video.jsx",
+      "docs/snippets/video-card.jsx"
     ],
     "00-typescript-basics": [],
     "01-setup-and-first-run": [
       "docs/quickstart.mdx",
       "docs/core-concepts.mdx",
-      "docs/reference/cli.mdx"
+      "docs/reference/cli.mdx",
+      "docs/snippets/model-provider.jsx",
+      "docs/snippets/setup-prompt-card.jsx",
+      "docs/snippets/video.jsx",
+      "docs/snippets/video-card.jsx"
     ],
     "02-locators": ["docs/reference/screen.mdx", "docs/core-concepts.mdx"],
     "03-expect": ["docs/reference/expect.mdx"],
@@ -28,19 +36,23 @@
       "docs/agents.mdx",
       "docs/agent-steps.mdx",
       "docs/reference/agent.mdx",
-      "docs/subscriptions.mdx"
+      "docs/subscriptions.mdx",
+      "docs/snippets/model-provider.jsx",
+      "docs/snippets/video.jsx"
     ],
     "07-replay-cache": [
       "docs/cache.mdx",
       "docs/subscriptions.mdx",
-      "docs/reference/cli.mdx"
+      "docs/reference/cli.mdx",
+      "docs/snippets/video-card.jsx"
     ],
     "08-debugging": ["docs/debugging.mdx", "docs/reference/errors.mdx"],
     "09-authentication": [
       "docs/authentication.mdx",
       "docs/security.mdx",
       "docs/reference/security.mdx",
-      "docs/reference/test.mdx"
+      "docs/reference/test.mdx",
+      "docs/snippets/video.jsx"
     ],
     "10-api-testing": [
       "docs/api-testing.mdx",
@@ -52,7 +64,8 @@
     "11-page-objects-and-visual": [
       "docs/page-object-model.mdx",
       "docs/visual-testing.mdx",
-      "docs/reference/expect.mdx"
+      "docs/reference/expect.mdx",
+      "docs/snippets/video.jsx"
     ],
     "12-ci-and-reporters": [
       "docs/ci.mdx",
@@ -62,13 +75,22 @@
       "docs/filters.mdx",
       "docs/github.mdx",
       "docs/subscriptions.mdx",
-      "docs/reference/cli.mdx"
+      "docs/reference/cli.mdx",
+      "docs/snippets/setup-prompt-card.jsx",
+      "docs/snippets/video.jsx"
     ],
-    "13-explore": ["docs/explore.mdx", "docs/reference/cli.mdx"],
+    "13-explore": [
+      "docs/explore.mdx",
+      "docs/reference/cli.mdx",
+      "docs/snippets/show-more.jsx",
+      "docs/snippets/video.jsx"
+    ],
     "14-coding-agents-mcp-bug-bash": [
       "docs/coding-agents.mdx",
       "docs/reference/mcp.mdx",
-      "docs/explore.mdx"
+      "docs/explore.mdx",
+      "docs/snippets/show-more.jsx",
+      "docs/snippets/video.jsx"
     ],
     "a1-appendix-tools-and-settings": [
       "docs/tools.mdx",
@@ -81,7 +103,9 @@
       "docs/reference/core.mdx",
       "docs/desktop.mdx",
       "docs/frameworks/nextjs.mdx",
-      "docs/self-healing.mdx"
+      "docs/self-healing.mdx",
+      "docs/snippets/video-card.jsx",
+      "docs/snippets/setup-prompt-card.jsx"
     ]
   },
   "pages": {
