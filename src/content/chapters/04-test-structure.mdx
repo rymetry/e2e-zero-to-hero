@@ -341,7 +341,7 @@ test('does not run seeded when unused', async ({ app, screen }) => {
 npx e2e run tests/04-test-structure/fixtures.e2e.ts
 ```
 
-`completes one of the seeded todos` の `trace.md` の Steps は次のようになります（3〜8 の行は省いています）。
+`completes one of the seeded todos` の `trace.md` の Steps は次のようになります（ファイル名と行番号、各行の詳細、3〜8 の行は省いています）。
 
 ```text
 1. ✓ `test.step` "Seed three todos" (1.7s in beforeEach)
@@ -528,7 +528,7 @@ npx e2e run tests/04-test-structure
 | `COLLECTION_ERROR`（`beforeAll` や worker フィクスチャ） | Web でテストスコープの `app` / `screen` / `browser` を `beforeAll` に書いた | UI 準備は `beforeEach` かテストスコープのフィクスチャに移す |
 | `COLLECTION_ERROR`（未知のオプションキー `requires`） | 旧バージョンの `{ requires: ['browser'] }` を書いた | `{ platforms: ['web'] }` に書き換える |
 | 自作フィクスチャが動かない | テストの引数で分割代入しておらず、`auto: true` も付いていない | テスト引数に書くか、`[fn, { auto: true }]` にする |
-| `TEST_SETUP_FAILED`: `use` が呼ばれていない | フィクスチャ関数が `await use(...)` を通らずに終わった | 必ず 1 回だけ `await use(...)` を呼ぶ |
+| `TEST_SETUP_FAILED`: `use()` が呼ばれていない | フィクスチャ関数が `await use(...)` を通らずに終わった | 必ず 1 回だけ `await use(...)` を呼ぶ |
 | `STEP_NOT_AWAITED`（テスト本体） | `test.step(...)` の前に `await` が無い | `await test.step(...)` と書く |
 | `STEP_NOT_AWAITED`（フィクスチャ） | テストスコープのフィクスチャで、`use()` を `test.step` の中で呼んだ | 準備と片付けを別々のステップにし、`use()` はステップの外で呼ぶ |
 | `beforeAll` の `test.step` がレポートに無い | `beforeAll` / `afterAll` と worker フィクスチャのステップは、関数は動くがレポートに残らない | 仕様どおり。レポートで見たい手順は `beforeEach` かテストスコープのフィクスチャに置く |
