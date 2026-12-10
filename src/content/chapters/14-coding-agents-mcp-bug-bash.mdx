@@ -248,6 +248,7 @@ call {tool: "tap_at", args: {x: 668, y: 109}}
 const rows = screen.getByRole('listitem');
 const names = await rows.allTextContents();
 await rows.nth(names.findIndex((name) => name.includes('Milk'))).getByRole('checkbox').check();
+// 座標ツールで追加した Bread が残るため 1 remaining
 await expect(screen.getByRole('status')).toHaveText('1 remaining');
 return names.length;
 ```
