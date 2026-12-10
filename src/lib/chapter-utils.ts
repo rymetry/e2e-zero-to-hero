@@ -23,6 +23,16 @@ export interface ChapterMeta {
 
 export type CurriculumFilter = 'all' | 'no-model' | 'uses-model' | 'incomplete';
 
+// 公開中の Part 1 の章と番号が重ならないよう、最後の章より後の番号を振る。
+export const PART_2_PREVIEW: readonly {
+  chapterNumber: string;
+  title: string;
+}[] = [
+  { chapterNumber: '15', title: 'モバイルテスト環境構築（Expo）' },
+  { chapterNumber: '16', title: 'iOS・Android シミュレータでの操作と検証' },
+  { chapterNumber: '17', title: 'クロスプラットフォーム構成と CI 実行' },
+];
+
 const MODEL_REQUIREMENT_LABELS: Record<ModelRequirement, string> = {
   none: 'モデル不要',
   partial: '一部モデル使用',
