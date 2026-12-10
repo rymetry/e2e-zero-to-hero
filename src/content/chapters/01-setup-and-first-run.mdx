@@ -59,8 +59,8 @@ npx e2e --version     # 0.26.1
 
 なお、既存アプリへ新しく e2e を導入するときは `npx e2e init` を使います。対話ウィザードでは次の項目を選べます。
 
-- **エンジン**: Web（Playwright、既定）、Mobile（iOS/Android）、Electron、Desktop（macOS）から選びます。何も選ばなければエンジンなし（API テストのみ等）です。複数選ぶとエンジンごとにターゲットができ、Electron を選ぶと `@e2e-dev/electron`、Desktop を選ぶと `@e2e-dev/desktop` が `devDependencies` に加わります。`--engine web,electron` のようにフラグで選ぶときの値は `web`・`mobile`・`electron`・`desktop`・`none` です。
-- **モデル**: エージェントステップに使うモデルのプロバイダ（Vercel AI Gateway、OpenRouter、OpenAI 互換のエンドポイント）か、サブスクリプション（ChatGPT、GitHub Copilot など）を選びます。AI なしで始めるときは **Skip for now** を選びます。OpenAI 互換のエンドポイントには、Ollama のようなローカルのサーバーやベンダーの API を指定できます。ウィザードの選択肢にはありませんが、config の `agents` に ACP の executor（`@e2e-dev/acp`）だけを置き、ステップを Claude Code や Codex に任せる構成も有効です。この構成ではモデルのプロバイダが要りませんが、アダプタのパッケージと、Claude Code か Codex のログイン（または API キー）が要ります（設定は[第 06 章](/chapters/06-agent-steps/)、公式ドキュメント [Subscriptions](https://e2e.com/docs/subscriptions#use-your-coding-agent) の「Use your coding agent」）。
+- **エンジン**: Web（Playwright、既定）、Mobile（iOS/Android）、Electron、Desktop（macOS）から選びます。何も選ばなければエンジンなし（API テストのみなど）です。複数選ぶとエンジンごとにターゲットができ、Electron を選ぶと `@e2e-dev/electron`、Desktop を選ぶと `@e2e-dev/desktop` が `devDependencies` に加わります。`--engine web,electron` のようにフラグで選ぶときの値は `web`・`mobile`・`electron`・`desktop`・`none` です。
+- **モデル**: agent ステップに使うモデルのプロバイダ（Vercel AI Gateway、OpenRouter、OpenAI 互換のエンドポイント）か、サブスクリプション（ChatGPT、GitHub Copilot など）を選びます。AI を使わずに始めるなら、**Skip for now** で進めます。OpenAI 互換のエンドポイントには、Ollama のようなローカルのサーバーやベンダーの API を指定できます。ウィザードの選択肢にはありませんが、config の `agents` に ACP の executor（`@e2e-dev/acp`）だけを置き、ステップを Claude Code や Codex に任せる構成も有効です。この構成ではモデルのプロバイダが要りませんが、`@e2e-dev/acp` とは別に、Claude Code 用か Codex 用のアダプタのパッケージと、Claude Code か Codex のログイン（または API キー）が要ります（設定は[第 06 章](/chapters/06-agent-steps/)、公式ドキュメント [Subscriptions](https://e2e.com/docs/subscriptions#use-your-coding-agent) の「Use your coding agent」）。
 - **フレームワーク自動検出**: Next.js アプリ（`package.json` に `next` があるプロジェクト）では、`app.url` に `http://localhost:<port>`、`app.command` に `dev` を自動で書き込みます（`build` と `start` が同じポートで揃っていれば、CI では本番ビルドの `start`）。
 - **コーディングエージェント連携**: `.agents/skills/e2e/` や `.claude/skills/e2e/` へスキルを配置し、`AGENTS.md` / `CLAUDE.md` にスキル参照行を自動追記します。MCP 設定や CI ワークフロー（GitHub Actions / GitLab CI）の生成も選べます。
 
@@ -262,7 +262,7 @@ npx e2e run tests/01-setup-and-first-run/example.e2e.ts:4
 | `NO_TESTS` | ファイル名が `*.e2e.ts` でない、または `tests/` の外に置いた | `tests/01-setup-and-first-run/<名前>.e2e.ts` に置く |
 | `APP_UNREACHABLE` | `APP_URL` の指す先にアプリがいない | URL を確認する。公開 URL なら `APP_URL` を外す |
 | `NODE_UNSUPPORTED` | Node.js のバージョンが古い | Node.js 24.8 以上（または 22.22.3 以上）へ上げる |
-| `MODEL_UNAVAILABLE` | `agent` フィクスチャを使ったが、ビルトイン agent（config の `agents` で `executor` の無いエントリ）に `model` が無い、設定したモデルを GitHub Copilot が自分のアカウントに提供していない、など | この章では `agent` を使わない。使うときは [第 06 章](/chapters/06-agent-steps/)でモデルを設定（または変更）するか、ACP の executor だけの agent にする |
+| `MODEL_UNAVAILABLE` | `agent` フィクスチャを使ったが、config に `agents` が無い、`executor` の無いエントリ（ビルトイン agent）に `model` が無い、設定したモデルを GitHub Copilot が使用中のアカウントに提供していない、など | この章では `agent` を使わない。使うときは [第 06 章](/chapters/06-agent-steps/)でモデルを設定（または変更）するか、config の `agents` に ACP の executor だけを置く |
 | `:行番号` を付けたら `NO_TESTS` になる | 指定した行が `test(` の行でない（上の行を編集してずれた） | `test(` の行番号を数え直す。`NO_TESTS` のメッセージにテストのある行が出る |
 
 ## まとめ
