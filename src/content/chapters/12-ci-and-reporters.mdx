@@ -392,7 +392,7 @@ jobs:
 
 - `fail-fast: false` は、1 つのシャードが失敗してもほかのシャードを最後まで走らせます。既定の `true` では、失敗した時点で実行中のシャードが取り消され、その出力が保存されません。
 - `--pass-with-no-tests` は、テストが 0 件になったシャードを成功で終わらせます。0 件のシャードも `report.json` を書き、統合にはその出力も要ります。
-- `Upload shard output` は、テストが失敗したシャードの出力も `if: ${{ !cancelled() }}` で保存します。`.e2e/shard-<番号>` を丸ごと上げるので、`report.json`、`results/`（失敗時のスクリーンショットと `trace.md`）、`--last-failed` で再実行したときの `report-with-reruns.json` がそろいます。`e2e merge-reports` はレポートが指すファイルがそろっているかを確かめるので、`report.json` だけでは統合できません。
+- `Upload shard output` は、テストが失敗したシャードの出力も `if: ${{ !cancelled() }}` で保存します。`.e2e/shard-<番号>` を丸ごと上げるので、`report.json`、`results/`（失敗時のスクリーンショットと `trace.md`）、`--last-failed` で再実行したときの `report-with-reruns.json` がそろいます。`e2e merge-reports` はレポートが指すファイル（失敗時のスクリーンショットなど）がそろっているかを確かめるので、失敗したテストがあるシャードは `report.json` だけでは統合できません。
 - artifact 名の `github.run_attempt` は、同じ実行を再実行するたびに 1 ずつ増える試行番号です。シャードのレポートには実行や試行の ID が入っていないので、`e2e merge-reports` は別の試行のシャードが混ざっても見分けられません。集約ジョブは `pattern` で今の試行の artifact だけを選び、`merge-multiple: false` で artifact ごとに `.e2e/shard-1-attempt-1` のような別のディレクトリへ展開します。
 - 集約ジョブは `needs: e2e` で全シャードの終了を待ち、`if: ${{ !cancelled() }}` によってシャードが失敗したときも動きます。この `if` が無いと、シャードが 1 つ失敗しただけで集約ジョブは実行されません。終わったレポートを読むだけなので、ブラウザは入れません。
 - `e2e merge-reports` は、統合した実行の終了コード（テストが失敗していれば `1`）を返し、統合できなかったときは `2` を返します。シャードが 1 つでも欠けると `2` です。どちらの場合も集約ジョブは失敗します。
@@ -439,7 +439,7 @@ results
 summary.md
 ```
 
-統合したレポートには `run.shard` が無く、`run.merge.shards` に 3 つのシャードが番号順に並びます。JUnit の `tests` は全シャードのテストの合計で、件数（ここでは 7）は手元のテストの数で変わります。`summary.md` は PR コメントと同じ形の要約で、1 行目が `e2e: 7 passed` のような見出しです。`results/` には、テストごとのディレクトリに `trace.md` があります。
+統合したレポートには `run.shard` が無く、`run.merge.shards` に 3 つのシャードが番号順に並びます。JUnit の `tests` は全シャードのテストの合計です。件数（ここでは `tests` が 7、`skipped` が 0）は手元のテストで変わり、`skip` を付けたテストを残していれば `skipped` も増えます。`summary.md` は PR コメントと同じ形の要約で、1 行目が `### 🟢 e2e: 7 passed` のような見出しです。`results/` には、テストごとのディレクトリに `trace.md` があります。
 
 #### テストが失敗するときを確かめる
 
