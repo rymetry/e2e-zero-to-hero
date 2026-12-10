@@ -70,6 +70,11 @@
       "docs/reference/mcp.mdx",
       "docs/explore.mdx"
     ],
+    "15-services": [
+      "docs/services.mdx",
+      "docs/reference/config.mdx",
+      "docs/reference/test.mdx"
+    ],
     "a1-appendix-tools-and-settings": [
       "docs/tools.mdx",
       "docs/decision-models.mdx",

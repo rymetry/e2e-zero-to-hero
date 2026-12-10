@@ -284,4 +284,4 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 - bug bash は、並列の探索と再現テストでの証明を組み合わせた運用です。確認した不具合だけを報告します。
 - エージェントが書いたテストは、第 02〜11 章の基準でレビューします。それができる人が、このフレームワークのエキスパートです。
 
-これで Part 1 は終わりです。残りの機能とエコシステム（プロジェクトツール、decision model、環境変数、telemetry、runner API、`@e2e-dev/core`、`@e2e-dev/desktop` など）は[付録 A](/chapters/a1-appendix-tools-and-settings/)で補います。モバイルアプリのテスト（Part 2、第 15〜17 章）は準備中です。
+次の[第 15 章: 外部サービス連携（services）](/chapters/15-services/)では、アプリのバックエンドが呼ぶメール API の代わりを `defineService` で実行ごとに起動し、届いた確認コードでメール認証をテストします。第 15 章の実習にはローカルの Testing Sandbox が必要です。
