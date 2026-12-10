@@ -99,6 +99,19 @@ describe('tracking/docs-map.json', () => {
     expect(unregistered).toEqual({});
   });
 
+  // import の書き方が変わって importedFiles が拾えなくなると、上の検査は黙って通るので、ここで落とす。
+  it('reads an import of every bundled snippet from some bundled page', () => {
+    const snippets = [...DOCS.keys()].filter((file) =>
+      file.startsWith('docs/snippets/'),
+    );
+    expect(snippets.length).toBeGreaterThan(0);
+
+    const imported = new Set(
+      [...DOCS].flatMap(([file, source]) => importedFiles(file, source)),
+    );
+    expect(snippets.filter((snippet) => !imported.has(snippet))).toEqual([]);
+  });
+
   it('finds official links in the reference section of every chapter but the TypeScript basics and the setup page, which may have none', () => {
     const required = CHAPTERS.filter(
       ({ slug }) => !['00-typescript-basics', 'setup'].includes(slug),

@@ -109,6 +109,10 @@
       "docs/integrations/agentmail.mdx",
       "docs/integrations/resend.mdx",
       "docs/integrations/emulate.mdx",
+      "docs/integrations/index.mdx",
+      "docs/executors.mdx",
+      "docs/writing-an-engine.mdx",
+      "docs/migrate/index.mdx",
       "docs/snippets/video-card.jsx",
       "docs/snippets/setup-prompt-card.jsx"
     ]
