@@ -128,7 +128,8 @@ function bashCommands(mdx: string): string[] {
   for (const line of lines.map((text) => text.trim())) {
     // 閉じる囲みには言語名が付かないので、囲みの行のたびに bash の中かどうかを決め直せばよい。
     if (line.startsWith('```')) inBash = line.startsWith('```bash');
-    else if (inBash) commands.push(line);
+    // シェルは空白に続く `#` 以降を実行しないので、そこに書いた `--yes` などを引数として数えない。
+    else if (inBash) commands.push(line.replace(/\s+#.*/, ''));
   }
   return commands;
 }
@@ -136,11 +137,13 @@ function bashCommands(mdx: string): string[] {
 describe('reader setup commands', () => {
   const commands = bashCommands(readText('../content/chapters/setup.mdx'));
 
-  it('reads commands only from the bash code blocks a reader sees', () => {
+  it('reads commands only from the bash code blocks a reader sees, without shell comments', () => {
     const mdx = [
       'npm install --save-dev in-prose',
       '```bash title="ターミナル"',
       'npx e2e@1.0.0 init',
+      'npx e2e@1.0.0 init --gateway none  # --yes',
+      'open https://e2e.com/docs#top',
       '```',
       '```ts',
       "const command = 'npm install --save-dev in-typescript';",
@@ -155,7 +158,12 @@ describe('reader setup commands', () => {
       '  ```',
     ].join('\n');
 
-    expect(bashCommands(mdx)).toEqual(['npx e2e@1.0.0 init', 'npm install']);
+    expect(bashCommands(mdx)).toEqual([
+      'npx e2e@1.0.0 init',
+      'npx e2e@1.0.0 init --gateway none',
+      'open https://e2e.com/docs#top',
+      'npm install',
+    ]);
   });
 
   it('shows the interactive and the --yes init, both with the locked e2e release', () => {
