@@ -17,7 +17,7 @@ solutionFiles:
 ## この章で分かること
 
 - `e2e init` が配置する**同梱 skill**（`.agents/skills/e2e/`）と `AGENTS.md` / `CLAUDE.md` への自動追記。
-- **`e2e mcp`**: 生きたアプリを見てロケータを試し、`run_code` で任意の JavaScript を実行し、`open_session` の `path` / `test` / `attach` を使い分ける仕組み。
+- **`e2e mcp`**: 生きたアプリを見てロケータを試し、`run_code` で任意の JavaScript を実行し、`open_session` の `path` / `test` / `attach` を使い分ける仕組み。npm・pnpm・Yarn での登録のしかた。
 - **bug bash**: 複数の `e2e explore` を並列に走らせ、finding ごとに再現テストで証明させる運用。
 - エージェントが書いたテストを、第 02〜11 章で学んだ基準で**レビューして直す**こと。これが Part 1 の到達点です。
 
@@ -54,11 +54,13 @@ End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or run
 End-to-end tests use e2e; read .claude/skills/e2e/SKILL.md before writing or running one.
 ```
 
-`SKILL.md` を開いてみてください。あなたが第 01〜13 章で学んだことが、エージェント向けに凝縮されています。
+`SKILL.md` を開いてみてください。あなたが第 01〜13 章で学んだことが、エージェント向けに凝縮されています。見出しは次の 3 つです。
 
-- 「Workflow: writing a test」: 既存の config とテストを見る → 画面を知る（`--headed` か MCP）→ `act` は 1 ゴールずつ、直後に `expect` → `file:line` で 1 つだけ実行 → 失敗は trace から直す。
-- 「Rerunning a test while you fix it」: `--action-timeout 5000`、キャッシュを切らない、テスト名とゴールを変えない。
-- 「Rules」: `npx e2e ...` で実行、秘密は `credentials` / `secrets`、ゴールは原子的、1 ゴールに 1 チェック、`.e2e/` は読むだけ。
+- 「Start here: pick the reference for the job」: 作業ごとに読む reference を 1 つ選ぶ表。MCP で画面を操作するなら `mcp`、テストを書くなら `writing-tests`、失敗を直すなら `debugging`、bug bash なら `bug-bash`。
+- 「Workflow」: 既存の config・テスト・フィクスチャを読む → 作業に合う reference を読む → 1 テスト 1 振る舞い・1 ゴールで arrange → act → assert の順に書き、確認はテストの最後にまとめる（途中の状態は `.waitFor()` で待つ）→ 実行前にテストを見直す → `file:line` で 1 つだけ `--action-timeout 5000 --retries 0` で実行する → 失敗は失敗ブロックと `trace.md` から直す。
+- 「Rules」: `npx e2e ...`（または `pnpm exec e2e ...`）で実行、秘密は `credentials` / `secrets`、`sleep` せず状態を待つ、テストは単独で 2 回続けて通る、`.e2e/` は読むだけ。
+
+直しながら再実行するときの決まり（`--action-timeout 5000`、キャッシュを切らない、テスト名とゴールを変えない）は、`references/debugging.md` の「Rerunning a test while you fix it」にあります。
 
 同じ内容は `npx e2e guide <topic>` でも読めます。`e2e` を上げたら `npx e2e upgrade` でパッケージと一緒に skill のコピーも更新されます。
 
@@ -70,6 +72,17 @@ End-to-end tests use e2e; read .claude/skills/e2e/SKILL.md before writing or run
 { "mcpServers": { "e2e": { "command": "npx", "args": ["e2e", "mcp"] } } }
 ```
 
+`e2e init` は、プロジェクトのパッケージマネージャーのコマンドで登録します。`npx` を書くのは npm のプロジェクトだけです。
+
+| パッケージマネージャー | `command` | `args` |
+| --- | --- | --- |
+| npm | `npx` | `["e2e", "mcp"]` |
+| pnpm | `pnpm` | `["exec", "e2e", "mcp"]` |
+| Yarn 1 | `yarn` | `["--silent", "exec", "--", "e2e", "mcp"]` |
+| Yarn 2 以降 | `yarn` | `["exec", "e2e", "mcp"]` |
+
+pnpm や Yarn のプロジェクトで登録を手で書くときも、表のコマンドを使います。たとえば `devEngines` で pnpm を指定したプロジェクトでは `npx e2e mcp` が `EBADDEVENGINES` で失敗し、MCP クライアントには `Connection closed` としか出ません。
+
 Codex で使う場合は、プロジェクトルートで `npx e2e init --yes --skills none --mcp .codex/config.toml` を実行して信頼するプロジェクトとして開き直し、`codex mcp list` で登録を確認してください。以下の例では引き続き Claude Code を使います。
 
 `my-e2e-hands-on/` で Claude Code を起動すると、`open_session` / `tools` / `call` / `close_session` の 4 つの MCP ツールが使えます。サーバーにモデルは要りません。
@@ -77,59 +90,142 @@ Codex で使う場合は、プロジェクトルートで `npx e2e init --yes --
 > **重要（`0.24.0` の破壊的変更）: `run_tests` ツールは削除されました**
 > 以前のバージョンにあった MCP 内の `run_tests` ツールは `0.24.0` で削除されました。テストスイートの実行は通常のシェルコマンド **`npx e2e run`** を使います。1 つの失敗テストを再現してその画面で止めたいときは、後述の `open_session { test: "file:line" }` を使います。
 
-エージェントが `open_session` すると、config の `app` がブラウザで開き、画面が「ロールと名前のツリー」として返ります。
+エージェントが `open_session` すると、config の `app` がブラウザで開き、セッションの概要と、`call` で使えるツールの一覧が返ります。画面は末尾の `Screen:` の 1 行だけで、ノードの一覧は付きません。
 
 ```text
-Session 01a185fa-… open on target "web" (platform web, engine web 0.17.0), headless; config …/e2e.config.ts.
+Session 01a25f1c-… open on target "web" (platform web, engine web 0.17.2), headless; config …/e2e.config.ts, read with the e2e mcp server's environment, not your shell's.
 App: https://testing-sandbox.…workers.dev/.
+Process: none; the target declares no app.command, so the app runs outside e2e.
 Credentials: "alice" (username "alice", password secret "alice.password"). Type the username with type; fill the password with type_secret and its password secret's name.
-Tools (run one with call {tool, args}):
-- observe: Look at the whole current screen ... [read-only]
-- tap {target, modifiers?}: Tap or click one node ...
-- type {target?, value, replace?}: Type a plain-text value into one input node ...
-- navigate {url}: Navigate to a URL or an app-relative path.
-- type_secret {target, name}: Fill one declared secret into an input by its name; the plaintext never passes through you.
-- locate {role?, name?, text?, label?, placeholder?, testId?, exact?}: Try a semantic locator against the live screen before writing it into a test ...
-- run_code {code, timeout?}: Run JavaScript on the live session ...
-- test_lines: Every test line this session's actions printed so far ...
+Pass session "01a25f1c-…" to tools, call, and close_session.
+Tools (run one with call {tool, args}; tools {tool} shows a tool's arguments):
+- observe: Look at the whole current screen: every node with its id, role, name, and state. [read-only]
+- locate {role?, name?, text?, label?, placeholder?, testId?, exact?}: Try a semantic locator against the live screen before writing it into a test. [read-only]
+- test_lines: The test lines this session's actions printed so far, in order, as a draft test body. [read-only]
+- …
+- Single actions, each on a node id (target) or a point of the latest screenshot (x, y); tools lists what each does: tap {target, modifiers?}; … type {target?, value, replace?}; … navigate {url}; … screenshot {path?}; tap_at {x, y}; … type_at {x, y, value, replace?}; … type_secret {target, name}.
+- run_code {code, timeout?}: JavaScript with loops, variables, and return values. Use it for most of the work: …
+  …
+  browser: the engine's fixture, as a test body gets it: name, version, goto, reload, back, forward, url, title, …
+…
+Screen: revision b2, path /, 90 nodes, not listed. Action results report changes against it; call {tool: "observe"} lists its nodes.
 ```
 
 **観察ポイント**
 
+- `engine web 0.17.2` は、プロジェクトに入っている `@e2e-dev/web` の版です。
 - `Credentials: "alice" (... password secret "alice.password")` とあり、エージェントはパスワードの値を見ず、`type_secret` で名前を指定して埋めさせます（第 09 章）。
+- 最初の画面は `Screen:` の行にパスとノード数が出るだけです（`not listed`）。ノードの ID を知るには `observe` を呼びます。以後の操作の結果は、この画面からの変化として返ります。
 - エージェントがロケータを**書く前に試せる**のが `locate` です。
 
-`open_session` の直後に開いているのは、config の `app` の URL（ここではルート）です。`Add` ボタンは `/todos` にあるので、先に `navigate` で開いてから `locate` を試します。`locate` は待たずに今の画面を調べるので、`navigate` の直後で描画が終わっていないと 0 件になることがあります（手元でも起きました）。そのときは少しおいてからもう一度試すか、`observe` で画面を確かめてください。
+`observe` を呼ぶと、ノードが 1 行に 1 つずつ、`#ID ロール "名前"` の形で並びます。
+
+```text
+call {tool: "observe"}
+→ Current screen (revision b4, path /, 90 nodes):
+  #root document "Testing Sandbox"
+   #n2 complementary
+    #n3 link "Testing Sandbox" href="/"
+    #n4 navigation "Main"
+     #n5 list
+      #n6 listitem "Home"
+       #n7 link "Home" href="/"
+      #n8 listitem "Todos"
+       #n9 link "Todos" href="/todos"
+  …
+```
+
+`open_session` の直後に開いているのは、config の `app` の URL（ここではルート）です。`Add` ボタンは `/todos` にあるので、先に `navigate` で開いてから `locate` を試します。`navigate` の結果には、画面が大きく変わったときは新しい画面の一覧が付きます。`locate` は待たずに今の画面を調べるので、`navigate` の直後で描画が終わっていないと 0 件になることがあります（手元でも起きました）。そのときは少しおいてからもう一度試すか、`observe` で画面を確かめてください。
 
 ```text
 call {tool: "navigate", args: {url: "/todos"}}
 → Navigated to /todos.
   Test line: await app.open("/todos");
 
+  The screen changed substantially since revision b4. Current screen (revision b6, path /todos, 90 nodes):
+  …
+
 call {tool: "locate", args: {role: "button", name: "Add"}}
 → 1 node matches getByRole("button", name: "Add").
   Use: screen.getByRole("button", "Add")
+  - button "Add"
 
 call {tool: "locate", args: {label: "Email"}}
 → 0 nodes match getByLabel("Email").
   A test using this locator would fail with LOCATOR_NOT_FOUND. Check the accessible name in the observation (observe), or loosen the match with exact: false.
 ```
 
+操作するノードの ID は、いちばん新しい観察（`observe` の結果か、操作の結果に付いた画面）から取ります。描画が終わってから `observe` すると、`/todos` のフォームは次のように見えます。
+
+```text
+call {tool: "observe"}
+→ Current screen (revision b8, path /todos, 107 nodes):
+  …
+   #n12086 main [focused]
+    #n18004 heading "Todos"
+    #n18005 testid="new-todo-form"
+     #n18006 text="New todo"
+     #n18007 textbox "New todo" testid="new-todo-input"
+     #n18008 button "Add" testid="add-todo"
+    …
+    #n18018 status "0 remaining" testid="remaining"
+  …
+```
+
 `navigate` の結果に `Test line:` が付いていたように、操作のたびに**その操作を再現するテストの 1 行**が返ります。
 
 ```text
-call {tool: "tap", args: {target: "n24006"}}
-→ Tapped #n24006.
+call {tool: "type", args: {target: "n18007", value: "Milk"}}
+→ Typed into #n18007.
+  Test line: await screen.getByRole("textbox", "New todo").fill("Milk");
+  …
+
+call {tool: "tap", args: {target: "n18008"}}
+→ Tapped #n18008.
   Test line: await screen.getByRole("button", "Add").tap();
 
+  Screen changes since revision b10 (now revision b13, path /todos, 111 nodes): 4 added, 2 changed. …
+  …
+  added #n33004 listitem "Milk Delete" testid="todo-item"
+  …
+  changed #n18018 status "1 remaining" testid="remaining" (was: #n18018 status "0 remaining" testid="remaining")
+
 call {tool: "test_lines"}
-→ Draft test body from this session's actions, in order (3 lines):
+→ Draft test body from this session's actions, in order (4 lines):
+
   await app.open();
   await app.open("/todos");
+  await screen.getByRole("textbox", "New todo").fill("Milk");
   await screen.getByRole("button", "Add").tap();
+
+  Split these lines into tests, one behavior each: its arrange lines, the act under test, then its checks together at the end. …
 ```
 
-`Test line:` のロケータは、その瞬間の画面で**その 1 つだけ**に一致することを確かめた上で書かれています（ロールと名前が第一、test id は最後、同じ名前・ロールの要素が複数あれば `.nth()` やコンテナで絞る）。一意に決まるロケータが見つからない操作では、`Test line:` の代わりに `No test line:` と理由が返り、`test_lines` の下書きでは `//` のコメントになります。失敗した操作は、テスト行を出さず記録もしません。
+`test_lines` の下書きの後には、1 振る舞いずつのテストに分け、確認を最後にまとめるよう促す文が付きます。`Test line:` のロケータは、その瞬間の画面で**その 1 つだけ**に一致することを確かめた上で書かれています（ロールと名前が第一、test id は最後、同じ名前・ロールの要素が複数あれば `.nth()` やコンテナで絞る）。一意に決まるロケータが見つからない操作では、`Test line:` の代わりに `No test line:` と理由が返り、`test_lines` の下書きでは `//` のコメントになります。失敗した操作は、テスト行を出さず記録もしません。
+
+#### 座標ツールの `Test line:`
+
+`screenshot` を呼ぶと、パスワード欄などを伏せた画面の画像が返ります。その後は、`tap_at` や `type_at` などの座標ツールで、画像の上の点（ピクセル）を指定して操作できます。最初の `screenshot` より前に呼んだ座標ツールは何もせず、先に `screenshot` を呼ぶよう返します。
+
+座標ツールの結果にも `Test line:` が付きます。`type_at` は点の下にある一覧上の入力欄に入力するので、その入力欄のロケータで行が書かれます。Web の `tap_at` は点そのものをタップするので、行は CSS ピクセルの座標を使った `screen.tapAt({ x, y })` になり、レイアウトが変わると外れるという注意のコメントが付きます。
+
+```text
+call {tool: "screenshot"}
+→ …
+  Screenshot attached: 768 by 432 pixels (0.6 per CSS pixel). Point coordinates (tap_at and the other _at verbs) are pixels of this image: x from the left edge, y from the top edge.
+
+call {tool: "type_at", args: {x: 461, y: 109, value: "Bread"}}
+→ Typed into #n18007 textbox "New todo" testid="new-todo-input", the control at (768, 182).
+  Test line: await screen.getByRole("textbox", "New todo").fill("Bread");
+  …
+
+call {tool: "tap_at", args: {x: 668, y: 109}}
+→ Tapped the point (1113, 182) inside #n18008 button "Add" testid="add-todo".
+  Test line: await screen.tapAt({ x: 1113, y: 182 }); // a bare point holds only while the layout does; tap a listed node by id for a locator line
+  …
+```
+
+一覧に出ているノードは、座標ではなく ID で操作します。ID で操作すれば、ロケータを使ったテスト行が返ります。座標ツールは、キャンバスに描かれた部品のように一覧に出ないものに使います。
 
 #### `open_session` の拡張オプション（`path` / `test` / `attach`）
 
@@ -157,11 +253,33 @@ return names.length;
 
 **`run_code` の重要ルール**
 
-- **スコープ内のオブジェクト**: テスト本体と同じ `screen`、`app`、`expect`、`credentials`、`secrets`、`console`、およびエンジンのフィクスチャ（`browser` または `device`。ただし `attach` セッションではエンジンフィクスチャなし）が使えます。
+- **スコープ内のオブジェクト**: テスト本体と同じ `screen`、`app`、`expect`、`credentials`、`secrets`、`services`、`console`、およびエンジンのフィクスチャ（Web なら `browser`、モバイルなら `device`）が使えます。保持中のテストに `attach` したセッションでも同じです。
 - **変数・ループ・`try/catch`・`return`・`console.log`**: 通常の async 関数本体として動き、`return` した JSON 値と `console.log` の出力がエージェントへ返ります。
 - **`await` が必須**: `await` を付けない行は並列に走り出して順序が崩れます。非同期の操作や `expect` には必ず `await` を付けます。
-- **`test_lines` への自動追加**: 成功した行（単なる読み取りを除く）はそのまま `test_lines` のドラフトに加わります。
+- **`test_lines` への自動追加**: 成功した行はそのまま `test_lines` の下書きに加わります。`screen` やロケータの読み取り（`textContent()` など）は除きますが、`app` やエンジンのフィクスチャの呼び出しは、値を返すものでも加わります。
 - **権限とセキュリティ**: `run_code` はサンドボックス化されておらず、**テストファイルと同等の権限**（Node.js プロセス内でのモジュール `import` やファイル読み取りなど）を持ち、`e2e mcp` では既定で有効です。信頼できるワークスペース・エージェントと組み合わせて使ってください。
+
+#### 保持中のテストで `run_code` を使う
+
+第 08 章の `screen.pause()` で止めたテストは、`Paused (ueaz) in adds a todo [web]:` のような見出しを出して待ちます。この ID を `attach` に渡して開いたセッションでも、`run_code` から `browser` などのエンジンのフィクスチャを使えます。フィクスチャが指すのは、止まっているテストのブラウザです。
+
+```text
+open_session {attach: "ueaz"}
+→ Session 01a25f17-… open on target "web". Attached to ueaz, "adds a todo" on target "web".
+  …
+  Use close_session to detach. The test stays held until you press Enter in its terminal or run npx e2e run --step next.
+  …
+  Screen: revision b3, path /todos, 107 nodes, not listed. Action results report changes against it; call {tool: "observe"} lists its nodes.
+
+call {tool: "run_code", args: {code: "const title = await browser.title();\nconst url = await browser.url();\nreturn { title, url };"}}
+→ Returned: {"title":"Todos · Testing Sandbox","url":"https://testing-sandbox.…workers.dev/todos"}
+  Test lines: 2.
+  1. await browser.title(); -> "Todos · Testing Sandbox"
+  2. await browser.url(); -> "https://testing-sandbox.…workers.dev/todos"
+  …
+```
+
+アタッチ中の `test_lines` は、止まっているテストの停止位置に入れる行として返ります。`close_session` でデタッチしてもテストは止まったままで、ターミナルで Enter を押すか `npx e2e run --step next` を実行すると再開します。
 
 ### 3. エージェントにテストを書かせてレビューする
 
@@ -245,7 +363,7 @@ rm -rf ~/.cursor/plugins/local/e2e
 cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 ```
 
-入れたら新しいセッションを始めます。Cursor では **Developer: Reload Window** を実行します。
+入れたら新しいセッションを始めます。Cursor では **Developer: Reload Window** を実行します。Codex と Cursor のプラグインには MCP サーバーも入っています。Claude Code のプラグインには入っていないので、MCP サーバーは 2 節のとおりプロジェクトに登録します。
 
 `e2e`、`create-verification-skill`、`migrate-to-e2e` の 3 つの skill が入ります。`create-verification-skill` は「このアプリの変更を確認する手順」を skill として書き出すもの、`migrate-to-e2e` は Playwright など既存スイートからの段階的移行です。詳しくは [Coding agents](https://e2e.com/docs/coding-agents) を読んでください。
 
@@ -254,8 +372,9 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 - `.agents/skills/e2e/SKILL.md` と `references/mcp.md`、`references/bug-bash.md`: この章の本体。
 - [Coding agents](https://e2e.com/docs/coding-agents)（公式ドキュメント）: skill・プラグインの入れ方、エージェントがテストを書く流れ、失敗の読み方。
 - [Let the agent use the app](https://e2e.com/docs/coding-agents#let-the-agent-use-the-app): 節の冒頭の表と、同じページの「How an agent writes and runs a test」「How an agent reads a failure」。
-- [MCP server リファレンス](https://e2e.com/docs/reference/mcp): `open_session`（`path` / `test` / `attach`）、`run_code`、エラーコード一覧。
+- [MCP server リファレンス](https://e2e.com/docs/reference/mcp): `open_session`（`path` / `test` / `attach`）、`observe`、`run_code`、座標ツール（Point tools）、パッケージマネージャーごとの登録（Setup）、エラーコード一覧。
 - [Bug bashes](https://e2e.com/docs/explore#bug-bashes): 全部。
+- [e2e init](https://e2e.com/docs/reference/cli#e2e-init): 「Files」の表（skill、`AGENTS.md` / `CLAUDE.md`、MCP の登録）。
 
 ## 自分でやってみる
 
@@ -263,7 +382,7 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 2. できたテストを上のレビュー表でチェックし、直す点を手元のメモに列挙します（無ければ「なし」と、その理由）。
 3. 直したテストを `tests/14-coding-agents-mcp-bug-bash/billing-by-agent.e2e.ts` として残し、`npx e2e run tests/14-coding-agents-mcp-bug-bash` で通します。
 
-ページ下部の「解答例を見る」（`billing-by-agent.e2e.ts`）に、レビュー後の形の一例があります。プランを変えるテストなので、別名のセッション `alice-billing` を使っています。このセッションを保存する setup は、第 09 章「3. セッションを使う」の方法 2 のものをそのまま使ってください。ただし、1 回目の試行がプランを上げた後に失敗すると、再試行は Pro の状態から始まり、`Current plan: Free` の確認で落ちます（第 09 章の再試行の注意を参照）。再試行でも確実に通したいなら、方法 1 で書き直してみてください。
+ページ下部の「解答例を見る」（`billing-by-agent.e2e.ts`）に、レビュー後の形の一例があります。プランを変えるテストなので、別名のセッション `alice-billing` を使っています。開始時の `Current plan: Free` は、skill の「Workflow」に合わせて `expect` ではなく `.waitFor()` で待ち、確認は `act` の後にまとめています。このセッションを保存する setup は、第 09 章「3. セッションを使う」の方法 2 のものをそのまま使ってください。ただし、1 回目の試行がプランを上げた後に失敗すると、再試行は Pro の状態から始まり、`Current plan: Free` を待つところで落ちます（第 09 章の再試行の注意を参照）。再試行でも確実に通したいなら、方法 1 で書き直してみてください。
 
 ## よくある失敗
 
@@ -271,6 +390,7 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 | --- | --- | --- |
 | エージェントが `run_tests` を呼ぼうとして失敗する | `run_tests` は `e2e@0.24.0` で削除された | `npx e2e upgrade` で古い skill を更新し、テスト実行は `npx e2e run` を使う |
 | Claude Code に `mcp__e2e__*` が出ない | `.mcp.json` のあるディレクトリで起動していない、または承認していない | プロジェクトルートで起動し、MCP サーバーの承認に答える |
+| MCP クライアントに `Connection closed` と出る | pnpm などのプロジェクトに `npx e2e mcp` を登録した（ターミナルで実行すると `EBADDEVENGINES`） | `pnpm exec e2e mcp` など、プロジェクトのパッケージマネージャーのコマンドで登録する |
 | `open_session` が `CONFIG_NOT_FOUND` | config のないディレクトリで `engine` を指定していない | プロジェクトルートで開くか、`open_session { engine: "@e2e-dev/web", app: { url: "..." } }` を使う |
 | `APP_ALREADY_RUNNING` でテスト実行 | セッションが起動したアプリと、テストが起動するアプリが衝突 | `reuseExisting: true` またはポート `0` を使う |
 | `run_code` の操作順序が崩れる | `await` を付けずに複数ステップを書いた | すべての非同期ステップに `await` を付ける |
@@ -278,9 +398,9 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 
 ## まとめ
 
-- skill はエージェントの「教科書」です。`e2e init` が配置し、`AGENTS.md` / `CLAUDE.md` に参照行も自動で追記します。
-- `e2e mcp` でエージェントは画面を見て、`locate` でロケータを試し、`run_code` で任意の JS を動かし、`Test line:` を受け取ります（`run_tests` は廃止され、テスト実行は `npx e2e run` で行います）。
-- `open_session` は `path`、`test`、`attach`（停止中テストへのアタッチ）に対応しています。
+- skill はエージェントの「教科書」です。`e2e init` が配置し、`AGENTS.md` / `CLAUDE.md` に参照行も自動で追記します。MCP サーバーは、プロジェクトのパッケージマネージャーのコマンド（`npx`・`pnpm exec`・`yarn exec`）で登録します。
+- `open_session` の応答は画面を 1 行で示すだけなので、ノードの一覧は `observe` で取ります。エージェントは `locate` でロケータを試し、`run_code` で任意の JS を動かし、操作ごと（座標ツールを含む）に `Test line:` を受け取ります（`run_tests` は廃止され、テスト実行は `npx e2e run` で行います）。
+- `open_session` は `path`、`test`、`attach`（停止中テストへのアタッチ）に対応しています。アタッチしたセッションの `run_code` でも、`browser` などのエンジンのフィクスチャを使えます。
 - bug bash は、並列の探索と再現テストでの証明を組み合わせた運用です。確認した不具合だけを報告します。
 - エージェントが書いたテストは、第 02〜11 章の基準でレビューします。それができる人が、このフレームワークのエキスパートです。
 
