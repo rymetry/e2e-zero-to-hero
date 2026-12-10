@@ -2,7 +2,7 @@
 
 **e2e inc.** が提供するエージェント型 E2E テストフレームワーク `e2e` をゼロから実務レベルまで学べる日本語ハンズオンサイト（`rymetry/e2e-zero-to-hero`）。
 
-- **対象バージョン**: `e2e@0.25.0` / `@e2e-dev/web@0.17.0`
+- **対象バージョン**: `e2e@0.26.1` / `@e2e-dev/web@0.17.2` / `@e2e-dev/core@0.26.1`
 - **練習用アプリ**: Testing Sandbox（公開 URL: `https://testing-sandbox.rymetry.workers.dev/` / リポジトリ: `https://github.com/rymetry/testing-sandbox`）に対して手元からすぐテストを実行可能
 - **構成**: 環境セットアップ + Part 1（第 00〜14 章）+ 付録 A、エラーコード逆引き、リファレンス。Part 2（モバイル、第 15〜17 章）は準備中
 
@@ -104,10 +104,10 @@ git diff --no-renames --name-status '<開始タグ>' '<終了タグ>' -- ':(glob
 
 手元では、`pnpm --silent release:diff -- --json --max-chars 60000 > report.json` で週次ワークフローと同じ上限のレポートを保存し、`node scripts/release-issue.mjs report.json --dry-run` に渡すと、実行せずに計画だけを確認できます。通知済みとみなすのは Issue の作成者が書いた通知コメントだけで、手元から書き込むと次の Actions の実行が同じ通知をもう一度投稿するため、`release-issue.mjs` は手元では `--dry-run` 付きでだけ実行します。
 
-対応が完了したらロックファイルを更新します。`e2e`・`@e2e-dev/web`・`@e2e-dev/core` のロックを進めたら、`devDependencies` の同じパッケージも `pnpm add -D --save-exact e2e@<版>` のように同じ版へ完全一致で揃え、`pnpm check` で解答例（`solutions/`）が新しい版の型で通ることを確かめます。ロックの `e2e` を進めたら、`tracking/error-codes.json` も、導入した `e2e` に同梱の `node_modules/e2e/docs/reference/errors.mdx` の表から作り直し、新しいコードを逆引きに足すか `notInReverseLookup` に入れるかを決めます（ロック、`devDependencies`、同梱の表のどれかがずれていると `pnpm test` が失敗します）。上流で消えたページや見出しアンカーを章・サイトのリンクや `tracking/docs-map.json` が指していても `pnpm test` が失敗するので、リンクと `tracking/docs-map.json` を同梱 docs の現行のページ・節に直します。
+対応が完了したらロックファイルを更新します。`e2e`・`@e2e-dev/web`・`@e2e-dev/core` のロックを進めたら、`devDependencies` の同じパッケージも `pnpm add -D --save-exact e2e@<版>` のように同じ版へ完全一致で揃え、`pnpm check` で解答例（`solutions/`）が新しい版の型で通ることを確かめます。この README、`AGENTS.md`、環境セットアップ・第 01 章・付録 A に書いた版も揃えます。トップとフッターの版は、ビルド時にロックから取ります。ロックの `e2e` を進めたら、`tracking/error-codes.json` も、導入した `e2e` に同梱の `node_modules/e2e/docs/reference/errors.mdx` の表から作り直し、新しいコードを逆引きに足すか `notInReverseLookup` に入れるかを決めます（ロック、`devDependencies`、文書の版、同梱の表のどれかがずれていると `pnpm test` が失敗します）。上流で消えたページや見出しアンカーを章・サイトのリンクや `tracking/docs-map.json` が指していても `pnpm test` が失敗するので、リンクと `tracking/docs-map.json` を同梱 docs の現行のページ・節に直します。
 
 ```bash
-pnpm release:diff -- --update e2e@0.26.0
+pnpm release:diff -- --update e2e@<版>
 ```
 
 ## ライセンス

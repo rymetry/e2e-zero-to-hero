@@ -19,8 +19,6 @@ export interface ChapterMeta {
   estimatedMinutes: number;
   prerequisites: string[];
   solutionFiles: SolutionFileRef[];
-  e2eVersion?: string;
-  webVersion?: string;
 }
 
 export type CurriculumFilter = 'all' | 'no-model' | 'uses-model' | 'incomplete';
