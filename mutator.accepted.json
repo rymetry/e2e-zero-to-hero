@@ -1,4 +1,16 @@
 {
+  "1bemvpkm86y": {
+    "reason": "equivalent: the extra first line 'Stryker was here!' is neither a heading, an id attribute nor an import, so anchorsOf and the import scan return the same results",
+    "where": "src/lib/official-docs.ts:122:27 [] -> [\"Stryker was here!\"]"
+  },
+  "1c3mx4kmm8i": {
+    "reason": "equivalent: pageAnchors is only called with a path that docsFileOf found in docs, so docs.get(file) is never undefined and the fallback never runs",
+    "where": "src/lib/official-docs.ts:100:33 '' -> 'Stryker was here!'"
+  },
+  "1pyoegi11b2": {
+    "reason": "equivalent: the fallback stands in for an import the bundled docs lack and only feeds anchorsOf; a fallback text with no heading line and no id attribute, such as 'Stryker was here!', yields no anchors either way",
+    "where": "src/lib/official-docs.ts:107:60 '' -> 'Stryker was here!'"
+  },
   "20b272nhszj": {
     "reason": "equivalent: an unreadable notify comment adds the fallback's elements to the notified set; report tags always match name@x.y.z (parseTag), so the string 'Stryker was here!' never equals one",
     "where": "scripts/lib/issue-sync.mjs:41:12 [] -> [\"Stryker was here!\"]"

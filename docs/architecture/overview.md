@@ -27,7 +27,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | Search | Pagefind | `astro build && pagefind --site dist`、動的 `/* @vite-ignore */` import、`SolutionReveal` は `data-pagefind-ignore` |
 | Data | Astro Content Collections (`src/content/chapters/*.mdx`) + `solutions/<slug>/*` + `localStorage` | 解答コードは `src/` 外に隔離し `tsconfig`/`biome`/`mutator` から除外 |
 | Lint / Format | Biome + `astro check` + `tsc` | Biome は `.ts/.mts/.js/.mjs/.json/.jsonc/.css`（Tailwind v4 directives 対応）、`.astro` は `astro check` に責務分離。解答例は `tsc -p tsconfig.solutions.json` で型検査 |
-| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）とリリース追従の判定（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト。主要 3 パッケージの `devDependencies` とロックの版の一致、同梱の `docs/reference/errors.mdx` とエラー逆引きの照合も検査 |
+| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）とリリース追従の判定（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト。主要 3 パッケージの `devDependencies` とロックの版の一致、同梱の `docs/reference/errors.mdx` とエラー逆引きの照合、公式ドキュメントのリンク・見出しアンカー・`tracking/docs-map.json` の参照先と同梱 docs の照合も検査 |
 
 ### 層と入口
 

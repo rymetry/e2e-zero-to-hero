@@ -104,7 +104,7 @@ git diff --no-renames --name-status '<開始タグ>' '<終了タグ>' -- ':(glob
 
 手元では、`pnpm --silent release:diff -- --json --max-chars 60000 > report.json` で週次ワークフローと同じ上限のレポートを保存し、`node scripts/release-issue.mjs report.json --dry-run` に渡すと、実行せずに計画だけを確認できます。通知済みとみなすのは Issue の作成者が書いた通知コメントだけで、手元から書き込むと次の Actions の実行が同じ通知をもう一度投稿するため、`release-issue.mjs` は手元では `--dry-run` 付きでだけ実行します。
 
-対応が完了したらロックファイルを更新します。`e2e`・`@e2e-dev/web`・`@e2e-dev/core` のロックを進めたら、`devDependencies` の同じパッケージも `pnpm add -D --save-exact e2e@<版>` のように同じ版へ完全一致で揃え、`pnpm check` で解答例（`solutions/`）が新しい版の型で通ることを確かめます。ロックの `e2e` を進めたら、`tracking/error-codes.json` も、導入した `e2e` に同梱の `node_modules/e2e/docs/reference/errors.mdx` の表から作り直し、新しいコードを逆引きに足すか `notInReverseLookup` に入れるかを決めます（ロック、`devDependencies`、同梱の表のどれかがずれていると `pnpm test` が失敗します）。
+対応が完了したらロックファイルを更新します。`e2e`・`@e2e-dev/web`・`@e2e-dev/core` のロックを進めたら、`devDependencies` の同じパッケージも `pnpm add -D --save-exact e2e@<版>` のように同じ版へ完全一致で揃え、`pnpm check` で解答例（`solutions/`）が新しい版の型で通ることを確かめます。ロックの `e2e` を進めたら、`tracking/error-codes.json` も、導入した `e2e` に同梱の `node_modules/e2e/docs/reference/errors.mdx` の表から作り直し、新しいコードを逆引きに足すか `notInReverseLookup` に入れるかを決めます（ロック、`devDependencies`、同梱の表のどれかがずれていると `pnpm test` が失敗します）。上流で消えたページや見出しアンカーを章・サイトのリンクや `tracking/docs-map.json` が指していても `pnpm test` が失敗するので、リンクと `tracking/docs-map.json` を同梱 docs の現行のページ・節に直します。
 
 ```bash
 pnpm release:diff -- --update e2e@0.26.0
