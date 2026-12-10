@@ -236,7 +236,7 @@ npx e2e run tests/04-test-structure/steps.e2e.ts
 - ステップのタイトルの行の下に、中で呼んだ操作と `expect` が `↳` 付きで並びます。入れ子のステップの中身は `↳ ↳` と一段深くなります。`report.json` の各ステップにも、親のステップの `index` が `parent` に入るので、同じ階層を読み取れます。
 - `test.step` は関数の戻り値をそのまま返します。ステップの中で `expect` などが失敗すると、そのステップが失敗し、エラーは `test.step` の呼び出し元へ伝わってテストの失敗になります。`try` / `catch` で捕まえるとテストは続き、失敗にはなりません。ステップの中の `expect.soft` の失敗はステップを失敗にせず（ステップは ✓ のまま）、テストの最後に失敗として残ります。
 - `test.step` にも `await` を付けます。付け忘れたステップがテスト本体の終わった時点でまだ動いていると、`STEP_NOT_AWAITED` で失敗します。先に終わっていれば検出されずに通るので、このエラーが出ないことは `await` を付けた根拠になりません。
-- ステップがレポートに残るのは、テスト本体、`beforeEach` / `afterEach`、テストスコープのフィクスチャの中で呼んだときです。フックやフィクスチャの中のステップには、`(231ms in beforeEach)` のように動いた段階が付きます。`beforeAll` / `afterAll` と worker フィクスチャの中では、関数は実行されますが、ステップはどのレポートにも残りません（`beforeAll` の場合を次の 5 で確かめます）。
+- ステップがレポートに残るのは、テスト本体、`beforeEach` / `afterEach`、テストスコープのフィクスチャの中で呼んだときです。フックやフィクスチャの中のステップには、`(231ms in beforeEach)` のように動いた段階が付きます。`beforeAll` / `afterAll` と worker フィクスチャの中では、関数は実行されますが、ステップはどのレポートにも残りません（`beforeAll` の場合を次の第 5 節で確かめます）。
 
 ### 5. 自分の道具を作る: `test.extend`
 
@@ -304,7 +304,7 @@ export const seededTest = base.extend<TodoFixtures, WorkerShared>({
 });
 ```
 
-[第 00 章](/chapters/00-typescript-basics/)で触れた「型を書く」場面がここです。`base.extend<TestFixtures, WorkerFixtures>` の第 1 型引数がテストスコープ、第 2 型引数が worker スコープの型宣言です（第 3 型引数は 6 で扱います）。
+[第 00 章](/chapters/00-typescript-basics/)で触れた「型を書く」場面がここです。`base.extend<TestFixtures, WorkerFixtures>` の第 1 型引数がテストスコープ、第 2 型引数が worker スコープの型宣言です（第 3 型引数は第 6 節で扱います）。
 
 使う側は `tests/04-test-structure/fixtures.e2e.ts` です。
 
@@ -383,7 +383,7 @@ STEP_NOT_AWAITED: the fixture "seeded" setup returned before test.step "Seed and
 
 ### 6. 上書きしたフィクスチャに依存する worker フィクスチャ
 
-5 の観察ポイント 6 のとおり、既存のフィクスチャと同じ名前で定義すると上書きできます。worker フィクスチャを上書きするときは、それに依存する worker フィクスチャのインスタンスの数が変わります。上書きしたフィクスチャに直接・間接に依存する worker フィクスチャは、上書きした `test`（拡張のチェーン）ごとに別のインスタンスになります。`tests/04-test-structure/accounts.ts` を作ります。
+第 5 節の観察ポイント 6 のとおり、既存のフィクスチャと同じ名前で定義すると上書きできます。worker フィクスチャを上書きするときは、それに依存する worker フィクスチャのインスタンスの数が変わります。上書きしたフィクスチャに直接・間接に依存する worker フィクスチャは、上書きした `test`（拡張のチェーン）ごとに別のインスタンスになります。`tests/04-test-structure/accounts.ts` を作ります。
 
 ```ts
 // tests/04-test-structure/accounts.ts
@@ -477,7 +477,7 @@ set up accountReport for admin on web
 - 3 つ目の `reuses the member label` では `set up` の行が出ません。同じチェーン（`memberTest`）のテストは、最初に準備したインスタンスを使い回します。
 - 上書きにも `{ scope: 'worker' }` を付けています。付けないとテストスコープのフィクスチャになります。worker フィクスチャ（`accountLabel`）はテストスコープのフィクスチャに依存できないので、`COLLECTION_ERROR` で失敗します。
 
-`memberTest` を作るときの `base.extend<{}, AccountWorker, typeof config>` の第 3 型引数は、config の型です。`accounts.ts` の `import type config from '../../e2e.config.ts'` は、config を型としてだけ読み込みます。`typeof config` は、その config の値から型を取り出す書き方です。config に書いたターゲットから組み込みフィクスチャの型を付けるので、`platform` が `string` ではなく `'web'` 型になります。Web とモバイルのようにエンジンの違うターゲットを並べた config で、ターゲットごとのフィクスチャを型付きで使うときに、この型引数を渡します。
+`memberTest` を作るときの `base.extend<{}, AccountWorker, typeof config>` の第 3 型引数は、config の型です。`accounts.ts` の `import type config from '../../e2e.config.ts'` は、config を実行時には読み込まず、型を書く場所でだけ使えるようにします。`typeof config` は、その config の値から型を取り出す書き方です。config に書いたターゲットから組み込みフィクスチャの型を付けるので、`platform` が `string` ではなく `'web'` 型になります。Web とモバイルのようにエンジンの違うターゲットを並べた config で、ターゲットごとのフィクスチャを型付きで使うときに、この型引数を渡します。
 
 `typeof config` でターゲットの型を取り出すには、`e2e.config.ts` を `defineConfig({ ... })`（環境セットアップで書いた形）か `{ ... } as const satisfies E2EConfig` で書きます。`const config: E2EConfig = { ... }` のように型注釈を付けると、ターゲットの型が失われ、`typeof config` を渡した行がエディタで次の型エラーになります。
 
