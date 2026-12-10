@@ -21,7 +21,7 @@ solutionFiles:
 
 - 失敗ブロックの読み方: エラーコード、`expected` / `observed`、行、`❯ at`、`❯ app N errors`、`❯ trace`。
 - `trace.md` の Steps、App log、Screen at failure から**原因の場所**（テスト / ロケータ / アプリ）を切り分ける方法。
-- テスト全体の制限時間切れ（`timed-out` / `TEST_TIMEOUT`）と、そのとき待っていたステップの中断（`cancelled` / `CANCELLED`）の読み分け。
+- テスト全体の制限時間切れ（`timed-out` / `TEST_TIMEOUT`）と、そのとき待っていたステップの打ち切り（`cancelled` / `CANCELLED`）の読み分け。
 - **ステップ実行と一時停止**: `e2e run --step`（端末の対話キーと非 TTY コマンド）、`screen.pause()`、停止中テストへの MCP アタッチ（`open_session { attach }`）。
 - 直すときの道具: `file:line`、`--action-timeout`、`--retries 0`、`--last-failed`、`--headed`、`--video`、`--debug`、`--ai-trace`。
 - `sleep` を書かない理由と、代わりに書くもの。
@@ -227,7 +227,7 @@ TEST_TIMEOUT: test timed out after 2000 ms in phase body
  ❯ trace .e2e/results/broken-6-a-test-timeout-shorter-than-…/trace.md
 ```
 
-**読み方**: テストの状態は `failed` ではなく `timed-out`、コードは `TEST_TIMEOUT` です。失敗ブロックに `❯ tests/…:行` の行が無いので、どこで止まったかは `trace.md` で確かめます。冒頭の `Look at:` は `tests/08-debugging/broken.e2e.ts:50`（`expect` の行）を指しています。Steps の 2 つ目の `expect.toBeVisible` には、`✓` や `✗` ではなく横線の印と **`CANCELLED`** が付き、その下に読み取りの記録が残ります。
+**読み方**: テストの状態は `failed` ではなく `timed-out`、コードは `TEST_TIMEOUT` です。失敗ブロックに `❯ tests/…:行` の行が無いので、どこで止まったかは `trace.md` で確かめます。冒頭の `Look at:` は `tests/08-debugging/broken.e2e.ts:50`（`expect` の行）を指しています。Steps の 2 つ目のステップ（`expect.toBeVisible`）には、`✓` や `✗` ではなく横線の印と **`CANCELLED`** が付き、その下に読み取りの記録が残ります。
 
 ```text
    - expect gave up after 18 reads in 1.6s: no node (0 matches) x18

@@ -265,7 +265,7 @@ config に値を書かず、環境変数だけから読ませることもでき�
 E2E_USER_ALICE_USERNAME=alice E2E_USER_ALICE_PASSWORD=password123 npx e2e run tests/09-authentication
 ```
 
-3 節と同じく、4 つのテストが通ります。環境変数は 2 つとも設定してください。どちらかが無いと config の読み込みで `INVALID_CONFIG` になり、テストは 1 つも走りません（終了コード 2）。ユーザー名が無いときの `INVALID_CONFIG` のメッセージは次のとおりです。
+3 節と同じテストが通ります。環境変数は 2 つとも設定してください。どちらかが無いと config の読み込みで `INVALID_CONFIG` になり、テストは 1 つも走りません（終了コード 2）。ユーザー名が無いときの `INVALID_CONFIG` のメッセージは次のとおりです。
 
 ```text
 credential "alice" has no username; set username or E2E_USER_ALICE_USERNAME

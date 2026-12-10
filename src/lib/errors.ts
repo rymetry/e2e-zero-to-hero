@@ -490,9 +490,9 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'TEST_TIMEOUT',
     category: 'runtime',
     symptom:
-      'テスト 1 件の総実行時間が `timeout` 上限を超え、テストの状態が `timed-out` になって失敗します。そのとき実行中だったステップは打ち切られ、状態が `cancelled`、コードが `CANCELLED` になります。',
+      'テスト 1 件の総実行時間が制限時間（`timeout`）を超え、テストの状態が `timed-out` になって失敗します。そのとき実行中だったステップは打ち切られ、状態が `cancelled`、コードが `CANCELLED` になります。',
     cause:
-      'テストの `timeout` が、テストの中の待ち（ページの表示を待つ `expect` など）より短いか、遅い処理や来ない状態を待ち続けてテスト全体の上限時間を超えました。',
+      'テストの `timeout` が、テストの中の待ち（ページの表示を待つ `expect` など）より短いか、遅い処理や来ない状態を待ち続けてテスト全体の制限時間を超えました。',
     fix: '`trace.md` の `Look at:` の行と、Steps で `CANCELLED` になったステップから、どこで待っていたかを特定します。待ちが正当なら `timeout` オプション、`test.setTimeout(ms)`、`test.slow()` で延ばし、来ない状態を待っていたなら期待を直します。',
     chapterSlug: '08-debugging',
     chapterLabel: '第 08 章 デバッグ',
