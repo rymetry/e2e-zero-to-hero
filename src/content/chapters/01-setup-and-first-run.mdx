@@ -262,7 +262,7 @@ npx e2e run tests/01-setup-and-first-run/example.e2e.ts:4
 | `NO_TESTS` | ファイル名が `*.e2e.ts` でない、または `tests/` の外に置いた | `tests/01-setup-and-first-run/<名前>.e2e.ts` に置く |
 | `APP_UNREACHABLE` | `APP_URL` の指す先にアプリがいない | URL を確認する。公開 URL なら `APP_URL` を外す |
 | `NODE_UNSUPPORTED` | Node.js のバージョンが古い | Node.js 24.8 以上（または 22.22.3 以上）へ上げる |
-| `MODEL_UNAVAILABLE` | `agent` フィクスチャを使ったが、config に `agents` が無い、`executor` の無いエントリ（ビルトイン agent）に `model` が無い、設定したモデルを GitHub Copilot が使用中のアカウントに提供していない、など | この章では `agent` を使わない。使うときは [第 06 章](/chapters/06-agent-steps/)でモデルを設定（または変更）するか、config の `agents` に ACP の executor だけを置く |
+| `MODEL_UNAVAILABLE` | `agent` フィクスチャを使ったが、config に `agents` が無い、`executor` の無いエントリ（ビルトイン agent）に `model` が無い、設定したモデルを GitHub Copilot が使用中のアカウントに提供していない場合など | この章では `agent` を使わない。使うときは[第 06 章](/chapters/06-agent-steps/)でモデルを設定（または変更）するか、config の `agents` に ACP の executor だけを置く |
 | `:行番号` を付けたら `NO_TESTS` になる | 指定した行が `test(` の行でない（上の行を編集してずれた） | `test(` の行番号を数え直す。`NO_TESTS` のメッセージにテストのある行が出る |
 
 ## まとめ
