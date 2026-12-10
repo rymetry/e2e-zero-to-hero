@@ -252,7 +252,7 @@ const tocItems = [
                 </tr>
                 <tr>
                   <td class="mono-cell">browser.waitForRequest(pattern | predicate)</td>
-                  <td>操作より前に Promise.all で登録し、ページが送った時点でレスポンスを待たずに WebRequest（url・method・headers・postData）を返す</td>
+                  <td>操作前に Promise.all で登録し、応答を待たずに WebRequest を返す</td>
                 </tr>
                 <tr>
                   <td class="mono-cell">PageResponse.request</td>
@@ -260,7 +260,7 @@ const tocItems = [
                 </tr>
                 <tr>
                   <td class="mono-cell">browser.clock.install / pauseAt</td>
-                  <td>app.open の前に install(&#123; time &#125;) で入れ、その後の時刻で pauseAt して止めると、タイマーはテストが進めたときだけ動く</td>
+                  <td>app.open 前に install(&#123; time &#125;) で偽の時計を入れ、pauseAt で止めてタイマーを手動制御</td>
                 </tr>
                 <tr>
                   <td class="mono-cell">browser.clock.runFor / fastForward</td>

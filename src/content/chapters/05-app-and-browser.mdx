@@ -209,9 +209,9 @@ test('wait for a request', async ({ app, browser, screen }) => {
 - `browser.route` は、ページが `/api/todos` を呼んだときに本物のサーバーの代わりに答えます。サーバーに todo を作らなくても「2 件ある画面」を作れるので、表示の確認が速く安定します。ページを開く**前**に登録してください。
 - `route`・`waitForResponse`・`waitForRequest`・`waitForURL` は Playwright 準拠の URL グロブルールで照合します。`*` はパスセグメント内、`**` は `/` をまたいで一致し、**`?` はワイルドカードではなくリテラル文字**（クエリ文字列をそのまま書ける）、`{a,b}` はいずれかに一致します。先頭が `*` や絶対 URL でない相対パス（例: `'/api/todos'`）は `app.url` 基準で解決され、空文字 `''` はすべての URL に一致します（一方 `expect(browser).toHaveURL()` は `*` や `{` をリテラルとして比較します）。さらに `route`・`unroute`・`waitForResponse`・`waitForRequest` は `{ method: 'POST', url: '**/api/todos' }` のように HTTP メソッドで絞り込むパターンも受け取ります。`unroute` は URL で照合せず、登録時と同じパターン（同じ文字列、または同じメソッドと URL）で登録したルートを外します。
 - `waitForResponse` と `waitForRequest` は、待ち始めてから来た通信だけを捕まえます。待ちは操作より前に登録する必要があるので、`Promise.all([待ち, 操作])` の順に並べて同時に動かすのが定石です。
-- `waitForResponse` は一致したレスポンスを `PageResponse` として返します。パターンの代わりに関数（predicate）を渡すと、関数はレスポンスごとに `PageResponse` を受け取ります。`PageResponse.request` は、そのレスポンスに対応するリクエスト（`WebRequest`）です。ステータスと本文に加えて、ページが送った中身も同じ待ちから確かめられます。
+- `waitForResponse` は一致したレスポンスを `PageResponse` として返します。パターンの代わりに関数（predicate）を渡すと、関数はレスポンスごとに `PageResponse` を受け取ります。本文は `response.json()` で読めます（[第 10 章](/chapters/10-api-testing/)の API テストの入口です）。`PageResponse.request` はそのレスポンスに対応するリクエスト（`WebRequest`）なので、ステータスと本文に加えて、ページが送った中身も同じ待ちから確かめられます。
 - `waitForRequest` はページがリクエストを送った時点で解決し、レスポンスは待ちません。戻り値は `WebRequest`（`url`・`method`・`headers`・`postData`）で、predicate もリクエストごとに `WebRequest` を受け取ります。`headers` の名前は小文字です。`postData` は本文の文字列で、本文がないリクエストでは `undefined` になるので、`?? '{}'` を添えてから `JSON.parse` します。
-- `response.json()` で中身を読めます。[第 10 章](/chapters/10-api-testing/)の API テストの入口です。
+- 応答の中身まで確かめるなら `waitForResponse`、送信した事実や送信データだけ確かめて応答を待たないなら `waitForRequest` と使い分けます。
 
 #### 応用練習: ネットワーク・ダイアログ・別タブ・iframe
 
@@ -262,7 +262,7 @@ await expect(screen.getByRole('status', 'Iframe status')).toHaveText(
 
 | 領域（region） | 画面の動き | 読む status |
 | --- | --- | --- |
-| Business hours | 開いた時点と **Check time** を押した時点の `Date.now()` を UTC で表示し、09:00〜17:59 を営業時間とする | `Current time`、`Service window` |
+| Business hours | 開いた時点と **Check time** を押した時点の `Date.now()` を UTC で表示し、09:00〜17:59:59（18:00 未満）を営業時間とする | `Current time`、`Service window` |
 | Token countdown | **Start 60s countdown** から 1 秒ごとに残り秒数を更新し、0 秒で失効する | `Countdown status` |
 | Heartbeat ticker | 500 ms ごとに数を 1 つ足す | `Heartbeat count` |
 
@@ -346,8 +346,8 @@ test('fastForward, runFor and resume move the timers differently', async ({ app,
 **観察ポイント**
 
 - `install({ time })` は `app.open` の**前**に呼びます。ページは最初から偽の時計で読み込まれ、`Date`・`performance`・タイマーがその時計に従います。`install` だけでは時計が実時間で進み続けるので、`install` の時刻より後の時刻で `pauseAt` を呼んで止めます。止めた時計のタイマーは、テストが `runFor` か `fastForward` で進めたときだけ動きます。
-- 時刻は epoch ミリ秒、`Date`、文字列のいずれかで渡します。文字列は runner 側の `new Date()` で解釈されるので、末尾に `Z` を付けて UTC で書くと、手元のタイムゾーンに左右されません。`runFor` と `fastForward` の引数はミリ秒の数値か、`'ss'`・`'mm:ss'`・`'hh:mm:ss'` の文字列です。`'00:30'` は 30 秒です。
-- 1 つ目のテストは営業時間の境界を確かめます。`setFixedTime` で時刻を決めてから **Check time** を押すと、ページがその時刻を読み直します。08:59:59 は Closed、09:00:00 は Open、17:59:59 は Open、18:00:00 は Closed です。
+- 時刻は epoch ミリ秒、`Date`、文字列のいずれかで渡します。文字列はランナー側の `new Date()` で解釈されるので、末尾に `Z` を付けて UTC で書くと、手元のタイムゾーンに左右されません。`runFor` と `fastForward` の引数はミリ秒の数値か、`'ss'`・`'mm:ss'`・`'hh:mm:ss'` の文字列です。`'00:30'` は 30 秒です。
+- 1 つ目のテストは営業時間の境界を確かめます。`pauseAt` でページを開いた時点の時刻とタイマーを止めたうえで、境界ごとの時刻変更だけを `setFixedTime` で差し替えています（タイマーを止めずに `Date.now()` だけ固定するなら、`pauseAt` を挟まず `setFixedTime` 単独でも使えます）。時刻を変えて **Check time** を押すと、ページがその時刻を読み直します。08:59:59 は Closed、09:00:00 は Open、17:59:59 は Open、18:00:00 は Closed です。
 
 2 つ目のテストでは、止めた時計の進め方で結果が変わります。各呼び出しの後の画面は次のとおりです。
 
@@ -437,13 +437,17 @@ npm --prefix ../testing-sandbox install
 
 #### 設定の型を保つ書き方
 
-設定テンプレートは、設定オブジェクトを `defineConfig({ ... })` で包んでいます。エディタがキーを補完し、知らないトップレベルのキーは型エラーになります。そのうえで、TypeScript が推論した設定の型がそのまま残るので、`typeof config` を `test.extend` の第 3 型引数に渡して、設定のターゲットからフィクスチャに型を付けられます。テスト側のファイルでは、そのファイルから `e2e.config.ts` への相対パスで設定を読み込み（`tests/fixtures.ts` なら `import type config from '../e2e.config.ts'`、`tests/05-app-and-browser/` の中なら `'../../e2e.config.ts'`）、`base.extend<{}, {}, typeof config>()` と書きます。
+[第 04 章](/chapters/04-test-structure/)の第 6 節で見たように、テストファイルから `e2e.config.ts` を相対パスで型だけ読み込み（`import type config`）、`test.extend<{}, {}, typeof config>()` の第 3 型引数へ渡すと、設定のターゲットからフィクスチャに型を付けられます。`e2e.config.ts` には 3 通りの書き方があり、残る型情報が異なります。
 
-さらに `defineConfig` のおかげで、同じ設定の中でほかのオプションの値を使うオプションにも型が付きます。たとえば、`services` の値を受け取る `app.command.env` です（`satisfies E2EConfig` では付きません）。このあとの章の設定例も `defineConfig` で書いているので、`e2e.config.ts` はこのままにしておきます。
+| 書き方 | `typeof config` のターゲット推論 | 設定内の別オプション参照の型 | 挙動 |
+| --- | --- | --- | --- |
+| `defineConfig({ ... })` | 推論される | 付く | キーを補完し、未知のトップレベルキーを型エラーにしつつ推論された型を保つ |
+| `{ ... } as const satisfies E2EConfig` | 推論される | 付かない | `satisfies` で形を確かめ、`as const` でリテラル型と読み取り専用の型を保つ |
+| `const config: E2EConfig = { ... }` | 推論されない | 付かない | 型が `E2EConfig` に広がり、`test.extend` の第 3 型引数で型エラーになる |
 
-`defineConfig` を使わずに `{ ... } as const satisfies E2EConfig` と書いても、推論された型は残り、`typeof config` を `test.extend` の第 3 型引数に渡せます。`satisfies E2EConfig` は形を確かめるだけで、値の型を `E2EConfig` に広げません。`as const` は文字列や配列を、書いたとおりのリテラル型と読み取り専用の型で残します。「自分でやってみる」では、この書き方で別の config を作ります。
+設定テンプレートは `defineConfig({ ... })` で包んでいます。外部サービス（`services`）の接続先をアプリ起動時の環境変数（`app.command.env`）へ渡すような、同じ設定内の別オプションの値を参照する関数オプションにも型が付くのは `defineConfig` だけです（`satisfies E2EConfig` では付きません）。このあとの章の設定例も `defineConfig` で書いているので、`e2e.config.ts` はこのままにしておきます。
 
-一方、`const config: E2EConfig = { ... }` のように型注釈を付けると、`typeof config` はただの `E2EConfig` になり、ターゲットの型が推論されません。e2e 0.26.0 からは、この型を `test.extend<{}, {}, typeof config>()` に渡すと型エラーになり、メッセージに `as const satisfies E2EConfig` か `defineConfig` で書くよう案内が出ます。
+`defineConfig` を使わない場合は `{ ... } as const satisfies E2EConfig` と書きます。`satisfies E2EConfig` が値の型を `E2EConfig` に広げないため、推論された型を保ったまま `typeof config` を `test.extend` へ渡せます。「自分でやってみる」では、この書き方で別の config を作ります。一方、`const config: E2EConfig = { ... }` と型注釈を付けるとターゲットの型が推論されず、`test.extend<{}, {}, typeof config>()` に渡した箇所で `as const satisfies E2EConfig` か `defineConfig` で書くよう案内する型エラーになります。
 
 ### 完成形
 
@@ -486,7 +490,7 @@ npx e2e run tests/05-app-and-browser
 
 ### Add が送るリクエストを確かめる
 
-`tests/05-app-and-browser/add-request.e2e.ts` を作り、`/todos` の Add ボタンが送る `POST /api/todos` を `browser.waitForRequest` で待つテストを書いてください。5 節の `wait for a request` は関数（predicate）で絞りましたが、ここではメソッドと URL のパターン（`{ method, url }`）を渡します。`postData` が、入力したタイトルだけを持つ JSON（`{ title: '…' }`）であることを確認します。
+`tests/05-app-and-browser/add-request.e2e.ts` を作り、`/todos` の Add ボタンが送る `POST /api/todos` を `browser.waitForRequest` で待つテストを書いてください。第 5 節の `wait for a request` は関数（predicate）で絞りましたが、ここではメソッドと URL のパターン（`{ method, url }`）を渡します。`postData` が、入力したタイトルだけを持つ JSON（`{ title: '…' }`）であることを確認します。
 
 ここまでの 2 つは、`npx e2e run tests/05-app-and-browser` で全部通れば合格です。
 
@@ -502,7 +506,7 @@ npx e2e run tests/05-app-and-browser
 npx e2e run --config e2e.phone.config.ts tests/05-app-and-browser/browser.e2e.ts
 ```
 
-各行の先頭が `|phone|` になり、全部通れば合格です。
+ファイル行のターゲット表示が `phone`（色なしの環境では `|phone|`）になり、全部通れば合格です。
 
 詰まったらページ下部の「解答例を見る」（`mock-me.e2e.ts`、`add-request.e2e.ts`、`e2e.phone.config.ts`）を開いて確認してください。
 
