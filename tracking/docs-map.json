@@ -38,12 +38,18 @@
       "docs/subscriptions.mdx",
       "docs/reference/cli.mdx"
     ],
-    "08-debugging": ["docs/debugging.mdx", "docs/reference/errors.mdx"],
+    "08-debugging": [
+      "docs/debugging.mdx",
+      "docs/reference/errors.mdx",
+      "docs/reference/test.mdx"
+    ],
     "09-authentication": [
       "docs/authentication.mdx",
       "docs/security.mdx",
       "docs/reference/security.mdx",
-      "docs/reference/test.mdx"
+      "docs/reference/test.mdx",
+      "docs/reference/config.mdx",
+      "docs/reference/environment.mdx"
     ],
     "10-api-testing": [
       "docs/api-testing.mdx",
