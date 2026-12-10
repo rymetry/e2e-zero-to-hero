@@ -98,7 +98,7 @@ test('text matchers: exact, contained, pattern', async ({ app, screen }) => {
 | `toHaveText('1 remaining')` | 文字が完全に一致（前後の空白は無視し、連続する空白は 1 つにまとめて比べる） |
 | `toContainText('remaining')` | その文字を含む |
 | `toHaveText(/^\d+ remaining$/)` | 正規表現に一致 |
-| `.not.toHaveText(...)` | タイムアウトまでに、一致**しない**状態を 1 回でも読む（部品が 1 つも無い状態では通らない） |
+| `.not.toHaveText('0 remaining')` | タイムアウトまでに、一致**しない**状態を 1 回でも読む（部品が 1 つも無い状態では通らない） |
 
 **観察ポイント**: `.not` は、否定の条件を満たす状態を最初に読んだ時点で通ります。タイムアウトまでに一度もそう読めなければ失敗します。そのため、操作の直後に置いた `.not` は、操作の結果が画面に出る前の状態を読んですぐに通ることがあります。スピナーのような途中の表示を `.not` で確かめるのではなく、その後に来る状態（スピナーと入れ替わりに出る内容など）を確かめます。
 
@@ -316,7 +316,7 @@ npx e2e run tests/03-expect
 1. `/practice/network` を開きます。
 2. "Delayed response" の領域（`region`）の中で、"Delay (ms)" に `1500` を入れ、"Send delayed request" を押します。
 3. "Waiting for response…" が消えたことではなく、その後に出る成功の表示で完了を確かめます。名前が "Delay status" の `status` が "Responded after 1500ms" になることを確認します。
-4. 成功を確かめた後で、領域の中にエラーの `alert` が見えていないことを `.not.toBeVisible()` で確認します。部品が 1 つも無い状態で通る `.not` は、`.not.toBeVisible()`・`.not.toBeAttached()`・`.not.toBeInViewport()` だけです。`.not.toHaveText()` や `.not.toBeChecked()` などは、部品が無いと通らず、タイムアウトまで読み続けて失敗します。
+4. 成功を確かめた後で、領域の中にエラーの `alert` が見えていないことを `.not.toBeVisible()` で確認します。`.not.toHaveText('...')` や `.not.toBeChecked()` のように 1 つの部品の文字や状態を読む `.not` は、部品が 1 つも無いと通らず、タイムアウトまで読み続けて失敗します。
 
 `npx e2e run tests/03-expect` で全部通れば合格です。通ったら `trace.md` を開き、`toHaveText` の行で "Waiting for response…" を何回か読んだ後に "Responded after 1500ms" に変わったことも確かめます。詰まったらページ下部の「解答例を見る」を開いて確認してください。
 
@@ -325,7 +325,7 @@ npx e2e run tests/03-expect
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
 | `ASSERTION_FAILED` で `observed: no node` | 待ち時間内に部品が出なかった。ロケータの間違いか、アプリが遅い | 第 02 章の手順でロケータを確認。本当に遅いなら `{ timeout }` |
-| `.not.toHaveText()` などが `observed: no node` で失敗 | `.not.toBeVisible()`・`.not.toBeAttached()`・`.not.toBeInViewport()` 以外の `.not` は、部品が 1 つも無い状態では通らない | 部品が無いこと・見えないことを確かめるなら `.not.toBeVisible()` か `toBeHidden()` を使う |
+| `.not.toHaveText()` などが `observed: no node` で失敗 | 1 つの部品の文字や状態を読む `.not` は、部品が 1 つも無い状態では通らない | 見えないことを確かめるなら `.not.toBeVisible()` か `toBeHidden()`、部品が無いことまで確かめるなら `.not.toBeAttached()` を使う |
 | `textContent()` で読んだ値が古い | 読み取りは値の変化を待たない | `expect(ロケータ).toHaveText(...)` に書き換える |
 | 操作やページを開いた直後の `.not` がすぐ通り、確かめたい変化を見逃す | `.not` は否定の条件を満たす最初の読み取りで通る。操作の結果やスピナーが描画される前の画面でも通る | その後に来る状態（スピナーと入れ替わりに出る内容など）を肯定のマッチャーで確かめる |
 | `LOCATOR_AMBIGUOUS` が `expect` で出る | 複数に一致した | `toHaveCount` 以外は 1 つに絞る |
