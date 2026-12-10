@@ -25,7 +25,7 @@ test('API でデータ作成して一覧を検証する', async ({ request, brow
 const fixtureSnippet = `import { test as base } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-// テストフィクスチャは第 1 型引数、Worker フィクスチャは第 2 型引数へ定義
+// テストスコープのフィクスチャは第 1 型引数、worker フィクスチャは第 2 型引数へ定義
 export const test = base.extend<{ seed: void }, { apiToken: string }>({
   apiToken: [
     async ({}, use) => {
