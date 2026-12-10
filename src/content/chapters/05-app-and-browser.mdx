@@ -486,10 +486,7 @@ npx e2e run tests/05-app-and-browser
 
 ### Add が送るリクエストを確かめる
 
-`tests/05-app-and-browser/add-request.e2e.ts` を作り、`/todos` の Add ボタンが送る `POST /api/todos` を 2 通りの待ち方で確かめるテストを書いてください。
-
-1. `browser.waitForRequest` で `POST /api/todos` を待ち、`postData` が入力したタイトルだけを持つ JSON（`{ title: '…' }`）であることを確認します。
-2. 同じ操作を `browser.waitForResponse` で待ち、ステータスが `201` であること、`response.request` の `method` が `POST` で、`postData` が 1 と同じ形であることを確認します。
+`tests/05-app-and-browser/add-request.e2e.ts` を作り、`/todos` の Add ボタンが送る `POST /api/todos` を `browser.waitForRequest` で待つテストを書いてください。5 節の `wait for a request` は関数（predicate）で絞りましたが、ここではメソッドと URL のパターン（`{ method, url }`）を渡します。`postData` が、入力したタイトルだけを持つ JSON（`{ title: '…' }`）であることを確認します。
 
 ここまでの 2 つは、`npx e2e run tests/05-app-and-browser` で全部通れば合格です。
 
