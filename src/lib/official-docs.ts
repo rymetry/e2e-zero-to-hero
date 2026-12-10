@@ -24,13 +24,20 @@ export function errorCodesInTables(mdx: string): string[] {
 export type BundledDocs = ReadonlyMap<string, string>;
 
 // URL に使える ASCII 文字の連なりとして末尾まで取る。クエリや拡張子の手前で切ると、別のページやアンカーを検査してしまう。
-const OFFICIAL_DOCS_URL = /https:\/\/e2e\.com\/docs[\w\-.~/?#@!$&*+,;=%:]*/g;
+const OFFICIAL_DOCS_URL = /https:\/\/e2e\.com\/docs[\w\-.~/?#@!$&*+,;=%:'()]*/g;
 // コンポーネントの id は DOM に出るとは限らない（VideoCard は動画 ID に使う）ので、HTML 要素の id だけを数える。
 const HTML_ELEMENT_ID = /<[a-z][^>]*?\sid="([^"]+)"/g;
 const REFERENCE_SECTION = '## 参考ドキュメント';
 
 export function officialDocsUrls(source: string): string[] {
-  return [...new Set(source.match(OFFICIAL_DOCS_URL))];
+  const urls = [...source.matchAll(OFFICIAL_DOCS_URL)].map(
+    ({ 0: url, index }) =>
+      // `'` で囲んだ文字列の URL は閉じる `'` で終わる。それ以外は Markdown のリンク先と同じく、対にならない `)` で終わる。
+      source[index - 1] === "'"
+        ? url.split("'")[0]
+        : beforeUnmatchedClosingParen(url),
+  );
+  return [...new Set(urls)];
 }
 
 export function referenceDocsUrls(chapterMdx: string): string[] {
@@ -116,4 +123,14 @@ function linesOutsideCodeBlocks(mdx: string): string[] {
     }
   }
   return lines;
+}
+
+function beforeUnmatchedClosingParen(url: string): string {
+  let depth = 0;
+  for (const [index, char] of [...url].entries()) {
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    if (depth < 0) return url.slice(0, index);
+  }
+  return url;
 }

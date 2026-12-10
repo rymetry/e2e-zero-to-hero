@@ -75,12 +75,17 @@ describe('tracking/docs-map.json', () => {
     expect(missing).toEqual({});
   });
 
-  it('finds official links in the reference section of every chapter except the TypeScript basics and the setup page', () => {
+  it('finds official links in the reference section of every chapter but the TypeScript basics and the setup page, which may have none', () => {
+    const required = CHAPTERS.filter(
+      ({ slug }) => !['00-typescript-basics', 'setup'].includes(slug),
+    );
+    expect(required.length).toBeGreaterThan(0);
+
     expect(
-      CHAPTERS.filter(
-        ({ source }) => referenceDocsUrls(source).length === 0,
-      ).map(({ slug }) => slug),
-    ).toEqual(['00-typescript-basics', 'setup']);
+      required
+        .filter(({ source }) => referenceDocsUrls(source).length === 0)
+        .map(({ slug }) => slug),
+    ).toEqual([]);
   });
 
   it("registers every official page in each chapter's reference section for that chapter", () => {
