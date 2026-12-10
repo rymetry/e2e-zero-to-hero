@@ -437,7 +437,7 @@ npm --prefix ../testing-sandbox install
 
 #### 設定の型を保つ書き方
 
-設定テンプレートは、設定オブジェクトを `defineConfig({ ... })` で包んでいます。エディタがキーを補完し、知らないトップレベルのキーは型エラーになります。そのうえで、TypeScript が推論した設定の型がそのまま残るので、`typeof config` を `test.extend` の第 3 型引数に渡して、設定のターゲットからフィクスチャに型を付けられます。テスト側では `import type config from '../e2e.config.ts'` で設定を読み込み、`base.extend<{}, {}, typeof config>()` と書きます。
+設定テンプレートは、設定オブジェクトを `defineConfig({ ... })` で包んでいます。エディタがキーを補完し、知らないトップレベルのキーは型エラーになります。そのうえで、TypeScript が推論した設定の型がそのまま残るので、`typeof config` を `test.extend` の第 3 型引数に渡して、設定のターゲットからフィクスチャに型を付けられます。テスト側のファイルでは、そのファイルから `e2e.config.ts` への相対パスで設定を読み込み（`tests/fixtures.ts` なら `import type config from '../e2e.config.ts'`、`tests/05-app-and-browser/` の中なら `'../../e2e.config.ts'`）、`base.extend<{}, {}, typeof config>()` と書きます。
 
 さらに `defineConfig` のおかげで、同じ設定の中でほかのオプションの値を使うオプションにも型が付きます。たとえば、`services` の値を受け取る `app.command.env` です（`satisfies E2EConfig` では付きません）。このあとの章の設定例も `defineConfig` で書いているので、`e2e.config.ts` はこのままにしておきます。
 
