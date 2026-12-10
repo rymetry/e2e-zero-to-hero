@@ -16,7 +16,7 @@ solutionFiles:
 
 ## この章で分かること
 
-- `describe` でテストをまとめ、`beforeEach` / `afterEach` / `beforeAll` / `afterAll` で共通の準備と後片付けをする方法。
+- `describe` でテストをまとめ、`beforeEach` / `afterEach` / `beforeAll` / `afterAll` で共通の準備と片付けをする方法。
 - テストのオプションと API: `tags`、`timeout`、`platforms`、`skip`、`fixme`、`todo`、`setTimeout` / `slow`、`serial`、`parallel`（ファイル内並列実行）。
 - `test.step` で手順に名前を付け、入れ子にしてレポートに階層を作る方法と、ステップがレポートに残る範囲。
 - `test.extend` で<strong>自分の道具（フィクスチャ）</strong>を作る方法と、オンデマンド実行、`auto: true`、厳格な分割代入、worker スコープの仕組み。
@@ -122,7 +122,7 @@ npx e2e run tests/04-test-structure/structure.e2e.ts
 | `skip: '理由'` / `test.skip(...)` | 登録時点または実行時にスキップ | 実行時形式は前提確認を最初のステップ前に置く |
 | `test.fixme(...)` | 既知不具合としてスキップ（`skip.cause: 'fixme'`） | 登録形式・実行時条件形式の両対応 |
 | `test.todo('タイトル')` | 未実装テストのプレースホルダ（`skip.cause: 'todo'`） | 本体は渡せない（渡すと `COLLECTION_ERROR`） |
-| `test.setTimeout(ms)` / `test.slow()` | 実行中のテスト（または `beforeEach` / `beforeAll`）のタイムアウトを変更・3 倍にする | `afterEach` や後片付けからは呼べない |
+| `test.setTimeout(ms)` / `test.slow()` | 実行中のテスト（または `beforeEach` / `beforeAll`）のタイムアウトを変更・3 倍にする | `afterEach` や片付けからは呼べない |
 
 タグで絞って実行してみます。
 
@@ -234,9 +234,16 @@ npx e2e run tests/04-test-structure/steps.e2e.ts
 **観察ポイント**
 
 - ステップのタイトルの行の下に、中で呼んだ操作と `expect` が `↳` 付きで並びます。入れ子のステップの中身は `↳ ↳` と一段深くなります。`report.json` の各ステップにも、親のステップの `index` が `parent` に入るので、同じ階層を読み取れます。
-- `test.step` は関数の戻り値をそのまま返します。ステップの中で `expect` などが失敗すると、そのステップが失敗し、エラーは `test.step` の呼び出し元へ伝わってテストの失敗になります。`try` / `catch` で捕まえるとテストは続き、失敗にはなりません。ステップの中の `expect.soft` の失敗はステップを失敗にせず（ステップは ✓ のまま）、テストの最後に失敗として残ります。
+- `test.step` は関数の戻り値をそのまま返します。中で `expect` などが失敗すると、そのステップが失敗し、エラーは呼び出し元へ伝わってテストの失敗になります。`try` / `catch` で捕まえると、そのステップ自体は失敗（`✗`）のまま残りますが、テストは続き、失敗にはなりません。
+- ステップの中の `expect.soft` の失敗はステップを失敗にせず（ステップは `✓` のまま）、テストの最後に失敗として残ります。
 - `test.step` にも `await` を付けます。付け忘れたステップがテスト本体の終わった時点でまだ動いていると、`STEP_NOT_AWAITED` で失敗します。先に終わっていれば検出されずに通るので、このエラーが出ないことは `await` を付けた根拠になりません。
-- ステップがレポートに残るのは、テスト本体、`beforeEach` / `afterEach`、テストスコープのフィクスチャの中で呼んだときです。フックやフィクスチャの中のステップには、`(231ms in beforeEach)` のように動いた段階が付きます。`beforeAll` / `afterAll` と worker フィクスチャの中では、関数は実行されますが、ステップはどのレポートにも残りません（`beforeAll` の場合を次の第 5 節で確かめます）。
+
+`test.step` がレポートに残るかどうかは、呼び出した場所で決まります。
+
+| 記録の扱い | 呼び出し場所 | 補足 |
+| --- | --- | --- |
+| 記録される | テスト本体、`beforeEach` / `afterEach`、テストスコープのフィクスチャ | フックやフィクスチャ内は `(231ms in beforeEach)` のように動いた段階が付く |
+| 関数だけ実行され、記録されない | `beforeAll` / `afterAll`、worker フィクスチャ | どのレポートにも残らない（`beforeAll` の例を次の第 5 節で確かめる） |
 
 ### 5. 自分の道具を作る: `test.extend`
 
@@ -315,7 +322,7 @@ import { seededTest as test } from './fixtures';
 
 // beforeAll は worker スコープの自作フィクスチャ（runLabel）を受け取れる
 test.beforeAll(async ({ runLabel }) => {
-  // beforeAll の中のステップは、関数は動くがレポートには残らない
+  // 動作確認用: beforeAll の中のステップは関数だけ動き、レポートには残らない
   await test.step('Log the worker label', async () => {
     console.log('using worker fixture:', runLabel);
   });
@@ -357,13 +364,19 @@ npx e2e run tests/04-test-structure/fixtures.e2e.ts
 1. **オンデマンド（遅延）実行**: フィクスチャは、テスト本体・`beforeEach` / `afterEach`・他のフィクスチャのいずれかが**引数に明示したものだけ**が実行されます。`does not run seeded when unused` では `seeded` が動かないため、1 つの `fixtures.ts` にスイート全体のフィクスチャを安心して集約できます。
 2. **`auto: true` による常時実行**: テストが値を参照しないけれど毎回動かしたい処理（ログ記録やデータリセットなど）は、`[fn, { auto: true }]` で登録します。`{ scope: 'worker', auto: true }` と組み合わせればワーカーごとに 1 回自動実行されます。
 3. **厳格な分割代入（Strict destructuring）**: e2e は関数のソースコードから第 1 引数の分割代入を読み取って「どのフィクスチャが必要か」を判定します。そのため `async (fixtures) => {}`、`async (_, use) => {}`、レスト構文 `async ({ app, ...rest }) => {}` はファイル収集時に **`COLLECTION_ERROR`** になります。他のフィクスチャを 1 つも使わない定義は `async ({}, use) => {}` と空の分割代入で書きます。
-4. **同一 `extend()` 内の相互参照**: `firstSeeded` が同じ `extend()` 内の `seeded` を参照しているように、同じ `test.extend()` で並べたフィクスチャ同士を順序を問わず参照できます（依存順にセットアップされ、逆順に後片付けされます）。
-5. **worker スコープの分離**: `{ scope: 'worker' }` のフィクスチャはワーカー×ターゲットごとに 1 回だけ準備され、ワーカー終了時に後片付けされます。`beforeAll` / `afterAll` からも受け取れます。テストスコープのフィクスチャ（Web の `app` / `screen` / `browser` など）を worker フィクスチャや `beforeAll` で参照すると `COLLECTION_ERROR` になります。また、worker フィクスチャはテストファイル本体ではなく `fixtures.ts` のような共有モジュールに定義してください。
+4. **同一 `extend()` 内の相互参照**: `firstSeeded` が同じ `extend()` 内の `seeded` を参照しているように、同じ `test.extend()` で並べたフィクスチャ同士を順序を問わず参照できます（依存順にセットアップされ、逆順に片付けられます）。
+5. **worker スコープの分離**: `{ scope: 'worker' }` のフィクスチャはワーカー×ターゲットごとに 1 回だけ準備され、ワーカー終了時に片付けられます。`beforeAll` / `afterAll` からも受け取れます。テストスコープのフィクスチャ（Web の `app` / `screen` / `browser` など）を worker フィクスチャや `beforeAll` で参照すると `COLLECTION_ERROR` になります。また、worker フィクスチャはテストファイル本体ではなく `fixtures.ts` のような共有モジュールに定義してください。
 6. **既存フィクスチャの拡張**: `app` や `browser` など既存のフィクスチャ名で上書き定義すると、既存の前後をラップできます。ただし**元の `scope` や `auto` は引き継がれません**（オプションを省くと、`auto` なしのテストスコープのフィクスチャになります）。worker スコープのまま拡張したい場合は `{ scope: 'worker' }` を明示してください。
-7. **フィクスチャの中のステップ**: 上の Steps では、`seeded` の準備が `in beforeEach` の付いた "Seed three todos"、片付けが `in afterEach` の付いた "Tear down the seeded todos" のステップとして、テスト本体の操作（10・11）の前後に並びます。準備と片付けは別々のステップにし、`use()` はステップの外で呼びます。テストスコープのフィクスチャで `use()` をステップの中に入れると、`use()` の間ステップが終わらないので、テストは `STEP_NOT_AWAITED` で失敗します。
-8. **レポートに残らないステップ**: `beforeAll` の "Log the worker label" は、`using worker fixture: …` の出力は出ますが、`trace.md` にも `report.json` にもありません。`beforeAll` / `afterAll` と worker フィクスチャの中の `test.step` は、関数は実行されてもレポートにステップが残りません。
 
-観察ポイント 7 の誤った書き方と、そのときのエラーです。
+[第 09 章](/chapters/09-authentication/)では、ログイン済みの状態を「セッション」として保存して使い回す、もっと速い方法を学びます。画面を通してデータを作るフィクスチャは、API やセッション保存が使えないときの手段です。
+
+#### フィクスチャや `beforeAll` で `test.step` を使うときの注意
+
+上の `trace.md` の Steps では、`fixtures.e2e.ts` に `beforeEach` や `afterEach` を書いていないのに、`seeded` の準備に `in beforeEach`、片付けに `in afterEach` が付いています。テストスコープのフィクスチャの準備は `beforeEach` 段階、片付けは `afterEach` 段階として記録されるため、テスト本体の操作（10・11）の前後に "Seed three todos" と "Tear down the seeded todos" が並びます。
+
+フィクスチャの中でステップを使うときは、準備と片付けを別々のステップにし、`use()` はステップの外で呼びます。`use()` をステップの中に入れると、テスト本体へ処理が移ったあともそのステップが終わらず、テスト本体の終了時点で未完了のまま残るため `STEP_NOT_AWAITED` で失敗します。
+
+誤った書き方と、そのときのエラーです。
 
 ```ts
 // 誤り: use() をステップで囲んでいる
@@ -379,11 +392,13 @@ seeded: async ({ app, screen }, use) => {
 STEP_NOT_AWAITED: the fixture "seeded" setup returned before test.step "Seed and run the test" finished; put `await` in front of test.step(); a fixture can't call use() inside one
 ```
 
-[第 09 章](/chapters/09-authentication/)では、ログイン済みの状態を「セッション」として保存して使い回す、もっと速い方法を学びます。画面を通してデータを作るフィクスチャは、API やセッション保存が使えないときの手段です。
+また、第 4 節の表のとおり、`beforeAll` で呼んだ "Log the worker label" は関数が動いて `using worker fixture: …` を出力する一方、`trace.md` にも `report.json` にもステップは残りません。
 
 ### 6. 上書きしたフィクスチャに依存する worker フィクスチャ
 
-第 5 節の観察ポイント 6 のとおり、既存のフィクスチャと同じ名前で定義すると上書きできます。worker フィクスチャを上書きするときは、それに依存する worker フィクスチャのインスタンスの数が変わります。上書きしたフィクスチャに直接・間接に依存する worker フィクスチャは、上書きした `test`（拡張のチェーン）ごとに別のインスタンスになります。`tests/04-test-structure/accounts.ts` を作ります。
+一般会員向けの `memberTest` から、アカウント名だけを差し替えた管理者向けの `adminTest` を作るように、既存の worker フィクスチャを上書きしたい場面があります（同じ名前で定義すると上書きできる点は、第 5 節の観察ポイント 6 のとおりです）。このとき、上書きした値に直接・間接に依存する worker フィクスチャは互いに混ざらないよう、拡張のチェーン（`memberTest` の系統と、そこから `extend()` した `adminTest` の系統）ごとに別のインスタンスになります。
+
+`tests/04-test-structure/accounts.ts` を作ります。テストスコープのフィクスチャを追加しないため `base.extend` の第 1 型引数は `{}` にしており、`import type` と第 3 型引数 `typeof config` は下の小見出しで説明します。
 
 ```ts
 // tests/04-test-structure/accounts.ts
@@ -477,9 +492,11 @@ set up accountReport for admin on web
 - 3 つ目の `reuses the member label` では `set up` の行が出ません。同じチェーン（`memberTest`）のテストは、最初に準備したインスタンスを使い回します。
 - 上書きにも `{ scope: 'worker' }` を付けています。付けないとテストスコープのフィクスチャになります。worker フィクスチャ（`accountLabel`）はテストスコープのフィクスチャに依存できないので、`COLLECTION_ERROR` で失敗します。
 
-`memberTest` を作るときの `base.extend<{}, AccountWorker, typeof config>` の第 3 型引数は、config の型です。`accounts.ts` の `import type config from '../../e2e.config.ts'` は、config を実行時には読み込まず、型を書く場所でだけ使えるようにします。`typeof config` は、その config の値から型を取り出す書き方です。config に書いたターゲットから組み込みフィクスチャの型を付けるので、`platform` が `string` ではなく `'web'` 型になります。Web とモバイルのようにエンジンの違うターゲットを並べた config で、ターゲットごとのフィクスチャを型付きで使うときに、この型引数を渡します。
+#### config のターゲットから型を付ける: `typeof config`
 
-`typeof config` でターゲットの型を取り出すには、`e2e.config.ts` を `defineConfig({ ... })`（環境セットアップで書いた形）か `{ ... } as const satisfies E2EConfig` で書きます。`const config: E2EConfig = { ... }` のように型注釈を付けると、ターゲットの型が失われ、`typeof config` を渡した行がエディタで次の型エラーになります。
+`memberTest` を作るときの `base.extend<{}, AccountWorker, typeof config>` の第 3 型引数は、config の型です。`accounts.ts` 先頭の `import type config from '../../e2e.config.ts'` は、config を実行時には読み込まず型を書く場所でだけ参照する記法で、`typeof config` によってその値から型を取り出します。config のターゲット定義から組み込みフィクスチャの型が付くため、`platform` の型は単なる `string` ではなく `'web'` です。Web とモバイルを並べた構成など、Web 以外のターゲットを含む config でターゲットごとのフィクスチャを型付きで使うときは、`@e2e-dev/web` ではなく `e2e` から `test as base` を import して第 3 型引数を渡します。
+
+環境セットアップどおり `e2e.config.ts` を `defineConfig({ ... })` で書いていれば、`typeof config` でそのままターゲットの型を取り出せます。`defineConfig` を使わない場合の書き方が `{ ... } as const satisfies E2EConfig` です。一方、`const config: E2EConfig = { ... }` のように型注釈を付けるとターゲットの型が失われ、`typeof config` を渡した行がエディタで次の型エラーになります。
 
 ```text
 The config's targets don't have inferred types because of a type annotation. Write the config with `as const satisfies E2EConfig` or `defineConfig` instead.
@@ -505,7 +522,7 @@ npx e2e run tests/04-test-structure
 ## 参考ドキュメント
 
 - [test リファレンス](https://e2e.com/docs/reference/test): 「Members」（`test.step` を含む）「Hooks」「Options」「Fixtures」「Your own fixtures」「Worker fixtures」「Engine fixtures across targets」「Extending a fixture」の節。
-- [Writing fixtures ガイド](https://e2e.com/docs/fixtures): フィクスチャの設計パターン全般。「Extend a built-in fixture」「Run one test on web and mobile」の節も参照できます。
+- [Writing fixtures ガイド](https://e2e.com/docs/fixtures): フィクスチャの設計パターン全般（「Extend a built-in fixture」「Run one test on web and mobile」の節を含む）。
 - オフライン参照・CLI 補足: `node_modules/e2e/docs/reference/test.mdx`、`node_modules/e2e/docs/fixtures.mdx`、`npx e2e guide writing-tests` の「Registration」「Fixtures」の節も参照できます。
 
 ## 自分でやってみる
@@ -529,7 +546,7 @@ npx e2e run tests/04-test-structure
 | `COLLECTION_ERROR`（未知のオプションキー `requires`） | 旧バージョンの `{ requires: ['browser'] }` を書いた | `{ platforms: ['web'] }` に書き換える |
 | 自作フィクスチャが動かない | テストの引数で分割代入しておらず、`auto: true` も付いていない | テスト引数に書くか、`[fn, { auto: true }]` にする |
 | `TEST_SETUP_FAILED`: `use()` が呼ばれていない | フィクスチャ関数が `await use(...)` を通らずに終わった | 必ず 1 回だけ `await use(...)` を呼ぶ |
-| `STEP_NOT_AWAITED`（テスト本体） | `test.step(...)` の前に `await` が無い | `await test.step(...)` と書く |
+| `STEP_NOT_AWAITED`（`await` の付け忘れ） | `test.step(...)` の前に `await` が無い | `await test.step(...)` と書く |
 | `STEP_NOT_AWAITED`（フィクスチャ） | テストスコープのフィクスチャで、`use()` を `test.step` の中で呼んだ | 準備と片付けを別々のステップにし、`use()` はステップの外で呼ぶ |
 | `beforeAll` の `test.step` がレポートに無い | `beforeAll` / `afterAll` と worker フィクスチャのステップは、関数は動くがレポートに残らない | 仕様どおり。レポートで見たい手順は `beforeEach` かテストスコープのフィクスチャに置く |
 | worker フィクスチャの準備が 1 ワーカーで何度も動く | 依存先のフィクスチャを上書きした `test` ごとに、別のインスタンスが準備される | 仕様どおり。共有したいなら、同じ `test` から使うか、上書きした値に依存させない |

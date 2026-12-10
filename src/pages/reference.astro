@@ -88,7 +88,7 @@ const tocItems = [
   { id: 'request', label: 'request・ネットワーク' },
   { id: 'agent', label: 'AI Agent API' },
   { id: 'cli', label: 'CLI・ステップ実行' },
-  { id: 'reporters', label: 'レポーター・設定' },
+  { id: 'reporters', label: 'フィクスチャ・test.step・設定' },
 ];
 ---
 
@@ -360,9 +360,9 @@ const tocItems = [
 
         <!-- 6. Reporters & Fixtures -->
         <section id="reporters" class="ref-section">
-          <h2 class="lab-heading">フィクスチャ・プラットフォーム指定・レポーター</h2>
+          <h2 class="lab-heading">フィクスチャ・test.step・プラットフォーム指定・レポーター</h2>
           <p class="ref-lead">
-            フィクスチャは遅延評価され、<code>requires</code> の代わりに <code>&#123; platforms: ['web'] &#125;</code> を指定します。手順は <code>await test.step(タイトル, 関数)</code> で名前を付けて入れ子にでき、フィクスチャでは <code>use()</code> をステップの外で呼びます（詳細は
+            フィクスチャは遅延評価され、<code>requires</code> の代わりに <code>&#123; platforms: ['web'] &#125;</code> を指定します。手順は <code>await test.step(title, fn)</code> で名前を付けて入れ子にでき、フィクスチャでは <code>use()</code> をステップの外で呼びます（詳細は
             <a href="/chapters/04-test-structure/" class="lab-link">第 04 章</a>・
             <a href="/chapters/12-ci-and-reporters/" class="lab-link">第 12 章</a>）。
           </p>
