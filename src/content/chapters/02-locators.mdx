@@ -108,7 +108,7 @@ stdout | |web| tests/02-locators/locators.e2e.ts > prints the screen tree
 
 ロケータとは、このツリーの中の 1 行を指す書き方です。**`getBy*` には、このツリーに出てくる言葉だけが使える**、と覚えてください。HTML のクラス名や構造は出てきません（CSS セレクタで指すなら `browser.locator()` を使います）。
 
-ただし、`listitem "Home"` や `status "0 remaining"` の行は例外です。引用符の中はその部品に表示されている文字で、名前ではありません。Web の `listitem` と `status` は中の文字を名前にしないので、`getByRole('listitem', 'Home')` や `getByRole('status', '0 remaining')` では見つかりません。名前の付いていない `listitem` や `status` は、`getByRole('listitem').filter({ hasText: 'Home' })` のように文字で絞ります（6 節）。項目の中のリンクなら `getByRole('link', 'Home')` で指せます。
+ただし、`listitem "Home"` や `status "0 remaining"` の行は例外です。引用符の中はその部品に表示されている文字で、名前ではありません。Web の `listitem` と `status` は中の文字を名前にしないので、`getByRole('listitem', 'Home')` や `getByRole('status', '0 remaining')` では見つかりません。名前の付いていない `listitem` や `status` は、`getByRole('listitem').filter({ hasText: 'Home' })` のように文字で絞ります（第 6 節）。項目の中のリンクなら `getByRole('link', 'Home')` で指せます。
 
 なぜ `screen.debug()` の前に `expect(...).toBeVisible()` を挟んだか。`screen.debug()` は「今の画面」を待たずに読むので、ページがまだ描画中だと空に近いツリーが出ます。`expect` は見出しが出るまで待ってくれるので、その後なら完成したツリーが読めます（[第 03 章](/chapters/03-expect/)で詳しく扱います）。
 
@@ -378,13 +378,13 @@ test('locator.scrollTo scrolls the feed inside the page', async ({ app, screen }
 
 **観察ポイント**
 
-- `screen.scrollTo('bottom')` はページ全体を下端まで動かします。スクロール前はビューポートの外にあったフッター（`contentinfo`）が、スクロール後はビューポートに入ります。ページ自体がスクロールしない画面では、ビューポートの中央にあるスクロール領域が対象になります。
+- `screen.scrollTo('bottom')` はページ全体を下端まで動かします。スクロール前はビューポート（今画面に見えている範囲）の外にあったフッター（`contentinfo`）が、スクロール後はビューポートに入ります。ページ自体がスクロールしない画面では、ビューポートの中央にあるスクロール領域が対象になります。
 - フィードはページとは別のスクロール領域です。ページを下端まで動かしても、フィードは `Showing 10 of 50` のままです。
 - `locator.scrollTo` は、指した部品をスクロールします。その部品自体がスクロールしないときは、囲んでいる一番近いスクロール領域が対象です。
-- フィードを下端まで動かすと、続きが読み込まれます。1 回の `scrollTo` で何件増えるかはアプリ次第です。`scrollTo` はすぐ伸びた分は追いかけますが、遅い読み込みは待ちません。そこで件数ではなく、必要な行（`Item 11`）が表示されることを `expect` で確かめます。`expect` は行が現れるまで待ちます。
-- 1 節で見たとおり、`listitem` は中の文字を名前にしません。`getByRole('listitem', 'Item 11')` では見つからないので、6 節と同じく `filter({ hasText })` で絞ります。
+- フィードを下端まで動かすと、続きが読み込まれます。1 回の `scrollTo` で何件増えるかはアプリ次第です。`scrollTo` は、端に着いてすぐ行が追加されればその先まで追いかけますが、読み込みに時間がかかる場合は待ちません。そこで件数ではなく、必要な行（`Item 11`）が表示されることを `expect` で確かめます。`expect` は行が現れるまで待ちます。
+- 第 1 節で見たとおり、`listitem` は中の文字を名前にしません。`getByRole('listitem', 'Item 11')` では見つからないので、第 6 節と同じく `filter({ hasText })` で絞ります。
 
-フィードの特定の行まで進めたいときは、その行が見えるまでスクロールを繰り返す [`scrollUntilVisible`](https://e2e.com/docs/reference/screen#screen-scrolluntilvisible) を、フィードを指したロケータで呼びます（`screen.getByTestId('feed-container').scrollUntilVisible(items.filter({ hasText: 'Item 25' }))`）。`screen.scrollUntilVisible` は画面（ビューポート）をスワイプするので、このページではフィードの中が動かず、行に届きません。
+フィードの特定の行まで進めたいときは、その行が見えるまでスクロールを繰り返す [`scrollUntilVisible`](https://e2e.com/docs/reference/screen#screen-scrolluntilvisible) を、フィードを指したロケータで呼びます（`screen.getByTestId('feed-container').scrollUntilVisible(items.filter({ hasText: 'Item 25' }))`）。`screen.scrollUntilVisible` はページ全体（ビューポート）をスクロールするので、このページではフィードの中が動かず、行に届きません。
 
 ### 完成形
 
