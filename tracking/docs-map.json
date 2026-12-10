@@ -104,6 +104,11 @@
       "docs/desktop.mdx",
       "docs/frameworks/nextjs.mdx",
       "docs/self-healing.mdx",
+      "docs/electron.mdx",
+      "docs/reference/electron.mdx",
+      "docs/integrations/agentmail.mdx",
+      "docs/integrations/resend.mdx",
+      "docs/integrations/emulate.mdx",
       "docs/snippets/video-card.jsx",
       "docs/snippets/setup-prompt-card.jsx"
     ]
