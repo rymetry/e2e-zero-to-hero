@@ -8,7 +8,7 @@ modelRequirement: "required"
 estimatedMinutes: 30
 prerequisites:
   - "第 05 章までを終えていること"
-  - "LLM モデル（サブスクリプションまたは API キー）が設定されていること"
+  - "LLM モデル（サブスクリプションまたは API キー）、または @e2e-dev/acp で設定したコーディングエージェントがあること"
 solutionFiles:
   - filename: "billing-agent.e2e.ts"
     lang: "ts"
@@ -25,7 +25,7 @@ solutionFiles:
 ## 前提
 
 - [第 05 章](/chapters/05-app-and-browser/)までを終えていること。
-- **モデルが必要**です。ローカル学習では手持ちのサブスクリプションを 1 回サインインして使うか、API キーを設定します（詳細は[環境セットアップ](/chapters/setup/)または[公式 Subscriptions ガイド](https://e2e.com/docs/subscriptions)）。
+- **モデル、または `@e2e-dev/acp` で設定したコーディングエージェントが必要**です。モデルは、ローカル学習では手持ちのサブスクリプションを 1 回サインインして使うか、API キーを設定します（詳細は[環境セットアップ](/chapters/setup/)または[公式 Subscriptions ガイド](https://e2e.com/docs/subscriptions)）。
 
 | サブスクリプション / プラン | サインインコマンド / 設定方法 | `e2e.config.ts` のインポート例 |
 | --- | --- | --- |
@@ -39,7 +39,25 @@ solutionFiles:
 
 `@e2e-dev/acp` を使うときは、`agents.<name>.executor` に `claudeCode()` か `codex()` を設定します。パッケージと一緒に、Claude Code なら `@agentclientprotocol/claude-agent-acp`、Codex なら `@agentclientprotocol/codex-acp` のアダプタも入れておきます（無いと設定の読み込みが `INVALID_CONFIG` で失敗します）。この設定だけで、本章の `agent.act`・`agent.assert`・`agent.waitFor`・`agent.extract` と第 13 章の `e2e explore` がそのコーディングエージェントで動き、`agents.<name>.model` は要りません（公式ドキュメント [Subscriptions](https://e2e.com/docs/subscriptions#use-your-coding-agent) の「Use your coding agent」）。
 
-- `agent.waitFor` と `agent.extract`（本章の 4）は、同じエントリに `judge` か `model` があれば、そのモデルで判定します。どちらも無ければ、テストの試行ごとに開く、ツールを持たない 2 つ目のセッションでエージェントが答えます。このセッションで `vision` を使うには、画像を受け取れるエージェントが必要です。
+Claude Code なら、次のように入れて設定します。
+
+```bash
+npm install -D @e2e-dev/acp @agentclientprotocol/claude-agent-acp
+```
+
+```ts
+// e2e.config.ts（抜粋）
+import { claudeCode } from '@e2e-dev/acp';
+
+export default defineConfig({
+  // ...
+  agents: { default: { executor: claudeCode() } },
+});
+```
+
+Codex なら、アダプタに `@agentclientprotocol/codex-acp` を入れ、`claudeCode()` の代わりに `codex()` を使います。
+
+- `agent.waitFor` と `agent.extract`（本章の 4）は、同じエントリに `judge`（判定だけに使うモデル）か `model` があれば、そのモデルで判定します。どちらも無ければ、テストの試行ごとに開く、ツールを持たない 2 つ目のセッションでエージェントが答えます。このセッションで `vision`（呼び出しに付けて、判定にスクリーンショットを渡すオプション）を使うには、画像を受け取れるエージェントが必要です。
 - `agent.assert` には `vision` を渡せません。何を見て判定するかはエージェントが決めるので、`vision` を付けると値によらず `UNSUPPORTED_CAPABILITY` で失敗します。
 - `e2e explore`（第 13 章）は、`claudeCode()` / `codex()` をそのまま探索に使います。
 - `executor` と同じエントリには、`system` もプロジェクトツール（付録 A の `tools`）も置けません。置くと設定の読み込みが `INVALID_CONFIG` で失敗します。ルールを足すときは `claudeCode({ system })` / `codex({ system })` に渡します（エージェントへの最初の指示に追記されます）。プロジェクトツールは、付録 A の `agents.tooled` のように、`model` を持つ別の名前付きエントリに置きます。
@@ -296,9 +314,9 @@ npx e2e run tests/06-agent-steps
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
 | `MODEL_PROVIDER_FAILED` | サブスクリプション未ログイン、または API キー未設定 | `npx e2e login openai`（利用プロバイダに合わせて `github-copilot` / `opencode-console` / `spacexsi`）または環境変数を確認 |
-| `MODEL_UNAVAILABLE` | ビルトイン agent（`executor` の無いエントリ、または `e2e explore` で `extend` の無い executor の代わりに動くもの）に `model` が無い、Copilot がそのモデルをアカウントに提供していない、またはカスタム executor に `waitFor` / `extract` を答える `answer`・`judge`・`model` のどれも無い | `model` を設定する。Copilot ではプランが提供するモデルに替える。カスタム executor には `judge` か `model` を足す（`claudeCode()` / `codex()` は自分で答えるので、`executor` だけでは起きない） |
+| `MODEL_UNAVAILABLE` | `model` が無い（`executor` の無いエントリ、または `e2e explore` で executor の `extend` メソッドが無いときに代わりに動くビルトイン agent）、GitHub Copilot がそのモデルをアカウントに提供していない、またはカスタム executor に `waitFor` / `extract` を答える `answer`・`judge`・`model` のどれも無い | `model` を設定する。GitHub Copilot ではプランが提供するモデルに替える。カスタム executor には `judge` か `model` を足す（`claudeCode()` / `codex()` は自分で答えるので、`executor` だけでは起きない） |
 | `ACTION_FAILED` で `act` | モデルがゴールに達せなかった | ゴールの言葉を画面の言葉に直す。`--debug` で何を見て何を試したか確認（[第 08 章](/chapters/08-debugging/)） |
-| `ASSERTION_INCONCLUSIVE` | 画面に判断材料が無い | 先に `expect` で画面を整える。画像が要るなら `vision: true`（`claudeCode()` / `codex()` では使えない） |
+| `ASSERTION_INCONCLUSIVE` | 画面に判断材料が無い | 先に `expect` で画面を整える。画像が要るなら `vision: true`（`claudeCode()` / `codex()` の `agent.assert` では使えない） |
 | `STEP_BUDGET_EXHAUSTED` / `STEP_TIMEOUT` | ゴールが大きすぎる | ゴールを分ける |
 | `act` が毎回遅い | 後に確認（`expect` など）が無くて記録されない | `act` の後に `expect` で結果を確かめる（[第 07 章](/chapters/07-replay-cache/)） |
 
