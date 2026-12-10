@@ -7,6 +7,7 @@
       "docs/reference/cli.mdx",
       "docs/models.mdx",
       "docs/frameworks/nextjs.mdx",
+      "docs/subscriptions.mdx",
       "docs/snippets/model-provider.jsx",
       "docs/snippets/setup-prompt-card.jsx",
       "docs/snippets/video.jsx",
@@ -38,6 +39,8 @@
       "docs/agent-steps.mdx",
       "docs/reference/agent.mdx",
       "docs/subscriptions.mdx",
+      "docs/executors.mdx",
+      "docs/reference/config.mdx",
       "docs/snippets/model-provider.jsx",
       "docs/snippets/video.jsx"
     ],
@@ -47,12 +50,18 @@
       "docs/reference/cli.mdx",
       "docs/snippets/video-card.jsx"
     ],
-    "08-debugging": ["docs/debugging.mdx", "docs/reference/errors.mdx"],
+    "08-debugging": [
+      "docs/debugging.mdx",
+      "docs/reference/errors.mdx",
+      "docs/reference/test.mdx"
+    ],
     "09-authentication": [
       "docs/authentication.mdx",
       "docs/security.mdx",
       "docs/reference/security.mdx",
       "docs/reference/test.mdx",
+      "docs/reference/config.mdx",
+      "docs/reference/environment.mdx",
       "docs/snippets/video.jsx"
     ],
     "10-api-testing": [
@@ -83,6 +92,8 @@
     "13-explore": [
       "docs/explore.mdx",
       "docs/reference/cli.mdx",
+      "docs/executors.mdx",
+      "docs/subscriptions.mdx",
       "docs/snippets/show-more.jsx",
       "docs/snippets/video.jsx"
     ],
@@ -90,6 +101,7 @@
       "docs/coding-agents.mdx",
       "docs/reference/mcp.mdx",
       "docs/explore.mdx",
+      "docs/reference/cli.mdx",
       "docs/snippets/show-more.jsx",
       "docs/snippets/video.jsx"
     ],
@@ -119,7 +131,12 @@
     ]
   },
   "pages": {
-    "errors": ["docs/reference/errors.mdx", "docs/debugging.mdx"],
+    "errors": [
+      "docs/reference/errors.mdx",
+      "docs/debugging.mdx",
+      "docs/executors.mdx",
+      "docs/subscriptions.mdx"
+    ],
     "reference": [
       "docs/reference/screen.mdx",
       "docs/reference/expect.mdx",

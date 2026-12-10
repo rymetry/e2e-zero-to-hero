@@ -125,7 +125,7 @@ APP_DIR=../testing-sandbox npx e2e run tests/smoke.e2e.ts
 
 ## 第 06 章以降で使う AI モデル認証（この時点では設定不要）
 
-第 06 章（AI Agent ステップ）に進むタイミングで、サブスクリプションログインまたは `AI_GATEWAY_API_KEY` のどちらかを設定します。あわせて `e2e.config.ts` の `agents.default.model` にモデルを書く必要があります（無いと `MODEL_UNAVAILABLE` になります。書き方は第 06 章で扱います）。第 05 章までの範囲では未設定のままで問題ありません。
+第 06 章（AI Agent ステップ）に進むタイミングで、サブスクリプションログインまたは `AI_GATEWAY_API_KEY` のどちらかを設定し、`e2e.config.ts` の `agents.default.model` にモデルを書きます（無いと `MODEL_UNAVAILABLE` になります）。Claude Code や Codex を使うなら、代わりに `@e2e-dev/acp` の `claudeCode()` / `codex()` を `agents.default.executor` に設定します。この場合は `model` が無くても、第 06 章の agent ステップと第 13 章の `e2e explore` がそのコーディングエージェントで動きます。詳しくはどちらも第 06 章で扱います。第 05 章までの範囲では未設定のままで問題ありません。
 
 ```bash title="第 06 章以降での認証設定"
 # 方法 1: サブスクリプション認証（openai / github-copilot / opencode-console / spacexsi）

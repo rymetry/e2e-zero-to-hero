@@ -25,7 +25,7 @@ test('API でデータ作成して一覧を検証する', async ({ request, brow
 const fixtureSnippet = `import { test as base } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-// テストフィクスチャは第 1 型引数、Worker フィクスチャは第 2 型引数へ定義
+// テストスコープのフィクスチャは第 1 型引数、worker フィクスチャは第 2 型引数へ定義
 export const test = base.extend<{ seed: void }, { apiToken: string }>({
   apiToken: [
     async ({}, use) => {
@@ -35,22 +35,31 @@ export const test = base.extend<{ seed: void }, { apiToken: string }>({
   ],
   seed: [
     async ({ app, screen, browser, request }, use) => {
-      // sid cookie はページが最初に API を呼んだ後に付くので、一覧の表示を待ってから読む
-      await app.open('/todos');
-      await expect(screen.getByRole('list', 'Todos')).toBeVisible();
-      const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
-      if (!sid) throw new Error('sid cookie is missing');
-      // request は cookie を送らないので、ブラウザの sid をヘッダーで渡す
-      const reset = await request.post('/api/reset', { headers: { 'X-Session-Id': sid } });
-      expect(reset.status).toBe(204);
+      // base.step は test.step と同じ。準備をステップにまとめ、use() はステップの外で呼ぶ（中で呼ぶと STEP_NOT_AWAITED）
+      await base.step('Reset the todos', async () => {
+        // sid cookie はページが最初に API を呼んだ後に付くので、一覧の表示を待ってから読む
+        await app.open('/todos');
+        await expect(screen.getByRole('list', 'Todos')).toBeVisible();
+        const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
+        if (!sid) throw new Error('sid cookie is missing');
+        // request は cookie を送らないので、ブラウザの sid をヘッダーで渡す
+        const reset = await request.post('/api/reset', { headers: { 'X-Session-Id': sid } });
+        expect(reset.status).toBe(204);
+      });
       await use();
     },
     { auto: true },
   ],
 });
 
-test('Web 限定で実行', { platforms: ['web'] }, async ({ app }) => {
-  await app.open('/');
+test('runs only on web', { platforms: ['web'] }, async ({ app, screen }) => {
+  // await test.step で手順に名前を付ける。入れ子にするとレポートで階層になる
+  await test.step('Open the todos page', async () => {
+    await app.open('/todos');
+    await test.step('Check the empty list', async () => {
+      await expect(screen.getByRole('status')).toHaveText('0 remaining');
+    });
+  });
 });`;
 
 const reporterSnippet = `import { htmlReporter } from '@e2e-dev/html-reporter';
@@ -79,7 +88,7 @@ const tocItems = [
   { id: 'request', label: 'request・ネットワーク' },
   { id: 'agent', label: 'AI Agent API' },
   { id: 'cli', label: 'CLI・ステップ実行' },
-  { id: 'reporters', label: 'レポーター・設定' },
+  { id: 'reporters', label: 'フィクスチャ・test.step・設定' },
 ];
 ---
 
@@ -333,6 +342,10 @@ const tocItems = [
                   <td>@e2e-dev/html-reporter が生成した HTML レポートをブラウザで開く</td>
                 </tr>
                 <tr>
+                  <td class="mono-cell">npx e2e merge-reports .e2e/shard-* --output .e2e/merged</td>
+                  <td>--shard で分けた全シャードの出力を 1 つのレポートに統合（0 件のシャードを含め 1 つでも欠けると終了コード 2）</td>
+                </tr>
+                <tr>
                   <td class="mono-cell">npx e2e explore --changed-since origin/main</td>
                   <td>コミットメッセージと差分（pull_request ジョブでは PR のタイトル・本文も）を踏まえて影響範囲を自律探索</td>
                 </tr>
@@ -351,16 +364,15 @@ const tocItems = [
 
         <!-- 6. Reporters & Fixtures -->
         <section id="reporters" class="ref-section">
-          <h2 class="lab-heading">フィクスチャ・プラットフォーム指定・レポーター</h2>
+          <h2 class="lab-heading">フィクスチャ・test.step・プラットフォーム指定・レポーター</h2>
           <p class="ref-lead">
-            フィクスチャは遅延評価され、<code>requires</code> の代わりに
-            <code>&#123; platforms: ['web'] &#125;</code> を指定します（詳細は
+            フィクスチャは遅延評価され、<code>requires</code> の代わりに <code>&#123; platforms: ['web'] &#125;</code> を指定します。手順は <code>await test.step(title, fn)</code> で名前を付けて入れ子にでき、フィクスチャでは <code>use()</code> をステップの外で呼びます（詳細は
             <a href="/chapters/04-test-structure/" class="lab-link">第 04 章</a>・
             <a href="/chapters/12-ci-and-reporters/" class="lab-link">第 12 章</a>）。
           </p>
 
           <div class="code-grid">
-            <Code code={fixtureSnippet} lang="ts" title="フィクスチャと platforms 指定" />
+            <Code code={fixtureSnippet} lang="ts" title="フィクスチャ・test.step と platforms 指定" />
             <Code code={reporterSnippet} lang="ts" title="レポーター設定（list / dot / line / json / junit / markdown / ctrf / htmlReporter）" />
           </div>
         </section>

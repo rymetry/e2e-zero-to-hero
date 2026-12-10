@@ -363,10 +363,10 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'MODEL_UNAVAILABLE',
     category: 'agent',
     symptom:
-      '`agent` フィクスチャ取得時または初回モデル呼び出し時に実行が停止します。',
+      'ビルトイン agent の `model` 未設定（`agent` フィクスチャ初回取得時）、GitHub Copilot の未提供モデル（初回のモデル呼び出し時）、および `e2e explore` でのモデル・判定手段不足（探索開始前）では、実行全体が終了コード 2 で止まります。一方、`model` も判定手段も持たないカスタム executor では、`act` と `assert` は動き、`waitFor` / `extract` の初回呼び出しでそのテストが失敗して終了コード 2 で終わります。',
     cause:
-      '`agents.<name>.model` にモデルが未設定、または使用中のアカウントが指定モデルを提供していません。',
-    fix: '`e2e.config.ts` で有効なモデルを設定するか、モデル不要の決定論的ステップ（`screen` / `expect`）で記述します。',
+      '`agents.<name>.model` が未設定（`executor` の無いエントリ、または `e2e explore` で executor の `extend` メソッドが無いときに代わりに動くビルトイン agent）、GitHub Copilot が指定したモデルをこのアカウントに提供していない、またはカスタム executor に `answer` が無く、エントリにも executor にも `judge` と `model` が無い、のいずれかです。`@e2e-dev/acp` の `claudeCode()` / `codex()` は自分で答える機能（`answer`）と探索用の拡張（`extend`）を持つため、`executor` だけの設定では起きません。',
+    fix: 'ビルトイン agent なら `agents.<name>.model` を設定し、GitHub Copilot ならプランが提供するモデル ID に替えます。カスタム executor なら、同じエントリに `judge` か `model` を足すか、executor に `answer` を実装します。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
   },
@@ -420,6 +420,17 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     cause:
       '対象領域が画面外・読み込み中・情報不足で、モデルが真偽や値を断定できませんでした。',
     fix: '先に `expect(locator).toBeVisible()` 等で描画完了を待ってから呼び出し、視覚確認が必要なら `vision` 設定を見直します。',
+    chapterSlug: '06-agent-steps',
+    chapterLabel: '第 06 章 agent ステップ',
+  },
+  {
+    code: 'UNSUPPORTED_CAPABILITY',
+    category: 'agent',
+    symptom:
+      'そのテストが失敗し、実行は終了コード 2 で終わります。エンジンや executor が持たない機能を使った呼び出しで起きます。`e2e run --device` で `web()` のターゲットだけを選んだときや、macOS 以外で `desktop()` のターゲットを含めたときは、テストが始まる前に止まります。',
+    cause:
+      '`agent.assert` に `vision` を渡したが executor が `vision: true` を宣言していない場合や、エンジンが宣言していない機能（スクリーンショット、状態の復元など）を使った場合です。`@e2e-dev/acp` の `claudeCode()` / `codex()` は `vision` を宣言しないので、`agent.assert` の `vision` は値によらずこのエラーになります。',
+    fix: '`claudeCode()` / `codex()` では `agent.assert` から `vision` を外します。エンジンの機能なら、メッセージが挙げる機能を持つエンジンで実行するか、その呼び出しを外します。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
   },
@@ -479,10 +490,10 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'STEP_NOT_AWAITED',
     category: 'runtime',
     symptom:
-      'テスト本体やフックの終了時に未待機ステップの検出エラーで失敗します。',
+      'テスト本体やフックの終了時に、未待機ステップの検出エラーで失敗します。メッセージには、呼び出しを始めたテスト本体やフック（`beforeEach` / `afterEach`）、フィクスチャの準備・片付けのどれかが示されます。',
     cause:
-      '`locator.tap()` や `screen.getByRole(...).tap()`、`expect.poll()`、`toPass()` などの非同期呼び出しに `await` を付け忘れています。',
-    fix: 'エラー行に示された呼び出しへ `await` を追加し、すべてのステップが完了してからテストを抜けるようにします。',
+      '`locator.tap()` や `screen.getByRole(...).tap()`、`test.step()`、`expect.poll()`、`toPass()` などの非同期呼び出しに `await` を付け忘れています。テストスコープのフィクスチャで `use()` を `test.step()` の中で呼んだ場合も、`use()` の間ステップが終わらず、テスト本体が終わった時点でまだ動いているため、このエラーになります。',
+    fix: 'エラー行に示された呼び出しへ `await` を追加し、すべてのステップが完了してからテストを抜けるようにします。フィクスチャでは準備と片付けを別々のステップにし、`use()` はステップの外で呼びます。',
     chapterSlug: '08-debugging',
     chapterLabel: '第 08 章 デバッグ',
   },
@@ -490,9 +501,10 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'TEST_TIMEOUT',
     category: 'runtime',
     symptom:
-      'テスト 1 件の総実行時間が `timeout` 上限を超え、実行中の操作が取り消されて失敗します。',
-    cause: '遅い処理や無限待機によりテスト全体の上限時間を超過しました。',
-    fix: 'トレースで滞留ステップを特定し、正当に時間のかかるテストのみ `test.setTimeout(ms)` や `test.slow()` を使います。',
+      'テスト 1 件の総実行時間が制限時間（`timeout`）を超え、テストの状態が `timed-out` になって失敗します。そのとき実行中だったステップは打ち切られ、状態が `cancelled`、コードが `CANCELLED` になります。',
+    cause:
+      'テストの `timeout` が、テストの中の待ち（ページの表示を待つ `expect` など）より短いか、遅い処理や来ない状態を待ち続けてテスト全体の制限時間を超えました。',
+    fix: '`trace.md` の `Look at:` の行と、Steps で `CANCELLED` になったステップから、どこで待っていたかを特定します。待ちが正当なら `timeout` オプション、`test.setTimeout(ms)`、`test.slow()` で延ばし、来ない状態を待っていたなら期待を直します。',
     chapterSlug: '08-debugging',
     chapterLabel: '第 08 章 デバッグ',
   },
@@ -530,10 +542,11 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
   {
     code: 'CANCELLED',
     category: 'runtime',
-    symptom: 'MCP セッションやランナー操作がシグナル以外でキャンセルされます。',
+    symptom:
+      'テスト中のステップ、MCP セッション、ランナー操作が、シグナル以外の理由で途中で打ち切られます。テストの中では、そのステップの状態が `cancelled` になります。',
     cause:
-      'クライアント側のキャンセル、接続切断、MCP サーバー停止、または `AbortSignal` により中断されました。',
-    fix: 'MCP クライアントの接続状態やタイムアウト設定を確認し、必要に応じてセッションを開き直します。',
+      'テストが制限時間を超え、そのとき実行中だったステップ（`expect` の待機、`test.step()`、`request` の呼び出しなど）が打ち切られました。この場合、テスト自体は `TEST_TIMEOUT` で失敗します。MCP では、クライアント側のキャンセル、接続切断、サーバー停止で `open_session` が中断されました。`@e2e-dev/core` では、`AbortSignal` で中断されたか、閉じたセッションを操作しました。',
+    fix: 'テストの中で出たときは、テスト自体のエラー（`TEST_TIMEOUT` など）を先に直します。`CANCELLED` のステップは、どこで待っていたかの手がかりです。MCP では、クライアントの接続状態やタイムアウト設定を確認し、必要に応じてセッションを開き直します。',
     chapterSlug: '08-debugging',
     chapterLabel: '第 08 章 デバッグ',
   },

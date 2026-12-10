@@ -32,3 +32,10 @@ test('4. fixed: the app error is the finding, the test stays', async ({ app, bro
   expect((await created).status).toBeLessThan(400);
   await expect(screen.getByRole('status')).toHaveText('1 remaining');
 });
+
+test('6. fixed: give the test the time the app needs', async ({ app, screen }) => {
+  // 期待は正しいので、timeout の上書きを外してテスト全体の制限時間を既定の 120 秒に戻す。
+  // 見出しを待つ上限は、expect の既定の 5 秒が決める。
+  await app.open('/slow');
+  await expect(screen.getByRole('heading', 'Loaded')).toBeVisible();
+});
