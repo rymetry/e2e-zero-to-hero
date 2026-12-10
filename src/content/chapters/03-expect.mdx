@@ -122,7 +122,7 @@ test('a hidden spinner does not mean the page has loaded', async ({ app, screen 
 npx e2e run tests/03-expect/expect.e2e.ts --grep "hidden spinner"
 ```
 
-公開 URL の Testing Sandbox で実行すると、`trace.md` の Steps は次のようになります。ファイル名と行番号、一部の行は省いています。時間は環境で変わります。
+公開 URL の Testing Sandbox で実行すると、`trace.md` の Steps は次のようになります（ファイル名と行番号、一部の行は省いています。時間は環境で変わります）。
 
 ```text
 1. ✓ `app.open` `/slow` (317ms)
@@ -134,7 +134,7 @@ npx e2e run tests/03-expect/expect.e2e.ts --grep "hidden spinner"
 
 **観察ポイント**
 
-- Steps の 2 の `.not.toBeVisible()` は数十ミリ秒で通り、読み直した記録（`expect passed after ... reads`）がありません。最初の読み取りで通っています。
+- Steps の 2 の `.not.toBeVisible()` は数十ミリ秒で通り、読み直した記録（`expect passed after N reads`）がありません。最初の読み取りで通っています。
 - このページでは "Loading…" が消えるのと同時に "Loaded" が出ます。それなのに Steps の 3 では "Loaded" が出るまで約 2 秒待っているので、Steps の 2 が読んだのは "Loading…" が描画される前の画面です。`app.open` は、アプリが中身を描画し終える前に戻ることがあります。
 - 初回の描画が速い環境（ページを開いた直後の通信がすぐ返る場合など）では、Steps の 2 と 3 の待ち方が逆になります。2 が "Loading…" を読み、消えるまで約 2 秒待ってから通り（`expect passed after 22 reads in 2.0s: default states (1 match) x21 -> at 2005ms no node (0 matches)`）、3 はすぐ通ります。どちらになるかは `app.open` から戻った時点で描画が済んでいるかどうかで決まるので、同じテストでも環境によって変わります。
 - このように、スピナーが一時的に見えない状態でも `.not.toBeVisible()` は通ります。スピナーが消えた後でも同じように通るので、`.not` が通ったことだけでは、処理が終わったかどうかを区別できません。見えない状態を待つ `toBeHidden()` も、同じく最初の読み取りで通ります。
