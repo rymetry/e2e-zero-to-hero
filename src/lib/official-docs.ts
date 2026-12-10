@@ -98,8 +98,8 @@ export function unresolvedDocsUrls(
 export function importedFiles(file: string, source: string): string[] {
   const imports = linesOutsideCodeBlocks(source)
     .join('\n')
-    .matchAll(/^import .+ from '(\.[^']+)'/gm);
-  return [...imports].map(([, specifier]) =>
+    .matchAll(/^import [^'"\n]+ from (['"])(\.\.?\/[^'"\n]+)\1/gm);
+  return [...imports].map(([, , specifier]) =>
     new URL(specifier, `file:///${file}`).pathname.slice(1),
   );
 }

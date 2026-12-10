@@ -17,6 +17,7 @@
       "docs/quickstart.mdx",
       "docs/core-concepts.mdx",
       "docs/reference/cli.mdx",
+      "docs/subscriptions.mdx",
       "docs/snippets/model-provider.jsx",
       "docs/snippets/setup-prompt-card.jsx",
       "docs/snippets/video.jsx",
