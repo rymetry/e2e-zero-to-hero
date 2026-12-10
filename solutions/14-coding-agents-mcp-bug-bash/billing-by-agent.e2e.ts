@@ -9,7 +9,7 @@ import { expect } from 'e2e';
 describe('billing', { session: 'alice-billing', tags: ['agent'] }, () => {
   test('upgrades to the Pro plan', async ({ app, agent, screen }) => {
     await app.open('/settings/billing');
-    await screen.getByRole('status').filter({ hasText: 'Current plan: Free' }).waitFor();
+    await screen.getByRole('status').filter({ hasText: /^Current plan: Free$/ }).waitFor();
 
     await agent.act('upgrade the workspace to the Pro plan');
     await expect(screen.getByRole('status')).toContainText('Pro');

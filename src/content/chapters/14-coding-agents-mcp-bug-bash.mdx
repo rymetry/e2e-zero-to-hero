@@ -80,8 +80,9 @@ End-to-end tests use e2e; read .claude/skills/e2e/SKILL.md before writing or run
 | pnpm | `pnpm` | `["exec", "e2e", "mcp"]` |
 | Yarn 1 | `yarn` | `["--silent", "exec", "--", "e2e", "mcp"]` |
 | Yarn 2 以降 | `yarn` | `["exec", "e2e", "mcp"]` |
+| Bun | `bunx` | `["e2e", "mcp"]` |
 
-pnpm や Yarn のプロジェクトで登録を手で書くときも、表のコマンドを使います。たとえば `devEngines` で pnpm を指定したプロジェクトでは `npx e2e mcp` が `EBADDEVENGINES` で失敗し、MCP クライアントには `Connection closed` としか出ません。
+pnpm、Yarn、Bun のプロジェクトで登録を手で書くときも、表のコマンドを使います。たとえば `devEngines` で pnpm を指定したプロジェクトでは `npx e2e mcp` が `EBADDEVENGINES` で失敗し、MCP クライアントには `Connection closed` としか出ません。
 
 Codex で使う場合は、プロジェクトルートで `npx e2e init --yes --skills none --mcp .codex/config.toml` を実行して信頼するプロジェクトとして開き直し、`codex mcp list` で登録を確認してください。以下の例では引き続き Claude Code を使います。
 
@@ -390,7 +391,7 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 | --- | --- | --- |
 | エージェントが `run_tests` を呼ぼうとして失敗する | `run_tests` は `e2e@0.24.0` で削除された | `npx e2e upgrade` で古い skill を更新し、テスト実行は `npx e2e run` を使う |
 | Claude Code に `mcp__e2e__*` が出ない | `.mcp.json` のあるディレクトリで起動していない、または承認していない | プロジェクトルートで起動し、MCP サーバーの承認に答える |
-| MCP クライアントに `Connection closed` と出る | pnpm などのプロジェクトに `npx e2e mcp` を登録した（ターミナルで実行すると `EBADDEVENGINES`） | `pnpm exec e2e mcp` など、プロジェクトのパッケージマネージャーのコマンドで登録する |
+| MCP クライアントに `Connection closed` と出る | `devEngines` で別のパッケージマネージャーを指定したプロジェクトに `npx e2e mcp` を登録した（ターミナルで実行すると `EBADDEVENGINES`） | `pnpm exec e2e mcp` など、プロジェクトのパッケージマネージャーのコマンドで登録する |
 | `open_session` が `CONFIG_NOT_FOUND` | config のないディレクトリで `engine` を指定していない | プロジェクトルートで開くか、`open_session { engine: "@e2e-dev/web", app: { url: "..." } }` を使う |
 | `APP_ALREADY_RUNNING` でテスト実行 | セッションが起動したアプリと、テストが起動するアプリが衝突 | `reuseExisting: true` またはポート `0` を使う |
 | `run_code` の操作順序が崩れる | `await` を付けずに複数ステップを書いた | すべての非同期ステップに `await` を付ける |
