@@ -38,7 +38,7 @@ solutionFiles:
   },
 ```
 
-練習用アプリのアカウントは公開されているものなので値を直書きしていますが、実務では必ず環境変数から読みます（config に値を書かずに `E2E_USER_*` の環境変数から読む書き方は 6 節で扱います）。
+練習用アプリのアカウントは公開されているものなので値を直書きしていますが、実務では必ず環境変数から読みます（config に値を書かずに `E2E_USER_*` の環境変数から読む書き方は第 6 節で扱います）。
 
 ```ts
     alice: { username: 'alice', password: process.env.ALICE_PASSWORD ?? '' },
@@ -75,7 +75,7 @@ test.setup('sign in as alice', { sessions: ['alice'] }, async ({ app, screen, se
 **観察ポイント**
 
 - `test.setup` は `test` の特別な形で、`sessions: ['alice']` で「`alice` という名前のセッションを保存する」と宣言し、本体で `session.save('alice')` を必ず 1 回呼びます。宣言と保存が食い違うと `SESSION_CONTRACT` で失敗します。
-- `credentials.user('alice')` が返す `password` は文字列ではなく **`Secret`** です。`.value` のような取り出し口はありません。渡せる先は `fill(...)`、第 06 章のエージェントステップ（`agent.act` や `agent.assert` など）の `params`、それを宣言したエンジンオプション（5 節）の 3 つだけです。
+- `credentials.user('alice')` が返す `password` は文字列ではなく **`Secret`** です。`.value` のような取り出し口はありません。渡せる先は `fill(...)`、第 06 章のエージェントステップ（`agent.act` や `agent.assert` など）の `params`、それを宣言したエンジンオプション（第 5 節）の 3 つだけです。
 - `session.save()` は「サインインできたか」を検査しません。保存の前に URL やヘッダーの文字で必ず確認してください。失敗したまま保存すると、依存する全テストが分かりにくい形で失敗します。
 
 ### 3. セッションを使う
@@ -265,13 +265,15 @@ config に値を書かず、環境変数だけから読ませることもでき�
 E2E_USER_ALICE_USERNAME=alice E2E_USER_ALICE_PASSWORD=password123 npx e2e run tests/09-authentication
 ```
 
-3 節と同じテストが通ります。環境変数は 2 つとも設定してください。どちらかが無いと config の読み込みで `INVALID_CONFIG` になり、テストは 1 つも走りません（終了コード 2）。ユーザー名が無いときの `INVALID_CONFIG` のメッセージは次のとおりです。
+第 3 節と同じテストが通ります。環境変数は 2 つとも設定してください。どちらかが無いと config の読み込みで `INVALID_CONFIG` になり、テストは 1 つも走りません（終了コード 2）。ユーザー名が無いときの `INVALID_CONFIG` のメッセージは次のとおりです。
 
 ```text
 credential "alice" has no username; set username or E2E_USER_ALICE_USERNAME
 ```
 
 `alice: undefined` の行を消すと、環境変数を設定していても使われません。`credentials.user('alice')` が `AUTH_CREDENTIAL_UNAVAILABLE` で失敗します。config に名前があるアカウントだけが、環境変数から値を受け取ります。
+
+手元で `alice: undefined` に書き換えて試した場合は、章末の演習や以降の章・付録 A を環境変数なしでそのまま実行できるよう、`e2e.config.ts` を第 1 節の設定へ戻しておきます（そのまま残すと `E2E_USER_ALICE_*` を渡さない実行が `INVALID_CONFIG` で失敗します）。
 
 ## 参考ドキュメント
 
