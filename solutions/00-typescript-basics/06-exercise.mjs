@@ -2,6 +2,7 @@
 const user = { name: 'alice', plan: 'Free' };
 const { name, plan } = user;
 
+/** @param {number} ms */
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
