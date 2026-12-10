@@ -177,7 +177,7 @@ npx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdow
 
 ### 5. ワークフローを書く（または `e2e init --ci` で生成する）
 
-`npx e2e init --ci github-actions`（または `--ci gitlab`）を実行すると、現在の `e2e.config.ts` とパッケージマネージャに合わせた CI ワークフローを自動生成してくれます。
+`npx e2e init --ci github-actions`（または `--ci gitlab`）を実行すると、現在の `e2e.config.ts` とパッケージマネージャーに合わせた CI ワークフローを自動生成してくれます。
 
 手書きする場合の `.github/workflows/e2e.yml` の例です。
 
@@ -255,7 +255,7 @@ jobs:
 - **ブラウザのインストール**。`npx e2e-web install chromium --with-deps` が、エンジンが要求する版の Chromium と OS のライブラリを入れます。
 - **Secrets の有無によるタグ除外の切り替え**。`AI_GATEWAY_API_KEY` が無ければ `--exclude-tag agent` を足します。モデルなしでもテストがパスする構成を既定にしています。
 - **config の出力先からの JUnit アップロード**。`--reporter list,junit` で選んでも、第 3 節の config 例にある `junit({ outputFile: 'reports/junit.xml' })` は設定を保ったまま使われるので、`junit.xml` は `.e2e/` ではなく `reports/` に出ます。config で `outputFile` を指定していなければ `.e2e/junit.xml` です。
-- **失敗時も含めた成果物のアップロード**。`if: ${{ !cancelled() }}` で、失敗したときも `.e2e/results`（`trace.md`、スクリーンショット）を残します。失敗の調査は第 08 章と同じ手順で、ダウンロードした `trace.md` を読みます。upload-artifact は、`.` で始まるファイルと、`.` で始まるフォルダの中のファイルを隠しファイルとして扱い、既定では上げません。`.e2e/report.json` のように 1 つずつ指定したファイルも、`.e2e` の中にあるので対象になります。そのため、2 つのアップロードの両方に `include-hidden-files: true` を付けています（`npx e2e init --ci github-actions` が作るワークフローも同じ指定です）。
+- **失敗時も含めた成果物（artifact）のアップロード**。`if: ${{ !cancelled() }}` で、失敗したときも `.e2e/results`（`trace.md`、スクリーンショット）を GitHub Actions の artifact として残します。失敗の調査は第 08 章と同じ手順で、ダウンロードした `trace.md` を読みます。upload-artifact は、`.` で始まるファイルと、`.` で始まるフォルダの中のファイルを隠しファイルとして扱い、既定では上げません。`.e2e/report.json` のように 1 つずつ指定したファイルも、`.e2e` の中にあるので対象になります。そのため、2 つのアップロードの両方に `include-hidden-files: true` を付けています（`npx e2e init --ci github-actions` が作るワークフローも同じ指定です）。
 
 ### 6. GitHub で動かす・Vercel Previews 連携（任意）
 
@@ -403,9 +403,10 @@ jobs:
 
 #### テストが通るときを確かめる
 
-1. `.gitignore` に、第 4 節の出力先 `.e2e/shard-*/` と `.e2e/merged/`、手順 3 のダウンロード先 `.e2e/ci-*/` を足します。第 4 節の `.e2e/merged` がコミットされていると、集約ジョブの `e2e merge-reports` は `--output` が既にあるので終了コード 2 で止まります。第 4 節の `.e2e/shard-*` がコミットされていると、集約ジョブの `e2e merge-reports .e2e/shard-*` は、ダウンロードした `shard-<番号>-attempt-<番号>` と古い `shard-<番号>` の両方を読み込み、同じ番号のシャードが重なって統合できません。既にコミットしていたら `git rm -r --cached --ignore-unmatch '.e2e/shard-*' .e2e/merged` で外します。そのうえで `.gitignore`、`e2e.config.ts`、`e2e.merge.config.ts`、`.github/workflows/e2e.yml` をコミットして push します。PR を作ると、集約ジョブが PR にコメントを 1 件付けます。PR の無い実行では、集約ジョブのジョブサマリーに同じ内容が出ます。
-2. `Actions` タブで、`e2e (1)`、`e2e (2)`、`e2e (3)`、`merge` がすべて成功したことを確かめます。実行ページの Artifacts には `shard-1-attempt-1`、`shard-2-attempt-1`、`shard-3-attempt-1`、`merged-attempt-1` が並びます。
-3. 実行の ID を調べ、artifact をすべてダウンロードします。`gh run download` は artifact ごとに、その名前のディレクトリへ展開します。
+1. `.gitignore` に、第 4 節の出力先 `.e2e/shard-*/` と `.e2e/merged/`、手順 4 のダウンロード先 `.e2e/ci-*/` を足します。第 4 節の `.e2e/merged` がコミットされていると、集約ジョブの `e2e merge-reports` は `--output` が既にあるので終了コード 2 で止まります。第 4 節の `.e2e/shard-*` がコミットされていると、集約ジョブの `e2e merge-reports .e2e/shard-*` は、ダウンロードした `shard-<番号>-attempt-<番号>` と古い `shard-<番号>` の両方を読み込み、同じ番号のシャードが重なって統合できません。既にコミットしていたら `git rm -r --cached --ignore-unmatch '.e2e/shard-*' .e2e/merged` で外します。
+2. `.gitignore`、`package.json`、`package-lock.json`、`e2e.config.ts`、`e2e.merge.config.ts`、`.github/workflows/e2e.yml` をコミットして push します。PR を作ると、集約ジョブが PR にコメントを 1 件付けます。PR の無い実行では、集約ジョブのジョブサマリーに同じ内容が出ます。
+3. `Actions` タブで、`e2e (1)`、`e2e (2)`、`e2e (3)`、`merge` がすべて成功したことを確かめます。実行ページの Artifacts には `shard-1-attempt-1`、`shard-2-attempt-1`、`shard-3-attempt-1`、`merged-attempt-1` が並びます。
+4. 実行の ID を調べ、artifact をすべてダウンロードします。`gh run download` は artifact ごとに、その名前のディレクトリへ展開します。
 
 ```bash
 gh run list --workflow e2e.yml --limit 3
@@ -420,7 +421,7 @@ shard-2-attempt-1
 shard-3-attempt-1
 ```
 
-4. 統合先のレポートを確かめます。
+5. 統合先のレポートを確かめます。
 
 ```bash
 jq '.run.shard' .e2e/ci-pass/merged-attempt-1/report.json
@@ -441,11 +442,11 @@ results
 summary.md
 ```
 
-統合したレポートには `run.shard` が無く、`run.merge.shards` に 3 つのシャードが番号順に並びます。JUnit の `tests` は全シャードのテストの合計です。件数（ここでは `tests` が 7、`skipped` が 0）は手元のテストで変わり、`skip` を付けたテストを残していれば `skipped` も増えます。`summary.md` は PR コメントと同じ形の要約で、1 行目が `### 🟢 e2e: 7 passed` のような見出しです。`results/` には、テストごとのディレクトリに `trace.md` があります。
+統合したレポートには `run.shard` が無く、`run.merge.shards` に 3 つのシャードが番号順に並びます。JUnit の `tests` は全シャードのテストの合計です。件数（ここでは `tests` が 7、`skipped` が 0）は手元のテストで変わり、`skip` を付けたテストを残していれば `skipped` も増えます。`summary.md` は PR コメントと同じ形の要約で、1 行目に状態アイコン付きの `e2e: 7 passed` のような見出しが入ります。`results/` には、テストごとのディレクトリに `trace.md` があります。
 
 #### テストが失敗するときを確かめる
 
-`workflow_dispatch` の入力 `break_sign_in` を有効にすると、`Break the sign-in on purpose` が [第 09 章](/chapters/09-authentication/)の `E2E_USER_ALICE_PASSWORD` を誤ったパスワードにします。コードを変えずに、サインインの setup テストを失敗させる方法です。値を `env:` に直接書かず、入力が有効なときだけ `$GITHUB_ENV` に書き込むのは、`E2E_USER_ALICE_PASSWORD` が空の値でも設定されると、config の検査で `INVALID_CONFIG` になるからです。
+`workflow_dispatch` の入力 `break_sign_in` を有効にすると、`Break the sign-in on purpose` が[第 09 章](/chapters/09-authentication/)の `E2E_USER_ALICE_PASSWORD` を誤ったパスワードにします。コードを変えずに、サインインの setup テストを失敗させる方法です。値を `env:` に直接書かず、入力が有効なときだけ `$GITHUB_ENV` に書き込むのは、`E2E_USER_ALICE_PASSWORD` が空の値でも設定されると、config の検査で `INVALID_CONFIG` になるからです。
 
 ```bash
 gh workflow run e2e.yml -f break_sign_in=true
@@ -538,7 +539,7 @@ e2e merge-reports: missing shard 2 of 3; download the output of every shard from
 | 集約ジョブが `artifact "…" is missing from shard 2` で失敗 | シャードの出力を `report.json` だけ保存した | `.e2e/shard-<番号>` を丸ごと保存する |
 | 失敗したはずの統合結果が `passed` | 同じコミットで走った別の実行・試行のシャードの出力が混ざった（`e2e merge-reports` は見分けられない） | artifact 名に `github.run_attempt` を入れ、`pattern` で今の試行だけを集める |
 | `unknown finished-run reporter "list"` | `e2e merge-reports` の `--reporter` に `list`・`dot`・`line` を渡した | `json`・`junit`・`markdown`・`ctrf` から選ぶ |
-| 集約ジョブが `credential "alice" password must be …` で失敗 | `e2e merge-reports` も config を読み込んで検査する。config が環境変数を `?? ''` のように読み、その変数をシャードのジョブにだけ渡した | 集約ジョブにも同じ環境変数を渡す |
+| 集約ジョブが `credential "alice" password must be …` で失敗 | `e2e merge-reports` も config を読み込んで検査する。config が環境変数を `?? ''` のように読み、その変数をシャードのジョブにだけ渡した | `credentials` を `alice: undefined`（第 09 章の `E2E_USER_*` で渡す形）にするか、集約用 config で `credentials` を外す（カスタムレポーターの伏せ字に要る値だけ集約ジョブにも渡す） |
 
 ## まとめ
 
