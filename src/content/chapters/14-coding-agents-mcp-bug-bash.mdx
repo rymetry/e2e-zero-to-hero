@@ -17,7 +17,7 @@ solutionFiles:
 ## この章で分かること
 
 - `e2e init` が配置する**同梱 skill**（`.agents/skills/e2e/`）と `AGENTS.md` / `CLAUDE.md` への自動追記。
-- **`e2e mcp`**: 生きたアプリを見てロケータを試し、`run_code` で任意の JavaScript を実行し、`open_session` の `path` / `test` / `attach` を使い分ける仕組み。npm・pnpm・Yarn での登録のしかた。
+- **`e2e mcp`**: 生きたアプリを見てロケータを試し、`run_code` で任意の JavaScript を実行し、`open_session` の `path` / `test` / `attach` を使い分ける仕組み。npm・pnpm・Yarn・Bun での登録のしかた。
 - **bug bash**: 複数の `e2e explore` を並列に走らせ、finding ごとに再現テストで証明させる運用。
 - エージェントが書いたテストを、第 02〜11 章で学んだ基準で**レビューして直す**こと。これが Part 1 の到達点です。
 
@@ -56,8 +56,8 @@ End-to-end tests use e2e; read .claude/skills/e2e/SKILL.md before writing or run
 
 `SKILL.md` を開いてみてください。あなたが第 01〜13 章で学んだことが、エージェント向けに凝縮されています。見出しは次の 3 つです。
 
-- 「Start here: pick the reference for the job」: 作業ごとに読む reference を 1 つ選ぶ表。MCP で画面を操作するなら `mcp`、テストを書くなら `writing-tests`、失敗を直すなら `debugging`、bug bash なら `bug-bash`。
-- 「Workflow」: 既存の config・テスト・フィクスチャを読む → 作業に合う reference を読む → 1 テスト 1 振る舞い・1 ゴールで arrange → act → assert の順に書き、確認はテストの最後にまとめる（途中の状態は `.waitFor()` で待つ）→ 実行前にテストを見直す → `file:line` で 1 つだけ `--action-timeout 5000 --retries 0` で実行する → 失敗は失敗ブロックと `trace.md` から直す。
+- 「Start here: pick the reference for the job」: 作業ごとに読むリファレンス（`references/` のファイル）を 1 つ選ぶ表。MCP で画面を操作するなら `mcp`、テストを書くなら `writing-tests`、失敗を直すなら `debugging`、bug bash なら `bug-bash`。
+- 「Workflow」: 既存の config・テスト・フィクスチャを読む → 作業に合うリファレンスを読む → 1 テスト 1 振る舞い・1 ゴールで arrange → act → assert の順に書き、確認はテストの最後にまとめる（途中の状態は、絞り込んだロケータの `.waitFor()` で待つ）→ 実行前にテストを見直す → `file:line` で 1 つだけ `--action-timeout 5000 --retries 0` で実行する → 失敗は失敗ブロックと `trace.md` から直す。
 - 「Rules」: `npx e2e ...`（または `pnpm exec e2e ...`）で実行、秘密は `credentials` / `secrets`、`sleep` せず状態を待つ、テストは単独で 2 回続けて通る、`.e2e/` は読むだけ。
 
 直しながら再実行するときの決まり（`--action-timeout 5000`、キャッシュを切らない、テスト名とゴールを変えない）は、`references/debugging.md` の「Rerunning a test while you fix it」にあります。
@@ -208,7 +208,7 @@ call {tool: "test_lines"}
 
 `screenshot` を呼ぶと、パスワード欄などを伏せた画面の画像が返ります。その後は、`tap_at` や `type_at` などの座標ツールで、画像の上の点（ピクセル）を指定して操作できます。最初の `screenshot` より前に呼んだ座標ツールは何もせず、先に `screenshot` を呼ぶよう返します。
 
-座標ツールの結果にも `Test line:` が付きます。`type_at` は点の下にある一覧上の入力欄に入力するので、その入力欄のロケータで行が書かれます。Web の `tap_at` は点そのものをタップするので、行は CSS ピクセルの座標を使った `screen.tapAt({ x, y })` になり、レイアウトが変わると外れるという注意のコメントが付きます。
+座標ツールの結果にも `Test line:` が付きます。`type_at` は、点の下に一覧上の入力欄があればそこに入力し、その入力欄のロケータで行が書かれます。無ければ、キーボードのあるエンジンでは点をタップしてフォーカスし、キーボードで入力します。このときテスト行は付きません。Web の `tap_at` は点そのものをタップするので、行は CSS ピクセルの座標を使った `screen.tapAt({ x, y })` になり、レイアウトが変わると外れるという注意のコメントが付きます。
 
 ```text
 call {tool: "screenshot"}
@@ -216,7 +216,7 @@ call {tool: "screenshot"}
   Screenshot attached: 768 by 432 pixels (0.6 per CSS pixel). Point coordinates (tap_at and the other _at verbs) are pixels of this image: x from the left edge, y from the top edge.
 
 call {tool: "type_at", args: {x: 461, y: 109, value: "Bread"}}
-→ Typed into #n18007 textbox "New todo" testid="new-todo-input", the control at (768, 182).
+→ Typed into #n18007 textbox "New todo" testid="new-todo-input" [focused], the control at (768, 182).
   Test line: await screen.getByRole("textbox", "New todo").fill("Bread");
   …
 
@@ -254,15 +254,15 @@ return names.length;
 
 **`run_code` の重要ルール**
 
-- **スコープ内のオブジェクト**: テスト本体と同じ `screen`、`app`、`expect`、`credentials`、`secrets`、`services`、`console`、およびエンジンのフィクスチャ（Web なら `browser`、モバイルなら `device`）が使えます。保持中のテストに `attach` したセッションでも同じです。
+- **スコープ内のオブジェクト**: テスト本体と同じ `screen`、`app`、`expect`、`credentials`、`secrets`、`services`、`console`、およびエンジンのフィクスチャ（Web なら `browser`、モバイルなら `device`）が使えます。停止中のテストに `attach` したセッションでも同じです。
 - **変数・ループ・`try/catch`・`return`・`console.log`**: 通常の async 関数本体として動き、`return` した JSON 値と `console.log` の出力がエージェントへ返ります。
 - **`await` が必須**: `await` を付けない行は並列に走り出して順序が崩れます。非同期の操作や `expect` には必ず `await` を付けます。
-- **`test_lines` への自動追加**: 成功した行はそのまま `test_lines` の下書きに加わります。`screen` やロケータの読み取り（`textContent()` など）は除きますが、`app` やエンジンのフィクスチャの呼び出しは、値を返すものでも加わります。
+- **`test_lines` への自動追加**: 成功した行はそのまま `test_lines` の下書きに加わります。`screen` やロケータの読み取り（`textContent()` など）は除きますが、`app` やエンジンのフィクスチャの呼び出しは、値を返すものでも加わります。値の `expect(value)` は、通っても下書きに行を残しません。
 - **権限とセキュリティ**: `run_code` はサンドボックス化されておらず、**テストファイルと同等の権限**（Node.js プロセス内でのモジュール `import` やファイル読み取りなど）を持ち、`e2e mcp` では既定で有効です。信頼できるワークスペース・エージェントと組み合わせて使ってください。
 
-#### 保持中のテストで `run_code` を使う
+#### 停止中のテストで `run_code` を使う
 
-第 08 章の `screen.pause()` で止めたテストは、`Paused (ueaz) in adds a todo [web]:` のような見出しを出して待ちます。この ID を `attach` に渡して開いたセッションでも、`run_code` から `browser` などのエンジンのフィクスチャを使えます。フィクスチャが指すのは、止まっているテストのブラウザです。
+第 08 章の `screen.pause()` で止めたテストは、端末では `Paused (ueaz) at screen.pause()` のような停止ヘッダーを出して待ちます。コーディングエージェントのシェルのような端末の無い環境では、`Paused (ueaz) in adds a todo [web]:` の形になります。この ID を `attach` に渡して開いたセッションでも、`run_code` から `browser` などのエンジンのフィクスチャを使えます。フィクスチャが指すのは、止まっているテストのブラウザです。
 
 ```text
 open_session {attach: "ueaz"}
@@ -280,7 +280,7 @@ call {tool: "run_code", args: {code: "const title = await browser.title();\ncons
   …
 ```
 
-アタッチ中の `test_lines` は、止まっているテストの停止位置に入れる行として返ります。`close_session` でデタッチしてもテストは止まったままで、ターミナルで Enter を押すか `npx e2e run --step next` を実行すると再開します。
+アタッチ中の `test_lines` は、止まっているテストの停止位置に入れる行として返ります。`close_session` でデタッチしてもテストは止まったままで、元の端末で `Enter` を押すか `npx e2e run --step next` を実行すると再開します。
 
 ### 3. エージェントにテストを書かせてレビューする
 
@@ -364,7 +364,7 @@ rm -rf ~/.cursor/plugins/local/e2e
 cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 ```
 
-入れたら新しいセッションを始めます。Cursor では **Developer: Reload Window** を実行します。Codex と Cursor のプラグインには MCP サーバーも入っています。Claude Code のプラグインには入っていないので、MCP サーバーは 2 節のとおりプロジェクトに登録します。
+入れたら新しいセッションを始めます。Cursor では **Developer: Reload Window** を実行します。Codex と Cursor のプラグインには MCP サーバーも入っています。Claude Code のプラグインには入っていないので、MCP サーバーは第 2 節のとおりプロジェクトに登録します。
 
 `e2e`、`create-verification-skill`、`migrate-to-e2e` の 3 つの skill が入ります。`create-verification-skill` は「このアプリの変更を確認する手順」を skill として書き出すもの、`migrate-to-e2e` は Playwright など既存スイートからの段階的移行です。詳しくは [Coding agents](https://e2e.com/docs/coding-agents) を読んでください。
 
@@ -373,9 +373,9 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 - `.agents/skills/e2e/SKILL.md` と `references/mcp.md`、`references/bug-bash.md`: この章の本体。
 - [Coding agents](https://e2e.com/docs/coding-agents)（公式ドキュメント）: skill・プラグインの入れ方、エージェントがテストを書く流れ、失敗の読み方。
 - [Let the agent use the app](https://e2e.com/docs/coding-agents#let-the-agent-use-the-app): 節の冒頭の表と、同じページの「How an agent writes and runs a test」「How an agent reads a failure」。
-- [MCP server リファレンス](https://e2e.com/docs/reference/mcp): `open_session`（`path` / `test` / `attach`）、`observe`、`run_code`、座標ツール（Point tools）、パッケージマネージャーごとの登録（Setup）、エラーコード一覧。
+- [MCP server リファレンス](https://e2e.com/docs/reference/mcp): `open_session`（`path` / `test` / `attach`）、`observe`、`run_code`、座標ツール（Point tools）、パッケージマネージャーごとの登録（Setup）、終了コード（Exit codes）。
 - [Bug bashes](https://e2e.com/docs/explore#bug-bashes): 全部。
-- [e2e init](https://e2e.com/docs/reference/cli#e2e-init): 「Files」の表（skill、`AGENTS.md` / `CLAUDE.md`、MCP の登録）。
+- [CLI リファレンス（e2e init）](https://e2e.com/docs/reference/cli#e2e-init): 「Files」の表（skill、`AGENTS.md` / `CLAUDE.md`、MCP の登録）。
 
 ## 自分でやってみる
 
@@ -383,7 +383,7 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 2. できたテストを上のレビュー表でチェックし、直す点を手元のメモに列挙します（無ければ「なし」と、その理由）。
 3. 直したテストを `tests/14-coding-agents-mcp-bug-bash/billing-by-agent.e2e.ts` として残し、`npx e2e run tests/14-coding-agents-mcp-bug-bash` で通します。
 
-ページ下部の「解答例を見る」（`billing-by-agent.e2e.ts`）に、レビュー後の形の一例があります。プランを変えるテストなので、別名のセッション `alice-billing` を使っています。開始時の `Current plan: Free` は、skill の「Workflow」に合わせて `expect` ではなく `.waitFor()` で待ち、確認は `act` の後にまとめています。このセッションを保存する setup は、第 09 章「3. セッションを使う」の方法 2 のものをそのまま使ってください。ただし、1 回目の試行がプランを上げた後に失敗すると、再試行は Pro の状態から始まり、`Current plan: Free` を待つところで落ちます（第 09 章の再試行の注意を参照）。再試行でも確実に通したいなら、方法 1 で書き直してみてください。
+ページ下部の「解答例を見る」（`billing-by-agent.e2e.ts`）に、レビュー後の形の一例があります。プランを変えるテストなので、別名のセッション `alice-billing` を使っています。開始時の `Current plan: Free` は、skill の「Workflow」に合わせて `expect` ではなく、`hasText` で絞り込んだロケータの `.waitFor()` で待ち、確認は `act` の後にまとめています。このセッションを保存する setup は、第 09 章「3. セッションを使う」の方法 2 のものをそのまま使ってください。ただし、1 回目の試行がプランを上げた後に失敗すると、再試行は Pro の状態から始まり、`Current plan: Free` を待つところで落ちます（第 09 章の再試行の注意を参照）。再試行でも確実に通したいなら、方法 1 で書き直してみてください。
 
 ## よくある失敗
 
@@ -391,7 +391,7 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 | --- | --- | --- |
 | エージェントが `run_tests` を呼ぼうとして失敗する | `run_tests` は `e2e@0.24.0` で削除された | `npx e2e upgrade` で古い skill を更新し、テスト実行は `npx e2e run` を使う |
 | Claude Code に `mcp__e2e__*` が出ない | `.mcp.json` のあるディレクトリで起動していない、または承認していない | プロジェクトルートで起動し、MCP サーバーの承認に答える |
-| MCP クライアントに `Connection closed` と出る | `devEngines` で別のパッケージマネージャーを指定したプロジェクトに `npx e2e mcp` を登録した（ターミナルで実行すると `EBADDEVENGINES`） | `pnpm exec e2e mcp` など、プロジェクトのパッケージマネージャーのコマンドで登録する |
+| MCP クライアントに `Connection closed` と出る | `devEngines` で別のパッケージマネージャーを指定したプロジェクトに `npx e2e mcp` を登録した（端末で実行すると `EBADDEVENGINES`） | `pnpm exec e2e mcp` など、プロジェクトのパッケージマネージャーのコマンドで登録する |
 | `open_session` が `CONFIG_NOT_FOUND` | config のないディレクトリで `engine` を指定していない | プロジェクトルートで開くか、`open_session { engine: "@e2e-dev/web", app: { url: "..." } }` を使う |
 | `APP_ALREADY_RUNNING` でテスト実行 | セッションが起動したアプリと、テストが起動するアプリが衝突 | `reuseExisting: true` またはポート `0` を使う |
 | `run_code` の操作順序が崩れる | `await` を付けずに複数ステップを書いた | すべての非同期ステップに `await` を付ける |
@@ -399,7 +399,7 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 
 ## まとめ
 
-- skill はエージェントの「教科書」です。`e2e init` が配置し、`AGENTS.md` / `CLAUDE.md` に参照行も自動で追記します。MCP サーバーは、プロジェクトのパッケージマネージャーのコマンド（`npx`・`pnpm exec`・`yarn exec`）で登録します。
+- skill はエージェントの「教科書」です。`e2e init` が配置し、`AGENTS.md` / `CLAUDE.md` に参照行も自動で追記します。MCP サーバーは、プロジェクトのパッケージマネージャーのコマンド（`npx`・`pnpm exec`・`yarn exec`・`bunx`）で登録します。
 - `open_session` の応答は画面を 1 行で示すだけなので、ノードの一覧は `observe` で取ります。エージェントは `locate` でロケータを試し、`run_code` で任意の JS を動かし、操作ごと（座標ツールを含む）に `Test line:` を受け取ります（`run_tests` は廃止され、テスト実行は `npx e2e run` で行います）。
 - `open_session` は `path`、`test`、`attach`（停止中テストへのアタッチ）に対応しています。アタッチしたセッションの `run_code` でも、`browser` などのエンジンのフィクスチャを使えます。
 - bug bash は、並列の探索と再現テストでの証明を組み合わせた運用です。確認した不具合だけを報告します。
