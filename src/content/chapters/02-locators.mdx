@@ -3,9 +3,9 @@ chapterNumber: "02"
 order: 2
 part: "part-1"
 title: "ロケータ"
-summary: "アクセシビリティツリーを土台に、getByRole を第一選択として画面の部品を指す方法、LOCATOR_AMBIGUOUS や INVALID_LOCATOR の対処、そして blur・連続タップ・インメモリファイル添付まで学びます。"
+summary: "アクセシビリティツリーを土台に、getByRole を第一選択として画面の部品を指す方法、LOCATOR_AMBIGUOUS や INVALID_LOCATOR の対処、blur・連続タップ・インメモリファイル添付、そして screen.scrollTo と locator.scrollTo によるスクロールまで学びます。"
 modelRequirement: "none"
-estimatedMinutes: 25
+estimatedMinutes: 30
 prerequisites:
   - "第 01 章を終えていること（npx e2e run の出力と trace.md の場所が分かる）"
 solutionFiles:
@@ -20,6 +20,7 @@ solutionFiles:
 - `getByRole` → `getByLabel` → `getByText` → `getByTestId` という優先順と、それぞれの使いどころ。
 - 一致が多すぎる（`LOCATOR_AMBIGUOUS`）、広すぎる、構文や引数が誤っている（`INVALID_LOCATOR`）といった失敗と、`filter` / `first` / `nth` / スコープで直す方法。
 - `blur()`、`tap({ count })`、インメモリ `setInputFiles({ name, mimeType, buffer })` など実践的なロケータ操作。
+- ページ全体を動かす `screen.scrollTo(edge)` と、ページの中の一覧を動かす `locator.scrollTo(edge)` の使い分け。
 
 ## 前提
 
@@ -62,29 +63,34 @@ stdout | |web| tests/02-locators/locators.e2e.ts > prints the screen tree
      #n9 link "Todos" href="/todos"
     ...
   #n16 navigation "Components"
+   #n17 text="Forms"
    #n18 list "Forms"
     #n19 listitem "Form layouts"
      #n20 link "Form layouts" href="/forms/layouts"
     ...
- #n74 banner
-  #n75 testid="header-context" text="Workspace / Todos"
-  #n76 button "Dark mode" testid="theme"
-  #n77 testid="auth-status"
-   #n3002 link "Sign in" testid="sign-in-link" href="/login"
- #n79 main [focused]
-  #n3003 heading "Todos"
-  #n3004 testid="new-todo-form"
-   #n3005 text="New todo"
-   #n3006 textbox "New todo" testid="new-todo-input"
-   #n3007 button "Add" testid="add-todo"
-  #n3008 group "Filter" testid="filters"
-   #n3010 text="All"
-    #n3011 radio "All" [checked]
+ #n81 banner
+  #n82 testid="header-context"
+   #n83 text="Workspace"
+   #n84 text="Todos"
+  #n85 button "Dark mode" testid="theme"
+  #n3002 testid="auth-status"
+   #n3003 link "Sign in" testid="sign-in-link" href="/login"
+ #n86 main [focused]
+  #n3004 heading "Todos"
+  #n3005 testid="new-todo-form"
+   #n3006 text="New todo"
+   #n3007 textbox "New todo" testid="new-todo-input"
+   #n3008 button "Add" testid="add-todo"
+  #n3009 group "Filter" testid="filters"
+   #n3010 text="Filter"
+   #n3011 text="All"
+    #n3012 radio "All" [checked]
    ...
-  #n3017 status "0 remaining" testid="remaining"
- #n80 contentinfo
+  #n3017 list "Todos" testid="todo-list"
+  #n3018 status "0 remaining" testid="remaining"
+ #n87 contentinfo
   ...
-  #n83 link "GitHub repository" testid="github-link" href="https://github.com/rymetry/testing-sandbox"
+  #n90 link "GitHub repository" testid="github-link" href="https://github.com/rymetry/testing-sandbox"
 ```
 
 **観察ポイント**: 1 行が 1 つの部品で、`ロール "名前" [状態]` の形です。
@@ -96,10 +102,13 @@ stdout | |web| tests/02-locators/locators.e2e.ts > prints the screen tree
 - `textbox "New todo"`: 入力欄。名前は `<label>` の文字から来ています。
 - `button "Add"`: ボタン。名前はボタンの文字です。
 - `radio "All" [checked]`: ラジオボタンで、今チェックされています。
+- `list "Todos"`: todo の一覧。まだ todo が無いので、中に `listitem` はありません。
 - `status "0 remaining"`: 状態を知らせる領域（`role="status"`）。
 - `testid="…"` は、アプリが `data-testid` 属性で付けた ID です。
 
 ロケータとは、このツリーの中の 1 行を指す書き方です。**`getBy*` には、このツリーに出てくる言葉だけが使える**、と覚えてください。HTML のクラス名や構造は出てきません（CSS セレクタで指すなら `browser.locator()` を使います）。
+
+ただし、`listitem "Home"` や `status "0 remaining"` の行は例外です。引用符の中はその部品に表示されている文字で、名前ではありません。Web の `listitem` と `status` は中の文字を名前にしないので、`getByRole('listitem', 'Home')` や `getByRole('status', '0 remaining')` では見つかりません。名前の付いていない `listitem` や `status` は、`getByRole('listitem').filter({ hasText: 'Home' })` のように文字で絞ります（第 6 節）。項目の中のリンクなら `getByRole('link', 'Home')` で指せます。
 
 なぜ `screen.debug()` の前に `expect(...).toBeVisible()` を挟んだか。`screen.debug()` は「今の画面」を待たずに読むので、ページがまだ描画中だと空に近いツリーが出ます。`expect` は見出しが出るまで待ってくれるので、その後なら完成したツリーが読めます（[第 03 章](/chapters/03-expect/)で詳しく扱います）。
 
@@ -138,7 +147,7 @@ test.skip('listitem without a scope also counts the navigation', async ({ app, s
   await app.open('/todos');
   await screen.getByRole('textbox', 'New todo').fill('Buy milk');
   await screen.getByRole('button', 'Add').tap();
-  await expect(screen.getByRole('listitem')).toHaveCount(1); // サイドバーの <li> も listitem なので 28 件
+  await expect(screen.getByRole('listitem')).toHaveCount(1); // サイドバーの <li> も listitem なので 31 件
 });
 ```
 
@@ -148,10 +157,10 @@ test.skip('listitem without a scope also counts the navigation', async ({ app, s
 ASSERTION_FAILED: expect.toHaveCount failed
 locator: getByRole("listitem")
 expected: count 1
-observed: count 28 (match count 28)
+observed: count 31 (match count 31)
 ```
 
-**観察ポイント**: ツリーをもう一度見てください。サイドバーの 2 つのナビゲーションにあるリンクも `list` の中の `listitem` です（27 件）。`getByRole('listitem')` は画面全体から探すので、todo の 1 件と合わせて 28 件になりました。
+**観察ポイント**: ツリーをもう一度見てください。サイドバーの 2 つのナビゲーションにあるリンクも `list` の中の `listitem` です（Main の 5 件と Components の 25 件で 30 件）。`getByRole('listitem')` は画面全体から探すので、todo の 1 件と合わせて 31 件になりました。
 
 直し方は **スコープ**（探す範囲）を絞ることです。todo の一覧は `list "Todos"` という名前付きのリストなので、まずそれを指し、その中から `listitem` を探します。
 
@@ -339,25 +348,64 @@ await fileInput.setInputFiles([]); // 未選択に戻すときは空配列を渡
 
 追加の練習先として、Testing Sandbox には **`/forms/layouts`**（同名の `Email` 欄が 5 つ並ぶため `screen.getByRole('form', 'Inline form')` のようにフォーム単位でスコープする練習向け）と **`/unnamed`**（意図的にアクセシブル名を付けない部品ばかりを集めた、`getByPlaceholder`・`getByTestId`・順番での指定の練習向け）も用意されています。
 
+### 9. 端までスクロールする: `screen.scrollTo` と `locator.scrollTo`
+
+`scrollTo(edge)` は、ページやスクロールする領域を指定した端まで動かします。`edge` は `'top'`、`'bottom'`、`'left'`、`'right'` のどれかです。ページ全体は `screen.scrollTo` で、ページの中でスクロールする一覧は、その一覧を指したロケータの `scrollTo` で動かします。
+
+`/practice/dynamic` の「Infinite feed」は、ページの中でそれ自体がスクロールするフィード（`feed-container`）です。最初は 10 件を表示し、下端までスクロールすると続きを読み込みます。`tests/02-locators/scroll.e2e.ts` を作ります。
+
+```ts title="tests/02-locators/scroll.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('screen.scrollTo scrolls the page', async ({ app, screen }) => {
+  await app.open('/practice/dynamic');
+  await expect(screen.getByRole('heading', 'Infinite feed')).toBeVisible();
+  await expect(screen.getByRole('contentinfo')).not.toBeInViewport();
+  await screen.scrollTo('bottom');
+  await expect(screen.getByRole('contentinfo')).toBeInViewport();
+  await expect(screen.getByTestId('feed-count')).toHaveText('Showing 10 of 50');
+});
+
+test('locator.scrollTo scrolls the feed inside the page', async ({ app, screen }) => {
+  await app.open('/practice/dynamic');
+  const items = screen.getByRole('list', 'Feed items').getByRole('listitem');
+  await expect(items).toHaveCount(10);
+  await screen.getByTestId('feed-container').scrollTo('bottom');
+  await expect(items.filter({ hasText: 'Item 11' })).toBeVisible();
+});
+```
+
+**観察ポイント**
+
+- `screen.scrollTo('bottom')` はページ全体を下端まで動かします。スクロール前はビューポート（今画面に見えている範囲）の外にあったフッター（`contentinfo`）が、スクロール後はビューポートに入ります。ページ自体がスクロールしない画面では、ビューポートの中央にあるスクロール領域が対象になります。
+- フィードはページとは別のスクロール領域です。ページを下端まで動かしても、フィードは `Showing 10 of 50` のままです。
+- `locator.scrollTo` は、指した部品をスクロールします。その部品自体がスクロールしないときは、囲んでいる一番近いスクロール領域が対象です。
+- フィードを下端まで動かすと、続きが読み込まれます。1 回の `scrollTo` で何件増えるかはアプリ次第です。`scrollTo` は、端に着いてすぐ行が追加されればその先まで追いかけますが、読み込みに時間がかかる場合は待ちません。そこで件数ではなく、必要な行（`Item 11`）が表示されることを `expect` で確かめます。`expect` は行が現れるまで待ちます。
+- 第 1 節で見たとおり、`listitem` は中の文字を名前にしません。`getByRole('listitem', 'Item 11')` では見つからないので、第 6 節と同じく `filter({ hasText })` で絞ります。
+
+フィードの特定の行まで進めたいときは、その行が見えるまでスクロールを繰り返す [`scrollUntilVisible`](https://e2e.com/docs/reference/screen#screen-scrolluntilvisible) を、フィードを指したロケータで呼びます（`screen.getByTestId('feed-container').scrollUntilVisible(items.filter({ hasText: 'Item 25' }))`）。`screen.scrollUntilVisible` はページ全体（ビューポート）をスクロールするので、このページではフィードの中が動かず、行に届きません。
+
 ### 完成形
 
-この章を終えると、`tests/02-locators/locators.e2e.ts` に 8 つ（うち 1 つは `test.skip`）、`tests/02-locators/ambiguous.e2e.ts` に 4 つ（うち 1 つは `test.skip`）のテストがあります。
+この章を終えると、`tests/02-locators/locators.e2e.ts` に 8 つ（うち 1 つは `test.skip`）、`tests/02-locators/ambiguous.e2e.ts` に 4 つ（うち 1 つは `test.skip`）、`tests/02-locators/scroll.e2e.ts` に 2 つのテストがあります。
 
 ```bash
 npx e2e run tests/02-locators
 ```
 
 ```text
+ ✓ |web| tests/02-locators/scroll.e2e.ts (2 tests)
  ✓ |web| tests/02-locators/ambiguous.e2e.ts (4 tests | 1 skipped)
  ✓ |web| tests/02-locators/locators.e2e.ts (8 tests | 1 skipped)
-      Tests  10 passed | 2 skipped (12)
+      Tests  12 passed | 2 skipped (14)
 ```
 
 各テストは新しいブラウザコンテキストで始まり、練習用アプリは訪問者ごとにデータを分けるので、テスト同士が todo を共有することはありません。
 
 ## 参考ドキュメント
 
-- [screen and Locator リファレンス](https://e2e.com/docs/reference/screen): 「Queries」「Refinement」「Locator actions」「Match rules」の節。「Roles on the web」は辞書として使います。
+- [screen and Locator リファレンス](https://e2e.com/docs/reference/screen): 「Queries」「Refinement」「Screen actions」「Locator actions」「Match rules」の節。「Roles on the web」は辞書として使います。
 - [Core concepts](https://e2e.com/docs/core-concepts#locators): 「Locators」の節（短めです）。
 - オフライン参照・CLI 補足: `node_modules/e2e/docs/reference/screen.mdx` や `npx e2e guide writing-tests` の「Locators」の節も参照できます。
 
@@ -384,6 +432,8 @@ npx e2e run tests/02-locators
 | `toHaveCount` の数が多い | ロールだけで画面全体から探している | 一覧や領域にスコープする |
 | `getByText('Sign in')` が曖昧 | リンクとボタンの両方に同じ文字がある | `getByRole('button', 'Sign in')` のようにロールで指す |
 | `screen.debug()` が空に近い | 描画前に読んだ | 先に `expect(...).toBeVisible()` で待つ |
+| `screen.scrollTo` でページの中の一覧が動かない | ページとは別のスクロール領域になっている | 一覧を指したロケータで `scrollTo` を呼ぶ |
+| `scrollTo` の後の `toHaveCount` が合わない | 1 回で増える件数はアプリ次第で、`scrollTo` は遅い読み込みを待たない | 件数ではなく、必要な行を `filter({ hasText })` で指して `expect` で待つ |
 
 ## まとめ
 
@@ -391,5 +441,6 @@ npx e2e run tests/02-locators
 - `getByRole(role, name)` が第一選択です。label → text → test id の順に落とします。
 - 操作はちょうど 1 つに一致させます。多すぎたらスコープ、`filter`、`first` / `nth` で絞ります。引数やセレクタの誤りは `INVALID_LOCATOR` で弾かれます。
 - `blur()`、`tap({ count })`、インメモリ `setInputFiles({ name, mimeType, buffer })` などの操作も揃っています。
+- ページ全体は `screen.scrollTo(edge)`、ページの中の一覧はそのロケータの `scrollTo(edge)` で端まで動かします。読み込まれる件数には頼らず、必要な行を `expect` で待ちます。
 
 次の[第 03 章: expect](/chapters/03-expect/)では、この章で何気なく使った `expect` を掘り下げます。「アサーションは待つ」という仕組みが、なぜ `sleep` を書かずに済むのかの答えです。
