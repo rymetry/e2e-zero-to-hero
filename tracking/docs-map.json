@@ -29,7 +29,8 @@
       "docs/agent-steps.mdx",
       "docs/reference/agent.mdx",
       "docs/subscriptions.mdx",
-      "docs/executors.mdx"
+      "docs/executors.mdx",
+      "docs/reference/config.mdx"
     ],
     "07-replay-cache": [
       "docs/cache.mdx",
@@ -65,7 +66,11 @@
       "docs/subscriptions.mdx",
       "docs/reference/cli.mdx"
     ],
-    "13-explore": ["docs/explore.mdx", "docs/reference/cli.mdx"],
+    "13-explore": [
+      "docs/explore.mdx",
+      "docs/reference/cli.mdx",
+      "docs/executors.mdx"
+    ],
     "14-coding-agents-mcp-bug-bash": [
       "docs/coding-agents.mdx",
       "docs/reference/mcp.mdx",
@@ -86,7 +91,11 @@
     ]
   },
   "pages": {
-    "errors": ["docs/reference/errors.mdx", "docs/debugging.mdx"],
+    "errors": [
+      "docs/reference/errors.mdx",
+      "docs/debugging.mdx",
+      "docs/executors.mdx"
+    ],
     "reference": [
       "docs/reference/screen.mdx",
       "docs/reference/expect.mdx",
