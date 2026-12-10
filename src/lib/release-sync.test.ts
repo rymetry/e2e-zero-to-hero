@@ -120,19 +120,53 @@ describe('release-pinned versions in documents', () => {
   );
 });
 
-describe('reader setup commands', () => {
-  const commands = readText('../content/chapters/setup.mdx')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => /^(npx|npm) /.test(line));
+// 本文や MDX のコメントにあるコマンドは読者に表示されないので、`bash` のコードブロックの中だけを読む。
+function bashCommands(mdx: string): string[] {
+  const commands: string[] = [];
+  let inBash = false;
+  const lines = mdx.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').split('\n');
+  for (const line of lines.map((text) => text.trim())) {
+    // 閉じる囲みには言語名が付かないので、囲みの行のたびに bash の中かどうかを決め直せばよい。
+    if (line.startsWith('```')) inBash = line.startsWith('```bash');
+    else if (inBash) commands.push(line);
+  }
+  return commands;
+}
 
-  it('initializes the project with the locked e2e release', () => {
+describe('reader setup commands', () => {
+  const commands = bashCommands(readText('../content/chapters/setup.mdx'));
+
+  it('reads commands only from the bash code blocks a reader sees', () => {
+    const mdx = [
+      'npm install --save-dev in-prose',
+      '```bash title="ターミナル"',
+      'npx e2e@1.0.0 init',
+      '```',
+      '```ts',
+      "const command = 'npm install --save-dev in-typescript';",
+      '```',
+      '{/*',
+      '```bash',
+      'npm install --save-dev commented-out',
+      '```',
+      '*/}',
+      '  ```bash',
+      '  npm install',
+      '  ```',
+    ].join('\n');
+
+    expect(bashCommands(mdx)).toEqual(['npx e2e@1.0.0 init', 'npm install']);
+  });
+
+  it('shows the interactive and the --yes init, both with the locked e2e release', () => {
+    const locked = `npx ${RELEASE_LOCK.e2e} init`;
     const inits = commands.filter((line) => /^npx e2e\S* init\b/.test(line));
 
-    expect(inits.length).toBeGreaterThan(0);
-    expect(inits.map((line) => line.split(' ').slice(0, 3).join(' '))).toEqual(
-      inits.map(() => `npx ${RELEASE_LOCK.e2e} init`),
-    );
+    expect(inits).toContain(locked);
+    expect(inits).toContainEqual(expect.stringMatching(/ --yes( |$)/));
+    expect(
+      inits.filter((line) => line.split(' ').slice(0, 3).join(' ') !== locked),
+    ).toEqual([]);
   });
 
   it('pins each pinned package at its locked release with --save-exact', () => {
