@@ -62,7 +62,7 @@ Codex なら、アダプタに `@agentclientprotocol/codex-acp` を入れ、`cla
 - `e2e explore`（第 13 章）は、`claudeCode()` / `codex()` をそのまま探索に使います。
 - `executor` と同じエントリには、`system` もプロジェクトツール（付録 A の `tools`）も置けません。置くと設定の読み込みが `INVALID_CONFIG` で失敗します。ルールを足すときは `claudeCode({ system })` / `codex({ system })` に渡します（エージェントへの最初の指示に追記されます）。プロジェクトツールは、付録 A の `agents.tooled` のように、`model` を持つ別の名前付きエントリに置きます。
 
-`@e2e-dev/acp` を使う場合は、下の `e2e login` や `ai` / `@ai-sdk/openai` の導入と手順 1 の `model` 設定は不要で、そのまま手順 2 へ進めます。ここでは ChatGPT サブスクリプションを例にします（他のプランでもテストコード自体はまったく同じです）。サインインが未完了だと `MODEL_PROVIDER_FAILED` で失敗します。
+`@e2e-dev/acp` を使う場合は、下の `e2e login` や `ai` / `@ai-sdk/openai` の導入と第 1 節の `model` 設定は不要で、そのまま第 2 節へ進めます。ここでは ChatGPT サブスクリプションを例にします（他のプランでもテストコード自体はまったく同じです）。サインインが未完了だと `MODEL_PROVIDER_FAILED` で失敗します。
 
 ```bash
 npx e2e login openai
