@@ -62,29 +62,34 @@ stdout | |web| tests/02-locators/locators.e2e.ts > prints the screen tree
      #n9 link "Todos" href="/todos"
     ...
   #n16 navigation "Components"
+   #n17 text="Forms"
    #n18 list "Forms"
     #n19 listitem "Form layouts"
      #n20 link "Form layouts" href="/forms/layouts"
     ...
- #n74 banner
-  #n75 testid="header-context" text="Workspace / Todos"
-  #n76 button "Dark mode" testid="theme"
-  #n77 testid="auth-status"
-   #n3002 link "Sign in" testid="sign-in-link" href="/login"
- #n79 main [focused]
-  #n3003 heading "Todos"
-  #n3004 testid="new-todo-form"
-   #n3005 text="New todo"
-   #n3006 textbox "New todo" testid="new-todo-input"
-   #n3007 button "Add" testid="add-todo"
-  #n3008 group "Filter" testid="filters"
-   #n3010 text="All"
-    #n3011 radio "All" [checked]
+ #n81 banner
+  #n82 testid="header-context"
+   #n83 text="Workspace"
+   #n84 text="Todos"
+  #n85 button "Dark mode" testid="theme"
+  #n3002 testid="auth-status"
+   #n3003 link "Sign in" testid="sign-in-link" href="/login"
+ #n86 main [focused]
+  #n3004 heading "Todos"
+  #n3005 testid="new-todo-form"
+   #n3006 text="New todo"
+   #n3007 textbox "New todo" testid="new-todo-input"
+   #n3008 button "Add" testid="add-todo"
+  #n3009 group "Filter" testid="filters"
+   #n3010 text="Filter"
+   #n3011 text="All"
+    #n3012 radio "All" [checked]
    ...
-  #n3017 status "0 remaining" testid="remaining"
- #n80 contentinfo
+  #n3017 list "Todos" testid="todo-list"
+  #n3018 status "0 remaining" testid="remaining"
+ #n87 contentinfo
   ...
-  #n83 link "GitHub repository" testid="github-link" href="https://github.com/rymetry/testing-sandbox"
+  #n90 link "GitHub repository" testid="github-link" href="https://github.com/rymetry/testing-sandbox"
 ```
 
 **観察ポイント**: 1 行が 1 つの部品で、`ロール "名前" [状態]` の形です。
@@ -96,6 +101,7 @@ stdout | |web| tests/02-locators/locators.e2e.ts > prints the screen tree
 - `textbox "New todo"`: 入力欄。名前は `<label>` の文字から来ています。
 - `button "Add"`: ボタン。名前はボタンの文字です。
 - `radio "All" [checked]`: ラジオボタンで、今チェックされています。
+- `list "Todos"`: todo の一覧。まだ todo が無いので、中に `listitem` はありません。
 - `status "0 remaining"`: 状態を知らせる領域（`role="status"`）。
 - `testid="…"` は、アプリが `data-testid` 属性で付けた ID です。
 
@@ -138,7 +144,7 @@ test.skip('listitem without a scope also counts the navigation', async ({ app, s
   await app.open('/todos');
   await screen.getByRole('textbox', 'New todo').fill('Buy milk');
   await screen.getByRole('button', 'Add').tap();
-  await expect(screen.getByRole('listitem')).toHaveCount(1); // サイドバーの <li> も listitem なので 28 件
+  await expect(screen.getByRole('listitem')).toHaveCount(1); // サイドバーの <li> も listitem なので 31 件
 });
 ```
 
@@ -148,10 +154,10 @@ test.skip('listitem without a scope also counts the navigation', async ({ app, s
 ASSERTION_FAILED: expect.toHaveCount failed
 locator: getByRole("listitem")
 expected: count 1
-observed: count 28 (match count 28)
+observed: count 31 (match count 31)
 ```
 
-**観察ポイント**: ツリーをもう一度見てください。サイドバーの 2 つのナビゲーションにあるリンクも `list` の中の `listitem` です（27 件）。`getByRole('listitem')` は画面全体から探すので、todo の 1 件と合わせて 28 件になりました。
+**観察ポイント**: ツリーをもう一度見てください。サイドバーの 2 つのナビゲーションにあるリンクも `list` の中の `listitem` です（Main の 5 件と Components の 25 件で 30 件）。`getByRole('listitem')` は画面全体から探すので、todo の 1 件と合わせて 31 件になりました。
 
 直し方は **スコープ**（探す範囲）を絞ることです。todo の一覧は `list "Todos"` という名前付きのリストなので、まずそれを指し、その中から `listitem` を探します。
 
