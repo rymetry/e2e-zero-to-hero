@@ -282,7 +282,7 @@ jobs:
 // 集約ジョブの e2e merge-reports だけが読む設定
 import { github } from '@e2e-dev/github';
 import { defineConfig } from 'e2e';
-import base from './e2e.config.ts';
+import base from './e2e.config';
 
 export default defineConfig({
   ...base,
@@ -296,7 +296,7 @@ export default defineConfig({
 
 #### ワークフローを書く
 
-`.github/workflows/e2e.yml` を次の内容に置き換えます。シャードを実行するジョブ `e2e` と、統合する集約ジョブ `merge` の 2 段です。この演習はモデルを使わないので、`agent` と `visual` のタグを常に除きます。キーがあるときに `agent` タグのテストも走らせるなら、第 5 節の `Decide which tags to leave out` ステップと `AI_GATEWAY_API_KEY` をシャードのジョブに移します。
+`.github/workflows/e2e.yml` を次の内容に置き換えます。シャードを実行するジョブ `e2e` と、統合する集約ジョブ `merge` の 2 段です。この演習はモデルを使わないので、`agent` と `visual` のタグを常に除きます。キーがあるときに `agent` タグのテストも走らせるなら、第 5 節の `Decide which tags to leave out` ステップと `AI_GATEWAY_API_KEY` をシャードのジョブに移し、`Run e2e` の `--exclude-tag agent --exclude-tag visual` を `${{ steps.tags.outputs.flags }}` に替えます。
 
 ```yaml
 name: e2e
@@ -351,6 +351,7 @@ jobs:
           name: shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: .e2e/shard-${{ matrix.shard }}
           include-hidden-files: true
+          retention-days: 7
 
   merge:
     needs: e2e
@@ -386,6 +387,7 @@ jobs:
           name: merged-attempt-${{ github.run_attempt }}
           path: .e2e/merged
           include-hidden-files: true
+          retention-days: 7
 ```
 
 **観察ポイント**
@@ -397,13 +399,13 @@ jobs:
 - 集約ジョブは `needs: e2e` で全シャードの終了を待ち、`if: ${{ !cancelled() }}` によってシャードが失敗したときも動きます。この `if` が無いと、シャードが 1 つ失敗しただけで集約ジョブは実行されません。終わったレポートを読むだけなので、ブラウザは入れません。
 - `e2e merge-reports` は、統合した実行の終了コード（テストが失敗していれば `1`）を返し、統合できなかったときは `2` を返します。シャードが 1 つでも欠けると `2` です。どちらの場合も集約ジョブは失敗します。
 - `Upload merged report` は `.e2e/merged` を丸ごと保存します。統合した `trace.md` は、シャードごとにコピーされたスクリーンショットを相対パスで指すので、ディレクトリごと上げないとリンクが切れます。
-- ワークフロー全体の権限は `contents: read` にし、`pull-requests: write` と `GITHUB_TOKEN` は集約ジョブにだけ渡します。ジョブの権限はそのジョブで動くすべてのコードに及ぶので、テストと依存パッケージを動かすシャードのジョブには書き込み権限を渡しません。
+- ワークフロー全体の権限は `contents: read` にし、`pull-requests: write` と `GITHUB_TOKEN` は集約ジョブにだけ渡します。ジョブの権限はそのジョブで動くすべてのコードに及ぶので、テストとブラウザを動かすシャードのジョブには書き込み権限を渡しません。集約ジョブも `npm ci` で入れた依存パッケージと config のコードを動かすため、渡す書き込み権限は PR へのコメントに要る `pull-requests: write` だけにします。
 
 #### テストが通るときを確かめる
 
-1. `e2e.config.ts`、`e2e.merge.config.ts`、`.github/workflows/e2e.yml` をコミットして push します。PR を作ると、集約ジョブが PR にコメントを 1 件付けます。PR の無い実行では、集約ジョブのジョブサマリーに同じ内容が出ます。
+1. `.gitignore` に、第 4 節の出力先 `.e2e/shard-*/` と `.e2e/merged/`、手順 3 のダウンロード先 `.e2e/ci-*/` を足します。第 4 節の `.e2e/merged` がコミットされていると、集約ジョブの `e2e merge-reports` は `--output` が既にあるので終了コード 2 で止まります。既にコミットしていたら `git rm -r --cached` で外します。そのうえで `.gitignore`、`e2e.config.ts`、`e2e.merge.config.ts`、`.github/workflows/e2e.yml` をコミットして push します。PR を作ると、集約ジョブが PR にコメントを 1 件付けます。PR の無い実行では、集約ジョブのジョブサマリーに同じ内容が出ます。
 2. `Actions` タブで、`e2e (1)`、`e2e (2)`、`e2e (3)`、`merge` がすべて成功したことを確かめます。実行ページの Artifacts には `shard-1-attempt-1`、`shard-2-attempt-1`、`shard-3-attempt-1`、`merged-attempt-1` が並びます。
-3. 実行の ID を調べ、artifact をすべてダウンロードします。`gh run download` は artifact ごとに、その名前のディレクトリへ展開します。ダウンロードしたファイルはコミットしないので、`.gitignore` に `.e2e/ci-*/` を足しておきます。
+3. 実行の ID を調べ、artifact をすべてダウンロードします。`gh run download` は artifact ごとに、その名前のディレクトリへ展開します。
 
 ```bash
 gh run list --workflow e2e.yml --limit 3
@@ -449,7 +451,7 @@ summary.md
 gh workflow run e2e.yml -f break_sign_in=true
 ```
 
-`Actions` タブの `Run workflow` で `break_sign_in` に印を付けても同じです。手動の実行は、ワークフローがデフォルトブランチにあるときに使えます。
+`Actions` タブの `Run workflow` で `break_sign_in` に印を付けても同じです。手動の実行は、ワークフローがデフォルトブランチにあるときに使えます。PR のブランチのワークフローで試すときは、`gh workflow run e2e.yml --ref <ブランチ名> -f break_sign_in=true` のように `--ref` を付けます。付けないと、デフォルトブランチにある第 5 節のワークフローで動くので、`break_sign_in` を受け取れません。
 
 1. サインインに関わるテストを含むシャードのジョブが失敗し、ほかのシャードは最後まで走って成功します。
 2. `merge` も動き、統合したレポートでテストの失敗を報告して、終了コード `1` で失敗します。Artifacts は成功時と同じ 4 つです。
