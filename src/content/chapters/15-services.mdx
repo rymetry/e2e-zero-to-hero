@@ -42,7 +42,7 @@ solutionFiles:
 - `my-e2e-hands-on/` の隣のディレクトリに clone した Testing Sandbox。準備は第 1 節で行います。
 - モデルは不要です。
 
-公開練習用アプリはメール API につながっていないため、この章だけはローカルの Testing Sandbox で実習します。
+公開練習用アプリはメール API につながっていないため、この章だけはローカルの Testing Sandbox で実習します。Node.js 22 の環境などでローカルの Testing Sandbox を用意しない場合は、この章を読むだけにして[付録 A](/chapters/a1-appendix-tools-and-settings/)へ進むこともできます。
 
 ## 一緒にやってみる
 
@@ -64,7 +64,7 @@ npm --prefix ../testing-sandbox run build
 
 環境セットアップで作った `e2e.config.ts` は `tests/**/*.e2e.ts` を集め、既定では公開練習用アプリへつなぎます。第 12 章の CI も、この config で `npx e2e run` を実行します。この章のテストを `tests/` に置くと、公開練習用アプリに向けて走って失敗し、CI も落ちます。
 
-そこで、[第 10 章](/chapters/10-api-testing/)の「7. ブラウザなしで動かす」（`e2e.api.config.ts` と `tests-api/`）と同じように、専用の config とテストの置き場を分けます。この章で作るファイルは次のとおりです。
+そこで、[第 10 章](/chapters/10-api-testing/)の「7. ブラウザなしで動かす」（`e2e.api.config.ts` と `tests-api/`）と同じように、専用の config とテストの置き場を分けます。なお、アプリと同じリポジトリにテストを置く実務では、CI も含めて既定の `e2e.config.ts` にそのまままとめて構いません。この章で作るファイルは次のとおりです。
 
 ```text
 my-e2e-hands-on/
@@ -184,9 +184,9 @@ export default defineConfig({
 **観察ポイント**
 
 - `services: { email }` で service を登録します。複数あるときはキーの順に起動し、逆の順に止めます。
-- `app.url` の `http://127.0.0.1:0` は、実行ごとに空いているポートを選ばせる指定です。選ばれたポートが `args` の `{port}` に入り、Testing Sandbox の preview がそのポートで起動します。3000 番で開発サーバーが動いていても、別のポートに専用のプロセスを起動します。
-- `reuseExisting` は書きません。`reuseExisting` はすでに動いているアプリを使う設定で、動いているプロセスには今回起動した受信サービスの URL が渡らないためです。ポート `0` の `app.url` とは組み合わせられず、書くと `INVALID_CONFIG` になります。`reuseExisting` を付けずにポートを 3000 番に固定すると、動いている開発サーバーに当たって `APP_ALREADY_RUNNING` で止まります。
-- `env` には関数を渡せます。service が起動した後、アプリのコマンドを起動する前に実行ごとに 1 回呼ばれ、引数の `services` から `yield` された値を読めます。ここでは受信サービスの URL を `EMAIL_API_URL` として Testing Sandbox に渡しています。アプリのプロセスが受け継ぐ環境変数は `PATH` や `HOME` などに限られるので、アプリが使う値はここで明示します。
+- `app.url` の `http://127.0.0.1:0` は、実行ごとに空いているポートを選ばせる指定です。ポート `0` は `127.0.0.1` や `[::1]` のような数値のループバックアドレスでのみ使え、`localhost:0` は指定できません。選ばれたポートが `args` の `{port}` に入り、Testing Sandbox の preview がそのポートで起動します。3000 番で開発サーバーが動いていても、別のポートに専用のプロセスを起動します。
+- `reuseExisting` は書きません。`reuseExisting` はすでに動いているアプリを使う設定で、動いているプロセスには今回起動した `email` service の URL が渡らないためです。ポート `0` の `app.url` とは組み合わせられず、書くと `INVALID_CONFIG` になります。`reuseExisting` を付けずにポートを 3000 番に固定すると、動いている開発サーバーに当たって `APP_ALREADY_RUNNING` で止まります。
+- `env` には関数を渡せます。service が起動した後、アプリのコマンドを起動する前に実行ごとに 1 回呼ばれ、引数の `services` から `yield` された値を読めます。ここでは `email` service の URL を `EMAIL_API_URL` として Testing Sandbox に渡しています。アプリのプロセスが受け継ぐ環境変数は `PATH` や `HOME` などに限られるので、アプリが使う値はここで明示します。
 - `DISABLE_WORKER_INSPECTOR: '1'` は、Testing Sandbox を動かす Cloudflare Workers のローカル実行環境がデバッガー用のポートを開かないようにする変数です。同時に動いている開発サーバーとポートを取り合わずに済みます。
 - 環境セットアップから使っている `defineConfig` のおかげで、`env` の `services.email.url` に型が付きます（`satisfies E2EConfig` では付きません）。
 - `cwd` は Testing Sandbox のディレクトリです。別の場所に clone したときは、環境セットアップと同じ `APP_DIR` で指定します。
@@ -206,7 +206,19 @@ export const test = base.extend<{}, {}, typeof config>({});
 
 `test.extend` の 3 つ目の型引数に config の型を渡すと、`services` フィクスチャが config の `services` から型付けされます。1 つ目はテストスコープのフィクスチャ、2 つ目は worker フィクスチャの型で、ここでは何も足さないので `{}` にしています。
 
-この `test` を使って、`tests-services/email-verification.e2e.ts` を作ります。
+`services` は **worker スコープ**のフィクスチャです。テスト本体や `beforeEach` / `afterEach` だけでなく、`beforeAll` / `afterAll`（config の型を効かせる場合は `test.beforeAll` / `test.afterAll`）や、test / worker 両スコープの自作フィクスチャからも使えます。たとえばテストごとに宛先を払い出す処理が増えてきたら、`tests-services/fixtures.ts` に次のような `inbox` フィクスチャを足すこともできます（この章の手順と演習では最初の空のまま進めるので、ここは読むだけで構いません）。
+
+```ts
+// 参考例（読むだけ）: テストごとに宛先を払い出す inbox フィクスチャを足す場合
+export const test = base.extend<{ inbox: { address: string } }, {}, typeof config>({
+  inbox: async ({ services }, use) => {
+    const inbox = await services.email.createInbox();
+    await use(inbox);
+  },
+});
+```
+
+最初に作った `tests-services/fixtures.ts` の `test` を使って、`tests-services/email-verification.e2e.ts` を作ります。
 
 ```ts
 // tests-services/email-verification.e2e.ts
@@ -255,7 +267,7 @@ npx e2e run --config e2e.services.config.ts
 
 - 最初に `service "email" ready`、次に `target "web" command at http://127.0.0.1:<ポート>/ ready` と出ます。service が先に起動し、preview は 3000 番とは別のポートで起動しています。
 - `createInbox` は service の中では普通の関数ですが、テストからは非同期の関数になるので `await` します。テストが呼ぶと、service を起動したランナーのプロセスで元の関数が動き、結果のコピーが返ってきます。`await` を忘れると `inbox` は `Promise` のままです。エディタでは `inbox.address` が型エラーになります。ランナーは型を検査しないので、そのまま実行すると `fill` に `undefined` が渡って失敗します。
-- 確認コードは画面に出ません。テストは、バックエンドが受信サービスへ送った本文から `code` を読んで入力しています。
+- 確認コードは画面に出ません。テストは、バックエンドが `email` service へ送った本文から `code` を読んで入力しています。
 - 既定の config で `npx e2e list` を実行しても、`tests-services/` のテストは一覧に出ません。`npx e2e list --config e2e.services.config.ts` では、このテストだけが出ます。
 
 ### 6. `browser.route` では差し替えられない通信
@@ -271,13 +283,13 @@ npx e2e run --config e2e.services.config.ts
 
 ### 7. service が渡せる値
 
-トップレベルで `yield` する値は、**プレーンなオブジェクト**に限られます。その中のデータは [`v8.serialize`](https://nodejs.org/api/v8.html#v8serializevalue) でコピーされてテストへ渡り、関数はランナーのプロセスで元の関数を呼ぶ非同期関数に置き換わります。オブジェクトの中に入れられるのは次の値です。
+`yield` で直接返す値は、**プレーンなオブジェクト**に限られます。その中のデータは [`v8.serialize`](https://nodejs.org/api/v8.html#v8serializevalue) でコピーされてテストへ渡り、関数はランナーのプロセスで元の関数を呼ぶ非同期関数に置き換わります。オブジェクトの中に入れられるのは次の値です。
 
 - プレーンなオブジェクト、配列、`Map`、`Set`（何段でも入れ子にできます）
-- 文字列、数値、真偽値、bigint、`null`、`undefined`、`Date`、正規表現、組み込みのエラー（`TypeError` など）、`ArrayBuffer`、型付き配列（`Buffer` など）
+- 文字列、数値、真偽値、`bigint`、`null`、`undefined`、`Date`、正規表現、組み込みのエラー（`TypeError` など）、`ArrayBuffer`、型付き配列（`Buffer` など）
 - 関数（プレーンなオブジェクトや配列の中なら何段でも置けますが、`Map` や `Set` の中には置けません）
 
-トップレベルにプレーンなオブジェクト以外を `yield` した場合や、これら以外の値を中に入れた場合は拒否されます。`URL` や `Promise` など多くは型エラーになりますが、データだけを持つクラスのインスタンスは型検査を通り、実行の開始時に `INVALID_SERVICE_VALUE` で止まります。
+プレーンなオブジェクト以外を直接 `yield` した場合や、これら以外の値を中に入れた場合は拒否されます。`URL` や `Promise` など多くは型エラーになりますが、データだけを持つクラスのインスタンスは型検査を通り、実行の開始時に `INVALID_SERVICE_VALUE` で止まります。
 
 ```ts
 // 失敗する例: クラスのインスタンスを yield する
@@ -301,13 +313,69 @@ service "classValue" yielded an instance of Inbox at inbox, which loses its clas
 テストが使うデータと関数は、`createInbox` が返す `{ address }` のようにプレーンなオブジェクトへ入れ直します。このほかに次の 2 点があります。
 
 - `yield` した関数は、`this` が `undefined` の状態で呼ばれます。`this` に頼るメソッドは `sent: () => inbox.sent()` のようにアロー関数で包みます。
-- テストから service の関数へ渡す引数と戻り値も、上のうちデータの型に限られ、関数は含められません。
+- テストから service の関数を呼ぶときの引数と戻り値には、上のうち関数以外の値だけが使えます（関数は含められません）。
+
+### 8. 実務での設定と応用（読むだけ）
+
+ここからは、実務で service を運用するときによく使う設定と注意点です。この章の演習には含めないため、読むだけで構いません。
+
+**タイムアウトの設定**
+
+起動や停止に時間がかかる依存（データベースやコンテナなど）では、`defineService` に `startupTimeout`（既定 60 秒）と `shutdownTimeout`（既定 10 秒）を**ミリ秒**で渡します。アプリを起動する `app.command` 側の同名オプションとは別です。
+
+```ts
+export const slowService = defineService({
+  startupTimeout: 120_000, // 起動の制限時間（ミリ秒。既定 60 秒）
+  shutdownTimeout: 30_000, // 停止の制限時間（ミリ秒。既定 10 秒）
+  async *start({ signal }) {
+    const server = await startDependency({ signal });
+    yield { url: server.url };
+    await server.close();
+  },
+});
+```
+
+**ローカル API エミュレータと `close()` を `yield` しない原則**
+
+GitHub、Stripe、Resend などの外部 API を API キーもネットワークもなしで再現したいときは、[`emulate`](https://e2e.com/docs/integrations/emulate) のようなローカル API エミュレータを service として起動できます。このとき、`close()` を持つエミュレータ本体を丸ごと `yield` してはいけません。どのテストからも `close()` を呼べてしまい、全ワーカーで共有する service が止まってしまうためです。`{ url: emulator.url }` や必要な読み取り関数だけをプレーンなオブジェクトにして `yield` し、終了処理は `yield` の後ろに置きます。
+
+```ts
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const resend = defineService({
+  async *start() {
+    const emulator = await createEmulator({ service: 'resend', port: 0 });
+    yield { url: emulator.url };
+    await emulator.close();
+  },
+});
+```
+
+**複数の service と `app.command.env`**
+
+- `services` には複数の service を並べて併用できます（キーの順に起動し、逆の順に停止します）。途中で 1 つの起動に失敗すると、すでに起動した service は自動で停止します。
+- 条件によって使わない service は値を `undefined` にしておくと起動されず、テスト側の `services.<名前>` も `undefined` になります。
+- `app.command.env` には `async` 関数も渡せるため、service の非同期関数を `await` した結果を環境変数に入れられます。ホストの環境変数のうち必要なものだけアプリに継承したい場合は、`app.command.inheritEnv`（例: `inheritEnv: ['STRIPE_*']`）を併用します。
+
+**`e2e explore`・`e2e mcp`・`openHost` でのライフサイクル**
+
+`e2e run` 以外の実行方法でも service は使えます。起動・共有・停止のタイミングは次のとおりです。
+
+| 実行方法 | 起動のタイミング | 共有の範囲 | 停止のタイミング |
+| --- | --- | --- | --- |
+| `e2e run` / `e2e explore` | アプリのコマンドより先にキー順で起動する | 全ワーカーで 1 インスタンスを共有する | アプリのコマンドを止めた後に逆順で停止する |
+| `e2e mcp`（[第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)） | 同じ config の最初のセッションを開くときに起動する | 同じ config の全セッションで共有する | 同じ config の最後のセッションを閉じるときに停止する |
+| `openHost`（[付録 A](/chapters/a1-appendix-tools-and-settings/)） | `openHost()` でホストを開くときに起動する | ホストごとに 1 インスタンスを起動し、そのセッション間で共有する | `host.close()` でアプリのコマンドを止めた後に停止する |
+
+`e2e mcp` では `run_code` の中でも `services` が使えます。ただし、セッションを開いたまま config や service を変更しても、すでに動いている service には反映されません。変更を効かせるには、その config を使うセッションをすべて閉じてから開き直す必要があります。
 
 ## 参考ドキュメント
 
 - [Services](https://e2e.com/docs/services)（公式ドキュメント）: 全部。
+- [emulate](https://e2e.com/docs/integrations/emulate): ローカル API エミュレータを service として起動する例。
 - [config リファレンス（services）](https://e2e.com/docs/reference/config#services): 起動と停止の順序、`startupTimeout` と `shutdownTimeout`、エラー一覧。
-- [config リファレンス（command）](https://e2e.com/docs/reference/config#command): `env` 関数、`cwd`、`log`、`reuseExisting`。
+- [config リファレンス（command）](https://e2e.com/docs/reference/config#command): `env` 関数、`inheritEnv`、`cwd`、`log`、`reuseExisting`。
 - [config リファレンス（Free ports）](https://e2e.com/docs/reference/config#free-ports): ポート `0` の `app.url`。
 - [test リファレンス（services）](https://e2e.com/docs/reference/test#services): `services` フィクスチャ。
 
@@ -340,8 +408,8 @@ service "classValue" yielded an instance of Inbox at inbox, which loses its clas
 | `INVALID_CONFIG`（`reuseExisting cannot find an app already running on a free port`） | ポート `0` の `app.url` に `reuseExisting` を足した | `reuseExisting` を外す |
 | `APP_ALREADY_RUNNING` | `app.url` のポートを、開発サーバーが動いている 3000 番に固定した | ポート `0` の `app.url` に戻す |
 | `INVALID_SERVICE_VALUE` | `yield` した値がプレーンなオブジェクトでない、クラスのインスタンスを含む、または `Map` / `Set` の中に関数がある | プレーンなオブジェクトを `yield` し、中のデータと関数もプレーンなオブジェクトに入れ直す |
-| `SERVICE_START_FAILED` | `start` が `yield` の前に例外を投げた、`yield` せずに終わった、または `startupTimeout` 内に `yield` しなかった | メッセージの原因（ポートの衝突など）を直す。起動が遅い依存なら `startupTimeout` を延ばす |
-| テストは通ったのに `SERVICE_STOP_FAILED (cleanup)` で終了コード 3 | `yield` の後の後始末が例外を投げた、または `shutdownTimeout` 内に終わらなかった | 後始末のエラーを直す。止めるのに時間がかかる依存なら `shutdownTimeout` を延ばす |
+| `SERVICE_START_FAILED` | `start` が `yield` の前に例外を投げた、`yield` せずに終わった、または `startupTimeout` 内に `yield` しなかった | メッセージの原因（ポートの衝突など）を直す。起動が遅い依存なら `defineService` の `startupTimeout` を延ばす |
+| テストは通ったのに `SERVICE_STOP_FAILED (cleanup)` で終了コード 3 | `yield` の後の後始末が例外を投げた、または `shutdownTimeout` 内に終わらなかった | 後始末のエラーを直す。止めるのに時間がかかる依存なら `defineService` の `shutdownTimeout` を延ばす |
 | ほかのテストのメールを読んでしまう | service は全ワーカーで共有されるのに、宛先を固定した | `createInbox()` でテストごとに一意の宛先を払い出す |
 | エディタで `Property 'address' does not exist on type 'Promise<…>'`。実行すると `locator.fill: value: expected string, got undefined` | service の関数を `await` せずに呼んだ | `await services.email.createInbox()` のように `await` する |
 | エディタで `'services.email' is of type 'unknown'` | config の型を渡していない `test` を使った | `base.extend<{}, {}, typeof config>({})` で作った `test` を import する |
@@ -353,6 +421,6 @@ service "classValue" yielded an instance of Inbox at inbox, which loses its clas
 - テストでは `base.extend<{}, {}, typeof config>` で `services` に型を付け、`yield` した関数を `await` して呼びます。service は全ワーカーで共有されるので、テストごとに一意の宛先を使います。
 - `yield` できるのはプレーンなオブジェクトです。中のデータは `v8.serialize` でコピーされ、プレーンなオブジェクトや配列の中の関数はランナー側で動く非同期関数としてテストから呼べます。
 - `browser.route` はブラウザが送るリクエストに答え、service はバックエンドが送る先を用意します。
-- ローカルの依存が要るテストは専用の config とディレクトリに分け、公開練習用アプリ向けの実行や CI と混ぜません。
+- この教材ではローカルの依存が要るテストを専用の config とディレクトリに分けましたが、アプリと同じリポジトリにテストを置く実務では、CI も含めて既定の `e2e.config.ts` にまとめられます。
 
 次の[付録 A: プロジェクトツール、設定、runner API、エコシステム](/chapters/a1-appendix-tools-and-settings/)では、agent に自前の関数を持たせるプロジェクトツール、環境変数、telemetry、runner API など、ここまでで触れなかった機能とエコシステムを補います。

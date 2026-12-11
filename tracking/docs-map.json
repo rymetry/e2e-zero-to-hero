@@ -108,6 +108,7 @@
     ],
     "15-services": [
       "docs/services.mdx",
+      "docs/integrations/emulate.mdx",
       "docs/reference/config.mdx",
       "docs/reference/test.mdx"
     ],
@@ -141,7 +142,8 @@
       "docs/reference/errors.mdx",
       "docs/debugging.mdx",
       "docs/executors.mdx",
-      "docs/subscriptions.mdx"
+      "docs/subscriptions.mdx",
+      "docs/services.mdx"
     ],
     "reference": [
       "docs/reference/screen.mdx",

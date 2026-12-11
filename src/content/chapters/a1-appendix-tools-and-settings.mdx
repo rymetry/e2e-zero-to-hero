@@ -7,7 +7,7 @@ summary: "プロジェクトツール（defineTool）、decision model、環境�
 modelRequirement: "partial"
 estimatedMinutes: 35
 prerequisites:
-  - "第 15 章までを終えていること（ローカルの Testing Sandbox が不要な場合は第 15 章をスキップして第 14 章から進むことが可能。一部モデルが必要）"
+  - "第 15 章までを終えていること（ローカルの Testing Sandbox を用意しない場合は第 15 章をスキップして第 14 章から進むことが可能。一部モデルが必要）"
 solutionFiles:
   - filename: "reset-tool.e2e.ts"
     lang: "ts"
@@ -29,7 +29,7 @@ solutionFiles:
 
 ## 前提
 
-- [第 15 章](/chapters/15-services/)までを終えていること。ローカルの Testing Sandbox が不要な場合は、第 15 章をスキップして[第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)から進むことができます。
+- [第 15 章](/chapters/15-services/)までを終えていること。ローカルの Testing Sandbox を用意せずに進めたい場合は、第 15 章をスキップして[第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)から進むことができます。
 - 第 1 節のハンズオン（および第 5 節で `explore()` を試す場合）でモデルを使います。
 
 ## 一緒にやってみる
@@ -305,7 +305,7 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 | **Self-healing** | [Self-healing ガイド](https://e2e.com/docs/self-healing) | UI 変更時にリプレイからライブエージェントへハンドオフし、記録を自動修復する詳細を知りたいとき |
 | **ホステッドブラウザ・端末** | [Hosted browsers and devices](https://e2e.com/docs/integrations) | CI で自前ブラウザや端末を用意せず、Cloudflare Browser Run、Kernel、Notte（`@e2e-dev/notte`）、Expo Simulators（`@e2e-dev/eas`）、Limrun、TestMu AI、BrowserStack、E2B、Revyl（`@e2e-dev/revyl`）を使いたいとき。同じページの Lightpanda、Moli（`@e2e-dev/moli`）、smol は自分のマシンで動かすブラウザ |
 | **メールのテスト**（`agentmail` / `resend`） | [AgentMail](https://e2e.com/docs/integrations/agentmail) / [Resend](https://e2e.com/docs/integrations/resend) | アプリが送ったメールの件名や本文をテストで確かめたいとき。AgentMail はテストごとに受信箱を作ってそこに届いたメールを読み、Resend はアプリが Resend から送ったメールを読む。どちらも API キーが要る |
-| **API エミュレータ**（`emulate`） | [emulate](https://e2e.com/docs/integrations/emulate) | GitHub、Stripe、Resend などの外部 API を、API キーもネットワークも使わないローカルのエミュレータに置き換えたいとき。エミュレータはサービス（`defineService`）として起動し、その URL をアプリに渡す |
+| **API エミュレータ**（`emulate`） | [emulate](https://e2e.com/docs/integrations/emulate) | GitHub、Stripe、Resend などの外部 API を、API キーもネットワークも使わないローカルのエミュレータに置き換えたいとき。エミュレータは service（[第 15 章](/chapters/15-services/)の `defineService`）として起動し、その URL をアプリに渡す |
 | **公式サンプル集** | [Example projects](https://e2e.com/docs/example-projects) | Vite、Next.js、Astro、Angular、Expo、SwiftUI、Compose、Flutter、.NET MAUI のサンプルを `npx e2e init --example with-vite` などで試したいとき |
 | **カスタム Executor** | [Custom executors](https://e2e.com/docs/executors) | agent の「考えて操作する」ループ自体を差し替えたいとき（上級者向け） |
 | **エンジン自作** | [Writing an engine](https://e2e.com/docs/writing-an-engine) | Web / モバイル / デスクトップ以外の独自対象を駆動するエンジンを自作するとき |
