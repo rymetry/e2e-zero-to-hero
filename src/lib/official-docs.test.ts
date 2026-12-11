@@ -3,6 +3,7 @@ import {
   anchorsOf,
   docsFileOf,
   errorCodesInTables,
+  importedFiles,
   officialDocsUrls,
   referenceDocsUrls,
   unresolvedDocsUrls,
@@ -266,6 +267,109 @@ describe('anchorsOf', () => {
       'console-output',
       'after-another-attribute',
       'written-over-lines',
+    ]);
+  });
+});
+
+describe('importedFiles', () => {
+  it('resolves the relative imports of a page at the docs root to paths under docs/, in order', () => {
+    const mdx = [
+      '---',
+      'title: Quickstart',
+      '---',
+      '',
+      "import { ModelProvider } from './snippets/model-provider.jsx';",
+      "import { Video } from './snippets/video.jsx';",
+      '',
+      '## Install',
+    ].join('\n');
+
+    expect(importedFiles('docs/quickstart.mdx', mdx)).toEqual([
+      'docs/snippets/model-provider.jsx',
+      'docs/snippets/video.jsx',
+    ]);
+  });
+
+  it('resolves a parent-relative import of a page in a subdirectory to the same snippets directory', () => {
+    const mdx =
+      "import { SetupPrompt } from '../snippets/setup-prompt-card.jsx';";
+
+    expect(importedFiles('docs/ci/github-actions.mdx', mdx)).toEqual([
+      'docs/snippets/setup-prompt-card.jsx',
+    ]);
+  });
+
+  it('reads only import statements outside code blocks that name a relative path', () => {
+    const mdx = [
+      "Other pages write `import { Video } from './snippets/video.jsx';` to show a clip.",
+      '```ts',
+      "import { Example } from '../snippets/in-code.jsx';",
+      '```',
+      "import { Tabs } from 'mintlify';",
+      "import { ShowMore } from '../snippets/show-more.jsx';",
+    ].join('\n');
+
+    expect(importedFiles('docs/ci/github-actions.mdx', mdx)).toEqual([
+      'docs/snippets/show-more.jsx',
+    ]);
+  });
+
+  it('returns no files for a page that imports nothing', () => {
+    const mdx = '## `e2e run`\nimport here is a word in a sentence.';
+
+    expect(importedFiles('docs/reference/cli.mdx', mdx)).toEqual([]);
+  });
+
+  it('reads double-quoted relative imports and ignores mismatched or unclosed quotes', () => {
+    const mdx = [
+      'import { Video } from "./snippets/video.jsx";',
+      'import { SetupPrompt } from "../snippets/setup-prompt-card.jsx";',
+      'import { SingleThenDouble } from \'./snippets/single-then-double.jsx";',
+      'import { DoubleThenSingle } from "./snippets/double-then-single.jsx\';',
+      "import { MismatchedSingle } from './snippets/mismatched-single.jsx\"; // don't match",
+      'import { MismatchedDouble } from "./snippets/mismatched-double.jsx\'; // say "hi"',
+      "import { Unclosed } from './snippets/unclosed.jsx",
+      "const note = 'later';",
+    ].join('\n');
+
+    expect(importedFiles('docs/ci/github-actions.mdx', mdx)).toEqual([
+      'docs/ci/snippets/video.jsx',
+      'docs/snippets/setup-prompt-card.jsx',
+    ]);
+  });
+
+  it('takes only the first specifier on a line and ignores relative paths inside trailing comments or later lines', () => {
+    const mdx = [
+      "import { Video } from './snippets/video.jsx'; // moved from './snippets/old-video.jsx'",
+      'import { Card } from "./snippets/card.jsx"; // moved from "./snippets/old-card.jsx"',
+      "import { Tabs } from 'mintlify'; // copied from './snippets/tabs.jsx'",
+      'import { Frame } from "mintlify"; // copied from "./snippets/frame.jsx"',
+      'import { Note } from "mintlify"; // copied from \'./snippets/note.jsx\'',
+      'import prose on one line',
+      "from './snippets/next-line.jsx';",
+    ].join('\n');
+
+    expect(importedFiles('docs/quickstart.mdx', mdx)).toEqual([
+      'docs/snippets/video.jsx',
+      'docs/snippets/card.jsx',
+    ]);
+  });
+
+  it('requires a ./ or ../ prefix with a path and ignores other dot-prefixed specifiers', () => {
+    const mdx = [
+      "import { Hidden } from '.foo';",
+      "import { DotPackage } from '.foo/bar.jsx';",
+      "import { DoubleDotPackage } from '..foo/bar.jsx';",
+      "import { TripleDot } from '.../snippets/triple.jsx';",
+      "import { CurrentDir } from './';",
+      "import { ParentDir } from '../';",
+      "import { Current } from './snippets/current.jsx';",
+      "import { Parent } from '../snippets/parent.jsx';",
+    ].join('\n');
+
+    expect(importedFiles('docs/ci/github-actions.mdx', mdx)).toEqual([
+      'docs/ci/snippets/current.jsx',
+      'docs/snippets/parent.jsx',
     ]);
   });
 });

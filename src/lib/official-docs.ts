@@ -94,17 +94,22 @@ export function unresolvedDocsUrls(
   });
 }
 
-function pageAnchors(file: string, docs: BundledDocs): string[] {
-  const mdx = docs.get(file) ?? '';
-  const imports = linesOutsideCodeBlocks(mdx)
+/** 同梱 docs のファイル（`docs/` から始まるパス）が相対パスで import するファイルを、`docs/` から始まるパスで返す。 */
+export function importedFiles(file: string, source: string): string[] {
+  const imports = linesOutsideCodeBlocks(source)
     .join('\n')
-    .matchAll(/^import .+ from '(\.[^']+)'/gm);
-  const imported = [...imports].map(([, specifier]) =>
+    .matchAll(/^import [^'"\n]+ from (['"])(\.\.?\/[^'"\n]+)\1/gm);
+  return [...imports].map(([, , specifier]) =>
     new URL(specifier, `file:///${file}`).pathname.slice(1),
   );
-  return [mdx, ...imported.map((path) => docs.get(path) ?? '')].flatMap(
-    anchorsOf,
-  );
+}
+
+function pageAnchors(file: string, docs: BundledDocs): string[] {
+  const mdx = docs.get(file) ?? '';
+  return [
+    mdx,
+    ...importedFiles(file, mdx).map((path) => docs.get(path) ?? ''),
+  ].flatMap(anchorsOf);
 }
 
 function slugOf(heading: string): string {

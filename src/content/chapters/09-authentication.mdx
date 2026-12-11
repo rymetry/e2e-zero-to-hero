@@ -38,7 +38,7 @@ solutionFiles:
   },
 ```
 
-練習用アプリのアカウントは公開されているものなので値を直書きしていますが、実務では必ず環境変数から読みます。
+練習用アプリのアカウントは公開されているものなので値を直書きしていますが、実務では必ず環境変数から読みます（config に値を書かずに `E2E_USER_*` の環境変数から読む書き方は第 6 節で扱います）。
 
 ```ts
     alice: { username: 'alice', password: process.env.ALICE_PASSWORD ?? '' },
@@ -75,7 +75,7 @@ test.setup('sign in as alice', { sessions: ['alice'] }, async ({ app, screen, se
 **観察ポイント**
 
 - `test.setup` は `test` の特別な形で、`sessions: ['alice']` で「`alice` という名前のセッションを保存する」と宣言し、本体で `session.save('alice')` を必ず 1 回呼びます。宣言と保存が食い違うと `SESSION_CONTRACT` で失敗します。
-- `credentials.user('alice')` が返す `password` は文字列ではなく **`Secret`** です。`.value` のような取り出し口はありません。渡せる先は `fill(...)`、第 06 章のエージェントステップ（`agent.act` や `agent.assert` など）の `params`、それを宣言したエンジンオプション（5 節）の 3 つだけです。
+- `credentials.user('alice')` が返す `password` は文字列ではなく **`Secret`** です。`.value` のような取り出し口はありません。渡せる先は `fill(...)`、第 06 章のエージェントステップ（`agent.act` や `agent.assert` など）の `params`、それを宣言したエンジンオプション（第 5 節）の 3 つだけです。
 - `session.save()` は「サインインできたか」を検査しません。保存の前に URL やヘッダーの文字で必ず確認してください。失敗したまま保存すると、依存する全テストが分かりにくい形で失敗します。
 
 ### 3. セッションを使う
@@ -252,12 +252,37 @@ E2E_USER_ALICE_PASSWORD=wrongpass npx e2e run tests/09-authentication
 
 これを実行すると setup テストが「サインインできたことの確認」で失敗し、`session: 'alice'` のテストは `setup-failed` としてスキップされます。`session.save()` の前に確認を置く理由がここで分かります。
 
+config に値を書かず、環境変数だけから読ませることもできます。アカウントの名前だけを残して値を `undefined` にすると、ユーザー名は `E2E_USER_ALICE_USERNAME` から、パスワードは `E2E_USER_ALICE_PASSWORD` から読まれます。
+
+```ts
+// e2e.config.ts（抜粋）
+  credentials: {
+    alice: undefined, // E2E_USER_ALICE_USERNAME と E2E_USER_ALICE_PASSWORD から読む
+  },
+```
+
+```bash
+E2E_USER_ALICE_USERNAME=alice E2E_USER_ALICE_PASSWORD=password123 npx e2e run tests/09-authentication
+```
+
+第 3 節と同じテストが通ります。環境変数は 2 つとも設定してください。どちらかが無いと config の読み込みで `INVALID_CONFIG` になり、テストは 1 つも走りません（終了コード 2）。ユーザー名が無いときの `INVALID_CONFIG` のメッセージは次のとおりです。
+
+```text
+credential "alice" has no username; set username or E2E_USER_ALICE_USERNAME
+```
+
+`alice: undefined` の行を消すと、環境変数を設定していても使われません。`credentials.user('alice')` が `AUTH_CREDENTIAL_UNAVAILABLE` で失敗します。config に名前があるアカウントだけが、環境変数から値を受け取ります。
+
+手元で `alice: undefined` に書き換えて試した場合は、章末の演習や以降の章・付録 A を環境変数なしでそのまま実行できるよう、`e2e.config.ts` を第 1 節の設定へ戻しておきます（そのまま残すと `E2E_USER_ALICE_*` を渡さない実行が `INVALID_CONFIG` で失敗します）。
+
 ## 参考ドキュメント
 
 - [Authentication](https://e2e.com/docs/authentication)（公式ドキュメント）: 全部。
 - [test リファレンス](https://e2e.com/docs/reference/test): `test.setup`、`session`、`sessions` の節。
 - [Security](https://e2e.com/docs/security): 「How secrets stay out of the model」「What can still leak」。
 - [Security リファレンス](https://e2e.com/docs/reference/security): 「Secret fills」「Screenshots after a secret fill」「Sessions」。
+- [config リファレンス（credentials）](https://e2e.com/docs/reference/config#credentials): 値を `undefined` にして環境変数から読む書き方。
+- [Environment variables リファレンス](https://e2e.com/docs/reference/environment): `E2E_USER_<NAME>_USERNAME`、`E2E_USER_<NAME>_PASSWORD`、`E2E_SECRET_<NAME>` の名前の作り方。
 - オフライン補足: `npx e2e guide writing-tests` の「Sign-in sessions」。
 
 ## 自分でやってみる
@@ -277,6 +302,7 @@ E2E_USER_ALICE_PASSWORD=wrongpass npx e2e run tests/09-authentication
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
 | `INVALID_CONFIG` でパスワード | 環境変数が未設定か 6 文字未満 | 6 文字以上の値を設定する |
+| `INVALID_CONFIG`: `has no username` | `alice: undefined` なのに `E2E_USER_ALICE_USERNAME` が無い | ユーザー名とパスワードの環境変数を両方設定する |
 | `SESSION_CONTRACT` | `sessions` の宣言と `session.save` が食い違う | 宣言した名前をちょうど 1 回ずつ save する |
 | `session: 'alice'` のテストが `skipped`（`setup-failed`） | setup テストが失敗した | setup の失敗ブロックを先に直す |
 | `COLLECTION_ERROR`: setup が `describe` の中 | `test.setup` はトップレベル限定 | `describe` の外に出す |
@@ -287,6 +313,7 @@ E2E_USER_ALICE_PASSWORD=wrongpass npx e2e run tests/09-authentication
 - サインインは `test.setup` で 1 回行い、`session.save` の前に成功を確認します。
 - 使う側には `{ session: '名前' }` を付けます。ブラウザの cookie / localStorage / IndexedDB が復元されるので、最初に `app.open` します。
 - `credentials.user(name).password` と `secrets.get(name)` はハンドルです。渡せるのは `fill`、エージェントステップの `params`、それを宣言したエンジンオプションの 3 つだけです。
+- `credentials` の値を `undefined` にすると、`E2E_USER_<NAME>_USERNAME` と `E2E_USER_<NAME>_PASSWORD` から読みます。2 つとも設定します。
 - スクリーンショットで隠れるのはパスワード欄だけです。テスト専用の値を使い、秘密の入力は setup に閉じ込めます（保存セッションを共有できないテストは例外です）。
 
 次の[第 10 章: API テスト](/chapters/10-api-testing/)では、組み込みの `request` フィクスチャと値のマッチャーで API を直接検査します。この章で作ったセッションを API 側でも使う方法も扱います。
