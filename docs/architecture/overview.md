@@ -51,7 +51,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 - **ブラウザ内メモ欄・Markdown エクスポート（旧案 `ChapterNotes`）**: ハンズオン読者は手元エディタ／端末で作業するため v1 では見送り。学習者から明確な要望が出た段階で、保存容量・XSS エスケープ・エクスポート仕様と合わせて再検討する。
 - **Content-Security-Policy (CSP) ヘッダー**: Pagefind の WASM（`'wasm-unsafe-eval'` / `worker-src 'self' blob:`）、テーマ FOUC 防止インラインスクリプト、Google Fonts（`fonts.googleapis.com` / `fonts.gstatic.com`）との整合テストが必要なため v1 は `X-Content-Type-Options` / `Referrer-Policy` / `X-Frame-Options` / `Permissions-Policy` に留め、本番運用後に Report-Only から段階導入を検討する。
 - **独自ドメインへの移行**: 将来サブドメインへ移行する際は、Workers Builds の `SITE_URL` 更新、`wrangler.jsonc` への `routes`（`custom_domain: true`）追加、`workers_dev: false`（またはリダイレクト）で対応する。
-- **Part 2（モバイル Expo 第 15〜17 章）の公開**: v1 では `/curriculum/` 末尾に準備中として予告のみ表示し、`@e2e-dev/mobile` の追従と執筆準備が整った段階で追加する。
+- **Part 2（モバイル Expo 第 17〜19 章）の公開**: v1 では `/curriculum/` 末尾に準備中として予告のみ表示し、`@e2e-dev/mobile` の追従と執筆準備が整った段階で追加する。
 
 ## 判断の記録
 

@@ -106,6 +106,12 @@
       "docs/snippets/show-more.jsx",
       "docs/snippets/video.jsx"
     ],
+    "15-services": [
+      "docs/services.mdx",
+      "docs/integrations/emulate.mdx",
+      "docs/reference/config.mdx",
+      "docs/reference/test.mdx"
+    ],
     "a1-appendix-tools-and-settings": [
       "docs/tools.mdx",
       "docs/decision-models.mdx",
@@ -136,12 +142,14 @@
       "docs/reference/errors.mdx",
       "docs/debugging.mdx",
       "docs/executors.mdx",
-      "docs/subscriptions.mdx"
+      "docs/subscriptions.mdx",
+      "docs/services.mdx"
     ],
     "reference": [
       "docs/reference/screen.mdx",
       "docs/reference/expect.mdx",
       "docs/reference/request.mdx",
+      "docs/services.mdx",
       "docs/reference/agent.mdx",
       "docs/reference/cli.mdx",
       "docs/reference/reporters.mdx",

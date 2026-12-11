@@ -5,6 +5,7 @@ import {
   formatChapterListLabel,
   formatModelRequirement,
   getChapterUrl,
+  PART_2_PREVIEW,
 } from '../lib/chapter-utils';
 import { getAllChapters, toChapterMeta } from '../lib/chapters';
 
@@ -22,12 +23,6 @@ const clientChaptersJson = JSON.stringify(
     estimatedMinutes: ch.estimatedMinutes,
   })),
 );
-
-const part2Preview = [
-  { num: '15', title: 'モバイルテスト環境構築（Expo）' },
-  { num: '16', title: 'iOS・Android シミュレータでの操作と検証' },
-  { num: '17', title: 'クロスプラットフォーム構成と CI 実行' },
-];
 ---
 
 <BaseLayout
@@ -150,9 +145,9 @@ const part2Preview = [
         モバイルアプリ向け E2E テスト編は現在準備中です。
       </p>
       <div class="part2-list">
-        {part2Preview.map((item) => (
+        {PART_2_PREVIEW.map((item) => (
           <div class="part2-row">
-            <span class="part2-num tabular-nums">第 {item.num} 章</span>
+            <span class="part2-num tabular-nums">第 {item.chapterNumber} 章</span>
             <span class="part2-title">{item.title}</span>
             <span class="part2-status">準備中</span>
           </div>

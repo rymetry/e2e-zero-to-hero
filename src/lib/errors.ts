@@ -82,6 +82,17 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     chapterLabel: '第 01 章 セットアップと初回実行',
   },
   {
+    code: 'SERVICE_START_FAILED',
+    category: 'setup',
+    symptom:
+      'テストが始まる前に `service "<名前>"` で始まるエラー（`failed to start: <原因>`、`finished without yielding`、`didn\'t yield within <秒数> seconds` など）が表示され、終了コード 3 で止まります。',
+    cause:
+      'service の `start` が例外を投げた、`yield` せずに終わった、非同期ジェネレータではない、または `startupTimeout`（既定 60 秒）以内に `yield` しませんでした。起動済みの service は止められます。',
+    fix: 'メッセージの原因（ポートの衝突など）を直します。起動に時間がかかる依存なら `defineService` の `startupTimeout` を延ばし、`start` に渡る `signal` を起動と待ちの処理に渡します。',
+    chapterSlug: '15-services',
+    chapterLabel: '第 15 章 外部サービス連携（services）',
+  },
+  {
     code: 'AUTH_CREDENTIAL_UNAVAILABLE',
     category: 'setup',
     symptom:
@@ -282,6 +293,17 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     fix: '`--strict-cache` を外し、config が `cache.strict` を設定していればそれも外して、`read-write` モードで再実行し、更新されたキャッシュファイルをコミットします。別の鍵で残った古い記録は、何も再生しないなら削除します。',
     chapterSlug: '07-replay-cache',
     chapterLabel: '第 07 章 リプレイキャッシュ',
+  },
+  {
+    code: 'INVALID_SERVICE_VALUE',
+    category: 'config',
+    symptom:
+      '実行の開始時に、service の名前と値の場所を示すメッセージ（例: `yielded an instance of Inbox at inbox`）とともに終了コード 2 で止まり、テストは 1 件も走りません。',
+    cause:
+      'service が `yield` した値がプレーンなオブジェクトではない、テストへコピーできない値（独自クラスのインスタンスなど）を含む、または `Map` や `Set` の中に関数を含んでいます。データだけを持つクラスのインスタンスは型検査を通るため、実行して初めて分かります。',
+    fix: 'テストが使うデータと関数をプレーンなオブジェクトに入れ直して `yield` します。`this` に頼るメソッドは `() => inbox.sent()` のようにアロー関数で包みます。',
+    chapterSlug: '15-services',
+    chapterLabel: '第 15 章 外部サービス連携（services）',
   },
   {
     code: 'INVALID_LOCATOR',
@@ -593,6 +615,17 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     fix: '出力ディレクトリの権限と空き容量を確認し、書き込み可能なパスを指定します。',
     chapterSlug: '12-ci-and-reporters',
     chapterLabel: '第 12 章 CI とレポーター',
+  },
+  {
+    code: 'SERVICE_STOP_FAILED',
+    category: 'runtime',
+    symptom:
+      'テストは通ったのに、最後に `SERVICE_STOP_FAILED (cleanup)` と、`service "<名前>"` で始まるエラー（`failed to stop: <原因>`、`didn\'t stop within <秒数> seconds` など）が表示され、終了コード 3 で終わります。',
+    cause:
+      'service の `yield` の後の後始末が例外を投げた、2 回目の `yield` をした、または `shutdownTimeout`（既定 10 秒）以内に終わりませんでした。',
+    fix: '後始末の処理のエラーを直します。止めるのに時間がかかる依存なら `defineService` の `shutdownTimeout` を延ばします。',
+    chapterSlug: '15-services',
+    chapterLabel: '第 15 章 外部サービス連携（services）',
   },
 ];
 

@@ -1,13 +1,13 @@
 ---
 chapterNumber: "A"
-order: 15
+order: 17
 part: "appendix"
 title: "プロジェクトツール、設定、runner API、エコシステム"
 summary: "プロジェクトツール（defineTool）、decision model、環境変数、telemetry、e2e/runner API、および @e2e-dev/core・@e2e-dev/desktop・ホステッド環境など発展ドキュメントを整理します。"
 modelRequirement: "partial"
 estimatedMinutes: 35
 prerequisites:
-  - "第 14 章までを終えていること（一部モデルが必要）"
+  - "第 15 章までを終えていること（ローカルの Testing Sandbox を用意しない場合は第 15 章をスキップして第 14 章から進むことが可能。一部モデルが必要）"
 solutionFiles:
   - filename: "reset-tool.e2e.ts"
     lang: "ts"
@@ -19,7 +19,7 @@ solutionFiles:
 
 ## この章で分かること
 
-- 第 01〜14 章で触れなかった機能とエコシステムの補足。
+- 第 01〜15 章で触れなかった機能とエコシステムの補足。
   - **プロジェクトツール**（`defineTool`）: agent が goal の途中で呼べる自前の関数（データ準備やテスト用 API の呼び出し、計算済みスタイルの読み取り）。**手を動かす**
   - **環境変数**: 認証情報の差し替え、キャッシュの置き場、CI モードなど。**手を動かす**
   - **telemetry**: CLI が何を送るか、止め方。**手を動かす**
@@ -29,7 +29,8 @@ solutionFiles:
 
 ## 前提
 
-- [第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)までを終えていること。1 のハンズオン（および 5 で `explore()` を試す場合）でモデルを使います。
+- [第 15 章](/chapters/15-services/)までを終えていること。ローカルの Testing Sandbox を用意せずに進めたい場合は、第 15 章をスキップして[第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)から進むことができます。
+- 第 1 節のハンズオン（および第 5 節で `explore()` を試す場合）でモデルを使います。
 
 ## 一緒にやってみる
 
@@ -304,7 +305,7 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 | **Self-healing** | [Self-healing ガイド](https://e2e.com/docs/self-healing) | UI 変更時にリプレイからライブエージェントへハンドオフし、記録を自動修復する詳細を知りたいとき |
 | **ホステッドブラウザ・端末** | [Hosted browsers and devices](https://e2e.com/docs/integrations) | CI で自前ブラウザや端末を用意せず、Cloudflare Browser Run、Kernel、Notte（`@e2e-dev/notte`）、Expo Simulators（`@e2e-dev/eas`）、Limrun、TestMu AI、BrowserStack、E2B、Revyl（`@e2e-dev/revyl`）を使いたいとき。同じページの Lightpanda、Moli（`@e2e-dev/moli`）、smol は自分のマシンで動かすブラウザ |
 | **メールのテスト**（`agentmail` / `resend`） | [AgentMail](https://e2e.com/docs/integrations/agentmail) / [Resend](https://e2e.com/docs/integrations/resend) | アプリが送ったメールの件名や本文をテストで確かめたいとき。AgentMail はテストごとに受信箱を作ってそこに届いたメールを読み、Resend はアプリが Resend から送ったメールを読む。どちらも API キーが要る |
-| **API エミュレータ**（`emulate`） | [emulate](https://e2e.com/docs/integrations/emulate) | GitHub、Stripe、Resend などの外部 API を、API キーもネットワークも使わないローカルのエミュレータに置き換えたいとき。エミュレータはサービス（`defineService`）として起動し、その URL をアプリに渡す |
+| **API エミュレータ**（`emulate`） | [emulate](https://e2e.com/docs/integrations/emulate) | GitHub、Stripe、Resend などの外部 API を、API キーもネットワークも使わないローカルのエミュレータに置き換えたいとき。エミュレータは service（[第 15 章](/chapters/15-services/)の `defineService`）として起動し、その URL をアプリに渡す |
 | **公式サンプル集** | [Example projects](https://e2e.com/docs/example-projects) | Vite、Next.js、Astro、Angular、Expo、SwiftUI、Compose、Flutter、.NET MAUI のサンプルを `npx e2e init --example with-vite` などで試したいとき |
 | **カスタム Executor** | [Custom executors](https://e2e.com/docs/executors) | agent の「考えて操作する」ループ自体を差し替えたいとき（上級者向け） |
 | **エンジン自作** | [Writing an engine](https://e2e.com/docs/writing-an-engine) | Web / モバイル / デスクトップ以外の独自対象を駆動するエンジンを自作するとき |
@@ -345,6 +346,6 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 - decision model は `executor: decisionExecutor(...)` で設定します。API キーが必要ですが、テストの書き方は変わりません。
 - 環境変数で credentials / secrets を差し替えたり、`E2E_TELEMETRY_DISABLED=1` や `DO_NOT_TRACK=1` で telemetry を止めたりできます。
 - `e2e/runner` の `list()` / `run()` / `explore()` / `openHost()` で、コードから実行・統合できます。
-- ランナーなしの自動操作や 2 セッション同時テストには `@e2e-dev/core`、macOS ネイティブアプリには `@e2e-dev/desktop`、Electron アプリには `@e2e-dev/electron`（実験的）が用意されています。アプリが使うメール API やデータベースなどの依存は、`defineService` で定義して config の `services` に登録します。アプリより先に起動してアプリの後に止まり、テストからは `services` フィクスチャで使えます。
+- ランナーなしの自動操作や 2 セッション同時テストには `@e2e-dev/core`、macOS ネイティブアプリには `@e2e-dev/desktop`、Electron アプリには `@e2e-dev/electron`（実験的）が用意されています。アプリが使うメール API などの依存を `defineService` で起動する方法は、[第 15 章](/chapters/15-services/)で扱いました。
 
-これで e2e Zero to Hero の Part 1 および付録 A のカリキュラムは完了です。あとは自分の実務プロジェクトで `npx e2e init` から始めてみてください。モバイルアプリのテスト（Part 2、第 15〜17 章）は準備中です。
+これで e2e Zero to Hero の Part 1 および付録 A のカリキュラムは完了です。あとは自分の実務プロジェクトで `npx e2e init` から始めてみてください。モバイルアプリのテスト（Part 2、第 17〜19 章）は準備中です。
