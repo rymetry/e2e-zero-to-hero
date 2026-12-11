@@ -20,6 +20,9 @@ solutionFiles:
   - filename: "tests-services/fixtures.ts"
     lang: "ts"
     sourcePath: "15-services/tests-services/fixtures.ts"
+  - filename: "tests-services/email-verification.e2e.ts"
+    lang: "ts"
+    sourcePath: "15-services/tests-services/email-verification.e2e.ts"
   - filename: "tests-services/single-use-code.e2e.ts"
     lang: "ts"
     sourcePath: "15-services/tests-services/single-use-code.e2e.ts"
@@ -36,7 +39,7 @@ solutionFiles:
 
 - [第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)までを終えていること。
 - **Node.js 24.8 以上**。この章ではローカルの Testing Sandbox を起動するためです（Node.js 22 では起動できません）。
-- `my-e2e-hands-on/` の隣のディレクトリに clone した Testing Sandbox。準備は 1 で行います。
+- `my-e2e-hands-on/` の隣のディレクトリに clone した Testing Sandbox。準備は第 1 節で行います。
 - モデルは不要です。
 
 公開練習用アプリはメール API につながっていないため、この章だけはローカルの Testing Sandbox で実習します。
@@ -74,7 +77,7 @@ my-e2e-hands-on/
 
 ### 3. メール API の代わりを service として定義する
 
-**service** は、アプリが必要とする依存（メール API、OAuth プロバイダー、データベースなど）を起動する仕組みです。e2e は実行の始めにアプリより先に service を起動し、アプリを止めた後で service を止めます。`services/email.ts` を作ります。
+**service** は、アプリが必要とする依存（メール API、OAuth プロバイダ、データベースなど）を起動する仕組みです。e2e は実行の始めにアプリより先に service を起動し、アプリを止めた後で service を止めます。`services/email.ts` を作ります。
 
 ```ts
 // services/email.ts
@@ -139,7 +142,7 @@ export const email = defineService({
 
 - `defineService` の `start` は非同期ジェネレータ（`async *start`）です。`yield` の前で依存を起動し、`yield` でテストと config に渡す値を返し、`yield` の後ろに後始末を書きます。後始末は service が要らなくなったとき、つまりアプリのプロセスを止めた後に走ります。
 - `start` に渡る `signal` は、Ctrl+C で起動が取り消されたときや、起動・停止が制限時間（`startupTimeout` 既定 60 秒、`shutdownTimeout` 既定 10 秒）を超えたときに中断されます。`listen` と `once` に渡しておくと、待ち続けずに止まります。
-- `port: 0` で空いているポートを OS に選ばせ、実際のポートを `url` として yield します。
+- `port: 0` で空いているポートを OS に選ばせ、実際のポートを `url` として `yield` します。
 - service のインスタンスは実行に 1 つだけで、すべてのワーカーが同じ受信箱を共有します。ほかのテストに届いたメールも見えるので、`createInbox()` でテストごとに一意のアドレス（`randomUUID()`）を払い出し、`received` と `waitForEmail` はその宛先のメールだけを返します。`afterEach` で全メールを消すようなリセットは、同時に走っているほかのワーカーのテストのデータまで消してしまいます。
 - 届く本文の形（`to`、`subject`、`code`、`text`）は、Testing Sandbox のバックエンドが送る JSON に合わせています。
 
@@ -183,8 +186,8 @@ export default defineConfig({
 - `services: { email }` で service を登録します。複数あるときはキーの順に起動し、逆の順に止めます。
 - `app.url` の `http://127.0.0.1:0` は、実行ごとに空いているポートを選ばせる指定です。選ばれたポートが `args` の `{port}` に入り、Testing Sandbox の preview がそのポートで起動します。3000 番で開発サーバーが動いていても、別のポートに専用のプロセスを起動します。
 - `reuseExisting` は書きません。`reuseExisting` はすでに動いているアプリを使う設定で、動いているプロセスには今回起動した受信サービスの URL が渡らないためです。ポート `0` の `app.url` とは組み合わせられず、書くと `INVALID_CONFIG` になります。`reuseExisting` を付けずにポートを 3000 番に固定すると、動いている開発サーバーに当たって `APP_ALREADY_RUNNING` で止まります。
-- `env` には関数を渡せます。service が起動した後、アプリのコマンドを起動する前に実行ごとに 1 回呼ばれ、引数の `services` から yield された値を読めます。ここでは受信サービスの URL を `EMAIL_API_URL` として Testing Sandbox に渡しています。アプリのプロセスが受け継ぐ環境変数は `PATH` や `HOME` などに限られるので、アプリが使う値はここで明示します。
-- `DISABLE_WORKER_INSPECTOR: '1'` は、Testing Sandbox の Worker がデバッガー用のポートを開かないようにする変数です。同時に動いている開発サーバーとポートを取り合わずに済みます。
+- `env` には関数を渡せます。service が起動した後、アプリのコマンドを起動する前に実行ごとに 1 回呼ばれ、引数の `services` から `yield` された値を読めます。ここでは受信サービスの URL を `EMAIL_API_URL` として Testing Sandbox に渡しています。アプリのプロセスが受け継ぐ環境変数は `PATH` や `HOME` などに限られるので、アプリが使う値はここで明示します。
+- `DISABLE_WORKER_INSPECTOR: '1'` は、Testing Sandbox を動かす Cloudflare Workers のローカル実行環境がデバッガー用のポートを開かないようにする変数です。同時に動いている開発サーバーとポートを取り合わずに済みます。
 - 環境セットアップから使っている `defineConfig` のおかげで、`env` の `services.email.url` に型が付きます（`satisfies E2EConfig` では付きません）。
 - `cwd` は Testing Sandbox のディレクトリです。別の場所に clone したときは、環境セットアップと同じ `APP_DIR` で指定します。
 - `log` には preview の出力が書かれます。起動に失敗すると、e2e がこのログの該当部分を引用して表示します。
@@ -201,7 +204,7 @@ import type config from '../e2e.services.config.ts';
 export const test = base.extend<{}, {}, typeof config>({});
 ```
 
-`test.extend` の 3 つ目の型引数に config の型を渡すと、`services` フィクスチャが config の `services` から型付けされます。1 つ目と 2 つ目はテストとワーカーのフィクスチャの型で、ここでは何も足さないので `{}` にしています。
+`test.extend` の 3 つ目の型引数に config の型を渡すと、`services` フィクスチャが config の `services` から型付けされます。1 つ目はテストスコープのフィクスチャ、2 つ目は worker フィクスチャの型で、ここでは何も足さないので `{}` にしています。
 
 この `test` を使って、`tests-services/email-verification.e2e.ts` を作ります。
 
@@ -268,13 +271,13 @@ npx e2e run --config e2e.services.config.ts
 
 ### 7. service が渡せる値
 
-yield した値は、[`v8.serialize`](https://nodejs.org/api/v8.html#v8serializevalue) でコピーされてテストへ渡ります。コピーできるのは次の値です。
+トップレベルで `yield` する値は、**プレーンなオブジェクト**に限られます。その中のデータは [`v8.serialize`](https://nodejs.org/api/v8.html#v8serializevalue) でコピーされてテストへ渡り、関数はランナーのプロセスで元の関数を呼ぶ非同期関数に置き換わります。オブジェクトの中に入れられるのは次の値です。
 
 - プレーンなオブジェクト、配列、`Map`、`Set`（何段でも入れ子にできます）
 - 文字列、数値、真偽値、bigint、`null`、`undefined`、`Date`、正規表現、組み込みのエラー（`TypeError` など）、`ArrayBuffer`、型付き配列（`Buffer` など）
 - 関数（プレーンなオブジェクトや配列の中なら何段でも置けますが、`Map` や `Set` の中には置けません）
 
-ほかの値は拒否されます。`URL` や `Promise` など多くは型エラーになりますが、データだけを持つクラスのインスタンスは型検査を通り、実行の開始時に `INVALID_SERVICE_VALUE` で止まります。
+トップレベルにプレーンなオブジェクト以外を `yield` した場合や、これら以外の値を中に入れた場合は拒否されます。`URL` や `Promise` など多くは型エラーになりますが、データだけを持つクラスのインスタンスは型検査を通り、実行の開始時に `INVALID_SERVICE_VALUE` で止まります。
 
 ```ts
 // 失敗する例: クラスのインスタンスを yield する
@@ -297,25 +300,25 @@ service "classValue" yielded an instance of Inbox at inbox, which loses its clas
 
 テストが使うデータと関数は、`createInbox` が返す `{ address }` のようにプレーンなオブジェクトへ入れ直します。このほかに次の 2 点があります。
 
-- yield した関数は、`this` が `undefined` の状態で呼ばれます。`this` に頼るメソッドは `sent: () => inbox.sent()` のようにアロー関数で包みます。
-- テストから service の関数へ渡す引数と戻り値も上の値に限られ、関数は含められません。
+- `yield` した関数は、`this` が `undefined` の状態で呼ばれます。`this` に頼るメソッドは `sent: () => inbox.sent()` のようにアロー関数で包みます。
+- テストから service の関数へ渡す引数と戻り値も、上のうちデータの型に限られ、関数は含められません。
 
 ## 参考ドキュメント
 
 - [Services](https://e2e.com/docs/services)（公式ドキュメント）: 全部。
-- [config リファレンス: services](https://e2e.com/docs/reference/config#services): 起動と停止の順序、`startupTimeout` と `shutdownTimeout`、エラー一覧。
-- [config リファレンス: command](https://e2e.com/docs/reference/config#command): `env` 関数、`cwd`、`log`、`reuseExisting`。
-- [config リファレンス: Free ports](https://e2e.com/docs/reference/config#free-ports): ポート `0` の `app.url`。
-- [test リファレンス: services](https://e2e.com/docs/reference/test#services): `services` フィクスチャ。
+- [config リファレンス（services）](https://e2e.com/docs/reference/config#services): 起動と停止の順序、`startupTimeout` と `shutdownTimeout`、エラー一覧。
+- [config リファレンス（command）](https://e2e.com/docs/reference/config#command): `env` 関数、`cwd`、`log`、`reuseExisting`。
+- [config リファレンス（Free ports）](https://e2e.com/docs/reference/config#free-ports): ポート `0` の `app.url`。
+- [test リファレンス（services）](https://e2e.com/docs/reference/test#services): `services` フィクスチャ。
 
 ## 自分でやってみる
 
 `tests-services/single-use-code.e2e.ts` を作り、次を確かめるテストを書いてください。検証フォームは、その時点の Email 欄の値と Verification code 欄の値を組にして送ります。
 
 1. `createInbox()` で宛先を 2 つ払い出し、1 つ目の宛先へコードを送ります。
-2. Email 欄を 2 つ目の宛先に変え、届いたコードで検証すると `Invalid verification code` になることを確かめます。
+2. Email 欄を 2 つ目の宛先に変え、届いたコードで検証すると `Invalid verification code` になることを確かめます（失敗時のメッセージは `alert` ロール、`role="alert"` で表示されます）。
 3. Email 欄を 1 つ目の宛先に戻して検証すると、`Verified <1 つ目の宛先>` になることを確かめます。
-4. 同じコードでもう一度検証すると、また `Invalid verification code` になることを確かめます（コードは 1 回しか使えません）。
+4. 1 回目の検証に成功すると Verification code 欄が空になるため、同じ確認コードを入力し直してからもう一度検証し、また `Invalid verification code` になることを確かめます（空欄のまま押しても同じエラーになり、1 回しか使えないことの検証になりません）。
 5. `received` で数え、1 つ目の宛先には 1 通だけ届き、2 つ目の宛先には 1 通も届いていないことを確かめます。
 
 書けたら `npx e2e run --config e2e.services.config.ts` で 2 本とも通します。
@@ -325,7 +328,7 @@ service "classValue" yielded an instance of Inbox at inbox, which loses its clas
       Tests  2 passed (2)
 ```
 
-詰まったらページ下部の「解答例を見る」を確認してください。解答例には、この章で作った config、service、フィクスチャも入っています。
+詰まったらページ下部の「解答例を見る」を確認してください。解答例には、この章で作った config、service、フィクスチャ、本文のテストも入っています。
 
 ## よくある失敗
 
@@ -336,8 +339,8 @@ service "classValue" yielded an instance of Inbox at inbox, which loses its clas
 | `APP_UNREACHABLE`。実行結果に `ENOENT … .wrangler/deploy/config.json`（ビルドした後に `dist/` だけ消した場合は `Could not read file: …/dist/worker/wrangler.json`） | Testing Sandbox をビルドしていない | `npm --prefix ../testing-sandbox run build` を実行する |
 | `INVALID_CONFIG`（`reuseExisting cannot find an app already running on a free port`） | ポート `0` の `app.url` に `reuseExisting` を足した | `reuseExisting` を外す |
 | `APP_ALREADY_RUNNING` | `app.url` のポートを、開発サーバーが動いている 3000 番に固定した | ポート `0` の `app.url` に戻す |
-| `INVALID_SERVICE_VALUE` | yield した値にクラスのインスタンスや、`Map` / `Set` の中の関数がある | データと関数をプレーンなオブジェクトに入れ直す |
-| `SERVICE_START_FAILED` | `start` が yield の前に例外を投げた、yield せずに終わった、または `startupTimeout` 内に yield しなかった | メッセージの原因（ポートの衝突など）を直す。起動が遅い依存なら `startupTimeout` を延ばす |
+| `INVALID_SERVICE_VALUE` | `yield` した値がプレーンなオブジェクトでない、クラスのインスタンスを含む、または `Map` / `Set` の中に関数がある | プレーンなオブジェクトを `yield` し、中のデータと関数もプレーンなオブジェクトに入れ直す |
+| `SERVICE_START_FAILED` | `start` が `yield` の前に例外を投げた、`yield` せずに終わった、または `startupTimeout` 内に `yield` しなかった | メッセージの原因（ポートの衝突など）を直す。起動が遅い依存なら `startupTimeout` を延ばす |
 | テストは通ったのに `SERVICE_STOP_FAILED (cleanup)` で終了コード 3 | `yield` の後の後始末が例外を投げた、または `shutdownTimeout` 内に終わらなかった | 後始末のエラーを直す。止めるのに時間がかかる依存なら `shutdownTimeout` を延ばす |
 | ほかのテストのメールを読んでしまう | service は全ワーカーで共有されるのに、宛先を固定した | `createInbox()` でテストごとに一意の宛先を払い出す |
 | エディタで `Property 'address' does not exist on type 'Promise<…>'`。実行すると `locator.fill: value: expected string, got undefined` | service の関数を `await` せずに呼んだ | `await services.email.createInbox()` のように `await` する |
@@ -347,8 +350,8 @@ service "classValue" yielded an instance of Inbox at inbox, which loses its clas
 
 - アプリのバックエンドが呼ぶ外部の API は、`defineService` の非同期ジェネレータで実行ごとに起動します。`yield` の前で起動し、`yield` で値を渡し、後ろで止めます。`signal` は起動と待ちの処理に渡します。
 - config の `services` に登録し、`app.command.env` の関数で URL をアプリに渡します。ポート `0` の `app.url` で実行ごとに専用のアプリを起動し、`reuseExisting` は使いません。
-- テストでは `base.extend<{}, {}, typeof config>` で `services` に型を付け、yield した関数を `await` して呼びます。service は全ワーカーで共有されるので、テストごとに一意の宛先を使います。
-- yield できるのは `v8.serialize` でコピーできる値と、プレーンなオブジェクトや配列の中の関数です。
+- テストでは `base.extend<{}, {}, typeof config>` で `services` に型を付け、`yield` した関数を `await` して呼びます。service は全ワーカーで共有されるので、テストごとに一意の宛先を使います。
+- `yield` できるのはプレーンなオブジェクトです。中のデータは `v8.serialize` でコピーされ、プレーンなオブジェクトや配列の中の関数はランナー側で動く非同期関数としてテストから呼べます。
 - `browser.route` はブラウザが送るリクエストに答え、service はバックエンドが送る先を用意します。
 - ローカルの依存が要るテストは専用の config とディレクトリに分け、公開練習用アプリ向けの実行や CI と混ぜません。
 
