@@ -55,7 +55,7 @@ npx e2e --version     # 0.26.1
 
 - `e2e`: ランナー本体です。CLI、`expect`、`test` などを持ちます。
 - `@e2e-dev/web`: ブラウザを動かすエンジンです（Playwright を内蔵）。
-- `@e2e-dev/core`: エンジンが土台として必要とするパッケージで、`init` が一緒に入れます。この教材のテストから直接 import することはありません（使い道は[付録 A](/chapters/a1-appendix-tools-and-settings/) で紹介します）。
+- `@e2e-dev/core`: エンジンが土台として必要とするパッケージで、`init` が一緒に入れます。第 15 章まではテストから直接 import しませんが、[第 16 章](/chapters/16-core-and-multi-session/)ではテスト内で 2 つ目のブラウザセッションを開いたり、ランナーなしの単体自動化スクリプトを動かしたりするときに直接使います。
 
 なお、既存アプリへ新しく e2e を導入するときは `npx e2e init` を使います。対話ウィザードでは次の項目を選べます。
 

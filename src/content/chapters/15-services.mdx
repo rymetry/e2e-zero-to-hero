@@ -42,7 +42,7 @@ solutionFiles:
 - `my-e2e-hands-on/` の隣のディレクトリに clone した Testing Sandbox。準備は第 1 節で行います。
 - モデルは不要です。
 
-公開練習用アプリはメール API につながっていないため、この章だけはローカルの Testing Sandbox で実習します。Node.js 22 の環境などでローカルの Testing Sandbox を用意しない場合は、この章を読むだけにして[付録 A](/chapters/a1-appendix-tools-and-settings/)へ進むこともできます。
+公開練習用アプリはメール API につながっていないため、この章だけはローカルの Testing Sandbox で実習します。Node.js 22 の環境などでローカルの Testing Sandbox を用意しない場合は、この章を読むだけにして[第 16 章](/chapters/16-core-and-multi-session/)へ進むこともできます。
 
 ## 一緒にやってみる
 
@@ -423,4 +423,4 @@ export const resend = defineService({
 - `browser.route` はブラウザが送るリクエストに答え、service はバックエンドが送る先を用意します。
 - この教材ではローカルの依存が要るテストを専用の config とディレクトリに分けましたが、アプリと同じリポジトリにテストを置く実務では、CI も含めて既定の `e2e.config.ts` にまとめられます。
 
-次の[付録 A: プロジェクトツール、設定、runner API、エコシステム](/chapters/a1-appendix-tools-and-settings/)では、agent に自前の関数を持たせるプロジェクトツール、環境変数、telemetry、runner API など、ここまでで触れなかった機能とエコシステムを補います。
+次の[第 16 章: マルチセッションと単体自動化（@e2e-dev/core）](/chapters/16-core-and-multi-session/)では、公開練習用アプリの共有ルームを使い、テスト内で 2 つ目の独立したブラウザセッション（`launch`）を開いてチャットや承認ハンドオフを検証する方法と、テストランナーなしで動かす単体自動化スクリプトを学びます。

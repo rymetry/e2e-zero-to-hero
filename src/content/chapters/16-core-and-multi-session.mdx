@@ -1,0 +1,507 @@
+---
+chapterNumber: "16"
+order: 16
+part: "part-1"
+title: "マルチセッションと単体自動化（@e2e-dev/core）"
+summary: "@e2e-dev/core の launch と @e2e-dev/web/engine の web を使い、テスト内で 2 つ目の独立したブラウザセッションを開いて共有ルームのやり取りと承認ハンドオフを検証する方法と、テストランナーなしで動かす単体自動化スクリプト（SessionState の暗号化保存・復元、isE2EError、createAgent とリプレイキャッシュ）を学びます。"
+modelRequirement: "optional"
+estimatedMinutes: 35
+prerequisites:
+  - "第 14 章までを終えていること（ローカルの Testing Sandbox を用意しない場合は第 15 章の実習をスキップして進むことが可能）"
+  - "Node.js 24.8 以上（または 22.22.3 以上。await using の別例は Node.js 24.8 以上、createAgent の任意演習はモデルが必要）"
+solutionFiles:
+  - filename: "tests/16-core-and-multi-session/shared-room.e2e.ts"
+    lang: "ts"
+    sourcePath: "16-core-and-multi-session/shared-room.e2e.ts"
+  - filename: "scripts/session-state.ts"
+    lang: "ts"
+    sourcePath: "16-core-and-multi-session/session-state.ts"
+  - filename: "scripts/using-cleanup.ts"
+    lang: "ts"
+    sourcePath: "16-core-and-multi-session/using-cleanup.ts"
+---
+
+## この章で分かること
+
+- `@e2e-dev/core` を使う 2 つの場面（テスト内で 2 つ目の独立したセッションを開く場面と、テストランナーなしで単体の自動化スクリプトを動かす場面）。
+- 公開練習用アプリの `/practice/collab` で、`launch` と `web()`（`@e2e-dev/web/engine`）により 2 セッション間のチャット同期と承認ハンドオフを検証するテスト。
+- テストレポートと `trace.md` で、第 2 セッションのステップが `launch-1` にまとまる仕組み。
+- テストランナーなしの単体実行で、`SessionState` を 32 バイト鍵で暗号化保存・復元し、`isE2EError` でエラーコードを判定する手順（Node.js 22.22.3 以降と 24.8 以上で共通に動く `try / finally` と、24.8 以上向けの `await using` 別例）。
+- 単体セッションへ `createAgent`（`@e2e-dev/core/agent`）とリプレイキャッシュ（`cacheKey`）を組み合わせる手順（モデル任意）。
+
+## 前提
+
+- [第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)までを終えていること（ローカルの Testing Sandbox を用意しない場合は、[第 15 章](/chapters/15-services/)を読むだけにしてこの章の実習へ進めます）。
+- **Node.js 24.8 以上**（または **22.22.3 以上**）。この章は公開練習用アプリ（`https://testing-sandbox.rymetry.workers.dev/`）に対してそのまま実行できます。第 5 節の `await using` の別例だけは Node.js 24.8 以上が必要です。
+- 決定論的な協調テスト（第 2〜3 節）と単体スクリプト（第 4〜5 節）にモデルは不要です。第 6 節と章末の任意課題（`createAgent`）を試す場合のみモデルを使います。
+
+## 一緒にやってみる
+
+### 1. `@e2e-dev/core` を直接導入し、読み込み先を確かめる
+
+これまでの章では、テストランナー `e2e` の中で 1 つのブラウザセッション（`app`・`screen`・`browser` フィクスチャ）を操作してきました。`@e2e-dev/core` は、`e2e` の土台にあるブラウザ・端末駆動の API をそのまま素のコードから呼び出せるパッケージです。
+
+| やりたいこと | 使うもの |
+| --- | --- |
+| テストを書いてローカルや CI で実行し、レポートを残す | `e2e`（第 01〜15 章） |
+| コーディングエージェントに実行中の画面を操作させる | MCP サーバー（[第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)） |
+| テストの中で 2 つ目の独立したブラウザや端末を開く | `@e2e-dev/core`（この章の第 2〜3 節） |
+| テストランナーなしでスクリプト・ボット・データ投入などを動かす | `@e2e-dev/core`（この章の第 4〜6 節） |
+
+テストコードやスクリプトから `@e2e-dev/core` を直接 import するため、`my-e2e-hands-on/` に `@e2e-dev/core@0.26.1` が直接の依存として入っている状態にします（[環境セットアップ](/chapters/setup/)で 3 パッケージを固定済みの場合も同じコマンドで確認・揃えられます）。
+
+```bash title="ターミナル"
+npm install --save-dev --save-exact @e2e-dev/core@0.26.1 @e2e-dev/web@0.17.2
+```
+
+テストランナーを一切入れない別の単体プロジェクトで始める場合は、`e2e` を入れずに `@e2e-dev/core@0.26.1` と `@e2e-dev/web@0.17.2` だけを導入します（`package.json` に `"type": "module"` を入れておくと、`.ts` ファイルでそのまま ESM の `import` とトップレベル `await` が書けます）。
+
+この章で使う読み込み先は 3 つに分かれます。
+
+| 読み込むもの | 読み込み先 | 役割 |
+| --- | --- | --- |
+| `launch`、`SessionState`、`isE2EError` | `@e2e-dev/core` | ホストの起動、状態の暗号化保存・復元、エラー判定 |
+| `web` | `@e2e-dev/web/engine` | ブラウザエンジンのファクトリ |
+| `createAgent`、`defineTool` | `@e2e-dev/core/agent` | 単体セッションへ AI エージェントを載せる（第 6 節） |
+
+エンジンは必ず **`/engine` サブパス**（`@e2e-dev/web/engine`）から読み込みます。ルートの `@e2e-dev/web` はテストランナー用の `test` や `describe` を合わせて公開しており、`e2e` が入っていない単体プロジェクトでそれらを呼ぶと `RUNNER_NOT_INSTALLED` で失敗するためです。
+
+### 2. テスト内で 2 つ目のセッションを開いて共有ルームを検証する
+
+Testing Sandbox の `/practice/collab`（サイドバーの **Shared room**）は、Room ID ごとにチャットと承認ハンドオフを共有する画面です。次の仕様を持っています。
+
+- `Room setup` 領域の `Generate room` ボタンで、テストごとに一意の Room ID を作れます。URL に `?room=<Room ID>` を付けて開くと `Room ID` 入力欄へ自動で入ります。
+- 参加中は 1 秒ごとに自動ポーリングされ、別セッションが `Room chat` 領域へ投稿したメッセージがリロードなしで `Messages` リストへ反映されます。
+- `Approval handoff` 領域では、申請したセッションの `sid` をサーバー側で記録しています。同じセッションの中で `Display name` を別の名前に書き換えて `Approve request` を押しても、`Approver must be a different session` で拒否され、`Pending approval from <申請者>` のまま変わりません。別のブラウザセッションから承認して初めて `Approved by <承認者>` に進みます。
+
+この仕様を確かめるには、テスト本体のセッション（Alice）に加えて、別の `sid` を持つ第 2 のブラウザセッション（Bob）を同時に開く必要があります。`tests/16-core-and-multi-session/shared-room.e2e.ts` を作ります。
+
+```ts title="tests/16-core-and-multi-session/shared-room.e2e.ts"
+import { launch } from '@e2e-dev/core';
+import { test } from '@e2e-dev/web';
+import { web } from '@e2e-dev/web/engine';
+import { expect } from 'e2e';
+
+test('exchanges messages and completes approval across two independent sessions', async ({ app, screen }) => {
+  await app.open('/practice/collab');
+  await expect(screen.getByRole('heading', 'Shared room', { level: 1 })).toBeVisible();
+
+  const setup = screen.getByRole('region', 'Room setup');
+  await setup.getByRole('button', 'Generate room').tap();
+  const roomId = await setup.getByRole('textbox', 'Room ID').inputValue();
+  expect(roomId).toMatch(/^[A-Za-z0-9_-]{4,64}$/);
+
+  await setup.getByRole('textbox', 'Display name').fill('Alice');
+  await setup.getByRole('button', 'Join room').tap();
+
+  const aliceApproval = screen.getByRole('region', 'Approval handoff');
+  const aliceChat = screen.getByRole('region', 'Room chat');
+  await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('No request yet');
+
+  // Node.js 22.22.3 と 24.8 以上の両方でそのまま動くよう try / finally で後始末する
+  const host = await launch(web(), { app: { url: app.baseUrl } });
+  try {
+    const peer = await host.newSession();
+    await peer.app.open(`/practice/collab?room=${encodeURIComponent(roomId)}`);
+
+    const peerSetup = peer.screen.getByRole('region', 'Room setup');
+    await expect(peerSetup.getByRole('textbox', 'Room ID')).toHaveValue(roomId);
+    await peerSetup.getByRole('textbox', 'Display name').fill('Bob');
+    await peerSetup.getByRole('button', 'Join room').tap();
+
+    const peerApproval = peer.screen.getByRole('region', 'Approval handoff');
+    const peerChat = peer.screen.getByRole('region', 'Room chat');
+    await expect(peerApproval.getByRole('status', 'Approval status')).toHaveText('No request yet');
+
+    await aliceChat.getByRole('textbox', 'Message').fill('Hello from Alice');
+    await aliceChat.getByRole('button', 'Send message').tap();
+    await expect(aliceChat.getByRole('textbox', 'Message')).toHaveValue('');
+    await expect(peerChat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText([
+      'Alice: Hello from Alice',
+    ]);
+
+    await peerChat.getByRole('textbox', 'Message').fill('Ready to review');
+    await peerChat.getByRole('button', 'Send message').tap();
+    await expect(aliceChat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText([
+      'Alice: Hello from Alice',
+      'Bob: Ready to review',
+    ]);
+
+    await aliceApproval.getByRole('button', 'Request approval').tap();
+    await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Alice');
+    await expect(peerApproval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Alice');
+
+    // 同じセッション内で表示名を変えて承認を押しても、サーバー側の sid 判定で拒否される
+    await setup.getByRole('textbox', 'Display name').fill('Bob');
+    await aliceApproval.getByRole('button', 'Approve request').tap();
+    await expect(screen.getByRole('alert')).toHaveText('Approver must be a different session');
+    await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Alice');
+
+    await peerApproval.getByRole('button', 'Approve request').tap();
+    await expect(peerApproval.getByRole('status', 'Approval status')).toHaveText('Approved by Bob');
+    await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('Approved by Bob');
+  } finally {
+    await host.close();
+  }
+});
+```
+
+公開練習用アプリに向けた既定の `e2e.config.ts` のまま実行します。モデルの設定は不要です。
+
+```bash title="ターミナル"
+npx e2e run tests/16-core-and-multi-session
+```
+
+```text title="期待される出力"
+ RUN  e2e v0.26.1 /path/to/my-e2e-hands-on
+      run 01a2... · targets: web
+
+ ✓ |web| tests/16-core-and-multi-session/shared-room.e2e.ts (1 test) 4.12s
+   ✓ exchanges messages and completes approval across two independent sessions 4.12s
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+```
+
+**観察ポイント**
+
+- `launch(web(), { app: { url: app.baseUrl } })` のように、接続先には `e2e.config.ts` が解決した `app.baseUrl` を渡します。公開 URL、`APP_URL`、ローカル起動のどれに切り替えても、テストコードを書き換えずに同じ対象へつながります。
+- `Generate room` で毎回一意の Room ID を作っているため、同じ公開練習用アプリ上で複数のテストを同時に走らせても会話や承認状態が混ざりません。
+- `launch` の第 1 引数には毎回新しい `web()` を渡します。同じエンジンインスタンスを 2 回 `launch` に渡したり、1 つの `host` で前のセッションを閉じないままもう一度 `host.newSession()` を呼んだりすると `WORKER_PROTOCOL` で失敗します。
+- `launch(web(), ...)` はローカルの既定ブラウザを独立したコンテキストで起動します。`e2e.config.ts` の `targets` に書いたホステッドブラウザのプロバイダやビューポートなどの設定は引き継がないため、第 2 セッションにも必要なオプションがあれば `web(...)` 側へ明示します。
+- `launch()`、`host.newSession()`、`peer` 上の操作はすべて `await` します。完了を待たずにテスト本体を抜けると `STEP_NOT_AWAITED` で失敗します。
+- `expect(peerChat.getByRole(...)).toHaveText(...)` のように、第 2 セッションの `peer.screen` から作ったロケータも、そのまま `e2e` の `expect` で自動リトライ検証できます。
+
+### 3. レポートと `trace.md` で `launch-1` を確認する
+
+テスト内で `launch()` と `host.newSession()` を使って開いた第 2 セッションの操作は、テスト自身のステップ記録へ自動で統合されます。`trace.md` を開いて `launch-1` を確かめます。
+
+```bash title="ターミナル"
+cat .e2e/results/shared-room-exchanges-messages-and-completes-*/trace.md
+```
+
+```markdown title="trace.md（抜粋）"
+## Steps
+
+1. ✓ `app.open` `/practice/collab` (375ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:8`
+...
+7. ✓ launch-1 › `app.open` `/practice/collab?room=room-9e1a78e7` (289ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:27`
+8. ✓ launch-1 › `expect.toHaveValue` `getByRole("region", name: "Room setup") >> getByRole("textbox", name: "Room ID")` (617ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:30`
+9. ✓ launch-1 › `locator.fill` `getByRole("region", name: "Room setup") >> getByRole("textbox", name: "Display name")` (42ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:31`
+10. ✓ launch-1 › `locator.tap` `getByRole("region", name: "Room setup") >> getByRole("button", name: "Join room")` (49ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:32`
+```
+
+実際の `trace.md` では所要時間とファイル名の区切りが `-` ではなく長いダッシュで出力されます。第 2 セッションの操作だけでなく、`peer.screen` に対する `expect`（ステップ 8）も `launch-1` にまとまります。`.e2e/report.json` 側でも、第 2 セッションの各ステップに `actor: "launch-1"` が入っていることを確かめられます。
+
+```bash title="ターミナル"
+node -e "const r = require('./.e2e/report.json').run; const steps = r.results[0].attempts[0].steps.filter((s) => s.actor); console.log(steps.length, steps.slice(0, 3).map((s) => [s.actor, s.api]))"
+```
+
+```text title="期待される出力"
+11 [ [ 'launch-1', 'app.open' ], [ 'launch-1', 'expect.toHaveValue' ], [ 'launch-1', 'locator.fill' ] ]
+```
+
+テスト内で開いたセッションについて、レポートと後始末は次のように扱われます。
+
+| 項目 | テスト実行時の挙動 |
+| --- | --- |
+| ステップ | 開いた順に `launch-1`、`launch-2` の名前でテストのステップ一覧へ記録 |
+| モデル使用量 | 第 2 セッション上で `createAgent` を使った場合、トークンと回数もテストへ合算 |
+| 動画 | テストの動画録画が有効なら `video/launch-1.webm` として並べて保存（テスト内で開いたセッションのみ対象。録画中にそのセッションで `app.startRecording()` を呼ぶと `UNSUPPORTED_CAPABILITY`） |
+| 秘密情報 | `e2e.config.ts` と `launch({ secrets })` の秘密情報を双方で伏せ字処理 |
+| 自動クローズ | テスト内で開いて閉じ忘れたホスト・セッションはテスト終了時に自動で閉じる（`beforeAll` や worker フィクスチャで開いたものは閉じず、動画も録画しない） |
+
+### 4. テストランナーなしで単体スクリプトを実行する（`SessionState` と `isE2EError`）
+
+ここからは `e2e` テストランナーを使わず、`node` から直接 `@e2e-dev/core` を動かします。テストデータ投入、定期チェック、管理画面の自動操作のように「テストファイルやレポートは要らないが、`screen` や `app` の操作はそのまま使いたい」場面で使います。
+
+テストの中との違いは次の 4 点です。
+
+- 単体スクリプトには `expect` がありません（`expect` はテストランナー側の機能です）。代わりに `await locator.waitFor()` で要素の出現を待ち、`textContent()`・`inputValue()`・`isVisible()` で値を読んで通常の条件分岐や `node:assert/strict` で確認します。
+- 操作・待機・読み取りの既定タイムアウトは **30 秒**、`app.open()`・`app.restart()`・`app.clearState()` は **120 秒**です。`launch(web(), { timeout: 5_000 })` や `session.setDefaultTimeout(1_500)` で短く変えられます。
+- [第 09 章](/chapters/09-authentication/)の `session.save('alice')` はテストランナー専用の名前付きセッションです。`@e2e-dev/core` では `await session.saveState()` でブラウザの cookie とストレージをメモリ上の `SessionState` に取り込み、`await state.export({ key })` で **32 バイト鍵（AES-256-GCM）による暗号化バイト列**へ変換してファイルへ保存します（平文のエクスポートはありません）。復元は `await SessionState.import(bytes, { key })` と `host.newSession({ state })` で行います。
+- モジュール境界をまたぐと `instanceof` が偽になる場合があるため、例外の判定には `@e2e-dev/core` の `isE2EError(error)` を使い、`error.code` で分岐します。
+
+また、`SessionState` には次の 2 つの制約があります。
+
+- `SessionState.import` に別の 32 バイト鍵や改ざんされたバイト列を渡すと `SESSION_INVALID`、鍵が 32 バイトでない場合は `INVALID_ARGUMENT`、有効期限切れは `SESSION_EXPIRED` になります。
+- 保存時と同じエンジン・プラットフォーム・アプリのホストでのみ復元できます。異なるエンジンや別アプリへ渡すと `SESSION_MISMATCH` になります。
+
+単体スクリプトでパスワードなどの秘密情報を扱うときは、`launch` に `secrets`（各 6 文字以上。6 文字未満は `INVALID_CONFIG`）を渡し、`host.secret('<名前>')` で入力欄へ渡します。値はエラーメッセージや `screen.tree()`、エージェントの観察から伏せ字になり、`state.export({ key })` の暗号文にも暗号化された状態で保持されます（未登録の名前を `host.secret()` へ渡すと `SECRET_UNAVAILABLE` になります）。
+
+Node.js 22 系の 22.22.3 以降と Node.js 24.8 以上のどちらでも直接実行できるよう、`try / finally` と `await host.close()` で後始末する `scripts/session-state.ts` を作ります（`host.close()` は開いているセッションもまとめて閉じます）。
+
+```ts title="scripts/session-state.ts"
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { isE2EError, launch, SessionState } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+const appUrl = process.env.APP_URL ?? 'https://testing-sandbox.rymetry.workers.dev/';
+const key = randomBytes(32);
+const tempDir = await mkdtemp(path.join(os.tmpdir(), 'e2e-core-state-'));
+const stateFile = path.join(tempDir, 'alice.session');
+
+try {
+  // 1. サインインし、セッション状態を 32 バイト鍵で暗号化して保存する
+  const firstHost = await launch(web(), {
+    app: { url: appUrl },
+    // 公開アカウントの固定パスワード。実務では process.env から読む
+    secrets: { ALICE_PASSWORD: 'password123' },
+  });
+  try {
+    const session = await firstHost.newSession();
+    await session.app.open('/login');
+    await session.screen.getByLabel('Username').fill('alice');
+    await session.screen.getByLabel('Password').fill(firstHost.secret('ALICE_PASSWORD'));
+    await session.screen.getByRole('button', 'Sign in').tap();
+    await session.screen.getByText('Signed in as alice').waitFor();
+
+    const state = await session.saveState();
+    const encrypted = await state.export({ key });
+    await writeFile(stateFile, encrypted);
+    console.log(`saved encrypted state (${encrypted.byteLength} bytes, ${state.engine}/${state.platform})`);
+  } finally {
+    await firstHost.close();
+  }
+
+  // 2. 誤った鍵での復号は SESSION_INVALID になることを isE2EError で確かめる
+  const savedBytes = await readFile(stateFile);
+  let invalidKeyCode: string | undefined;
+  try {
+    await SessionState.import(savedBytes, { key: randomBytes(32) });
+  } catch (error) {
+    if (isE2EError(error)) {
+      invalidKeyCode = error.code;
+    } else {
+      throw error;
+    }
+  }
+  assert.equal(invalidKeyCode, 'SESSION_INVALID');
+  console.log(`wrong key rejected with ${invalidKeyCode}`);
+
+  // 3. 正しい鍵で復元し、同じアプリ・エンジン・プラットフォームの別ホストで引き継ぐ
+  const restored = await SessionState.import(savedBytes, { key });
+  const secondHost = await launch(web(), { app: { url: appUrl } });
+  try {
+    const session = await secondHost.newSession({ state: restored });
+    await session.app.open('/settings/billing');
+    await session.screen.getByText('Signed in as alice').waitFor();
+    const planText = (await session.screen.getByRole('status').textContent())?.trim();
+    assert.equal(planText, 'Current plan: Free');
+    console.log(`restored billing status: ${planText}`);
+
+    // 待機上限を短くして、存在しない要素への操作で LOCATOR_NOT_FOUND を判定する
+    session.setDefaultTimeout(1_500);
+    let missingCode: string | undefined;
+    try {
+      await session.screen.getByRole('button', 'Cancel subscription').tap();
+    } catch (error) {
+      if (isE2EError(error) && error.code === 'LOCATOR_NOT_FOUND') {
+        missingCode = error.code;
+      } else {
+        throw error;
+      }
+    }
+    assert.equal(missingCode, 'LOCATOR_NOT_FOUND');
+    console.log(`missing button handled with ${missingCode}`);
+  } finally {
+    await secondHost.close();
+  }
+} finally {
+  await rm(tempDir, { recursive: true, force: true });
+}
+```
+
+Node.js 22.22.3 以降または 24.8 以上では、ビルド手順なしで `.ts` ファイルをそのまま実行できます。
+
+```bash title="ターミナル"
+node scripts/session-state.ts
+```
+
+```text title="期待される出力"
+saved encrypted state (748 bytes, web/web)
+wrong key rejected with SESSION_INVALID
+restored billing status: Current plan: Free
+missing button handled with LOCATOR_NOT_FOUND
+```
+
+**観察ポイント**
+
+- `firstHost` を閉じたあとに新しい `secondHost` を起動し、ファイルから復号した `restored` を渡すだけで、ログイン画面を通らずに `/settings/billing` が開けます。
+- `secondHost` の `launch` には `secrets` を渡していませんが、暗号化保存された `SessionState` が伏せ字対象の秘密情報も一緒に引き継ぎます。
+- `session.setDefaultTimeout(1_500)` を設定しない場合、`Cancel subscription` ボタンが見つからないことの確認に既定の 30 秒かかります。存在しない可能性がある要素を試すときはタイムアウトを短く切るか、`await locator.isVisible()` で先に判定します。
+- `isE2EError(error)` でよく分岐する主なコードは次のとおりです。
+
+| コード | 起きる場面 |
+| --- | --- |
+| `LOCATOR_NOT_FOUND` | タイムアウトまでに一致する要素が見つからない（`waitFor()` の期限切れも含む） |
+| `LOCATOR_AMBIGUOUS` | 単一要素向けの操作で複数の要素が一致した |
+| `ACTION_FAILED` | 操作が完了できなかった。サーバー側へ届いている可能性もあるため、決済などは無条件に再実行しない |
+| `APP_UNREACHABLE` | `app.url` に応答が無い |
+| `CANCELLED` | `AbortSignal` で中断された、または閉じたセッションを操作した |
+| `WORKER_PROTOCOL` | 別のホストが所有中のエンジンを再利用した、セッションを開いたまま `newSession()` した、閉じたホストを操作した |
+| `SESSION_INVALID` / `SESSION_MISMATCH` | 復号鍵違いや改ざん（`SESSION_INVALID`）、別エンジン・別アプリへの復元（`SESSION_MISMATCH`） |
+
+### 5. Node.js 24.8 以上での `await using` による自動後始末
+
+`Host` と `Session` はどちらも非同期リソース解放（`AsyncDisposable`）に対応しています。**Node.js 24.8 以上**（または Bun 1.4.3 以上）では、`try / finally` の代わりに `await using` を使ってブロック終端で自動的に閉じられます。
+
+ただし、`await using` は Node.js 22 系では構文エラー（`SyntaxError`）になります。Node.js 22 系から読み込むファイルには混ぜず、Node.js 24.8 以上向けの別ファイルとして分けておきます。`scripts/using-cleanup.ts` を作ります。
+
+```ts title="scripts/using-cleanup.ts"
+import { launch } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+const appUrl = process.env.APP_URL ?? 'https://testing-sandbox.rymetry.workers.dev/';
+
+await using host = await launch(web(), { app: { url: appUrl } });
+
+for (const pagePath of ['/todos', '/practice/collab']) {
+  // ブロックを抜けるたびにセッションが自動で閉じるため、次の newSession() と競合しない
+  await using session = await host.newSession();
+  await session.app.open(pagePath);
+  const heading = (await session.screen.getByRole('heading', { level: 1 }).textContent())?.trim();
+  console.log(`${pagePath} -> ${heading}`);
+}
+```
+
+Node.js 24.8 以上の環境で実行します。
+
+```bash title="ターミナル（Node.js 24.8 以上）"
+node scripts/using-cleanup.ts
+```
+
+```text title="期待される出力"
+/todos -> Todos
+/practice/collab -> Shared room
+```
+
+1 つの `host` が同時に持てるセッションは 1 つだけです。`for` ループの中で `await using session = await host.newSession()` を使うと、1 周目の終わりで前のセッションが自動で閉じるため、2 周目の `host.newSession()` が `WORKER_PROTOCOL` にならず安全に続行できます。
+
+### 6. 単体スクリプトで `agent` とリプレイキャッシュを使う（モデル任意）
+
+`@e2e-dev/core/agent` の `createAgent` を使うと、ランナーなしの単体セッションにも [第 06 章](/chapters/06-agent-steps/)と同じ `act`・`assert`・`waitFor`・`extract` を載せられます。この節はモデルが使える環境での任意演習です。
+
+`createAgent` には既定のモデルが無いため、AI SDK のモデルインスタンスを必ず渡します（`ai` と `zod`、および選んだプロバイダのパッケージを導入します）。
+
+| 使うモデル | 追加パッケージと環境変数 | `model` の指定例 |
+| --- | --- | --- |
+| Google Gemini（API キー） | `npm install -D ai zod @ai-sdk/google`、`GOOGLE_GENERATIVE_AI_API_KEY` | `google('gemini-3.8-flash')`（`@ai-sdk/google`） |
+| Vercel AI Gateway | `npm install -D ai zod`、`AI_GATEWAY_API_KEY` | `gateway('google/gemini-3.8-flash')`（`ai`） |
+| 第 06 章の ChatGPT サブスクリプション | `my-e2e-hands-on/` の既存設定 + `npx e2e login openai` | `chatgpt('gpt-6-luna')`（`e2e/oauth/chatgpt`） |
+
+`createAgent` に `cache` を渡すと、[第 07 章](/chapters/07-replay-cache/)と同じく確認済みの `agent.act` をファイルへ記録し、2 回目以降はモデル呼び出し 0 回でリプレイできます。`cache` を有効にした場合、すべての `agent.act` 呼び出しに **`cacheKey`**（記録の名前）または **`cache: false`**（記録・再生せずライブ実行）のどちらかを必ず渡します。
+
+Node.js 22.22.3 以降・24.8 以上共通の `scripts/core-agent.ts` の例です（Google Gemini を使う例を示しています。別のプロバイダを使う場合は `model` の 1 行だけ差し替えます）。
+
+```ts title="scripts/core-agent.ts"
+import { google } from '@ai-sdk/google';
+import { launch } from '@e2e-dev/core';
+import { createAgent } from '@e2e-dev/core/agent';
+import { web } from '@e2e-dev/web/engine';
+import { z } from 'zod';
+
+const appUrl = process.env.APP_URL ?? 'https://testing-sandbox.rymetry.workers.dev/';
+
+const host = await launch(web(), { app: { url: appUrl } });
+try {
+  const session = await host.newSession();
+  await session.app.open('/todos');
+
+  const agent = createAgent(session, {
+    model: google('gemini-3.8-flash'),
+    cache: { dir: '.e2e/core-cache' },
+  });
+
+  const step = await agent.act('add a todo named {title}', {
+    params: { title: 'Prepare release notes' },
+    cacheKey: 'add-release-todo',
+  });
+  // act の後にセッション上の確認（waitFor / agent.assert / agent.waitFor）を通すと、
+  // session.close() または host.close() 時に記録がキャッシュへ保存される
+  await session.screen.getByRole('checkbox', 'Prepare release notes').waitFor();
+
+  const summary = await agent.extract('the remaining todo count shown on the page', {
+    schema: z.object({ remaining: z.number() }),
+  });
+  console.log('replayed:', step.cache?.replayed ?? false, 'modelCalls:', step.modelCalls, 'remaining:', summary.remaining);
+} finally {
+  await host.close();
+}
+```
+
+**観察ポイント**
+
+- `cache` を設定した `createAgent` で記録が保存される条件は、**`agent.act` のあとに `locator.waitFor()`、`agent.assert()`、`agent.waitFor()` のようなセッション上の確認が通ること**です。記録は `session.close()` または `host.close()` が走ったタイミングで `.e2e/core-cache` へ書き出されます。
+- 同じ `scripts/core-agent.ts` を 2 回続けて実行すると、1 回目で記録が作られ、2 回目の `agent.act` はリプレイ（`modelCalls: 0`）になります（`agent.extract` は第 06 章と同じく毎回モデルを呼びます）。
+- `cache` には `dir`（既定 `.e2e/cache`、`launch` の `cwd` 基準）、`mode`（`'read-write'` / `'read-only'`）、`strict`（`true` にすると古い記録でモデルへフォールバックせず `REPLAY_STALE` で即失敗）、`store`（独自の `CacheStore`）を渡せます。
+- 秘密情報をエージェントへ渡すときは、`agent.act('Sign in with {password}', { params: { password: host.secret('ALICE_PASSWORD') }, cacheKey: 'sign-in' })` のように `host.secret()` のハンドルを `params` へ入れます。
+
+### 7. 実務での設定と応用（読むだけ）
+
+実務で `@e2e-dev/core` を運用するときによく使う設定と注意点です。この章の演習には含めないため、読むだけで構いません。
+
+**複数の並列セッション**
+
+1 つの `host` は同時に 1 セッションしか持てません。3 ユーザーを同時に操作したい場合や並列スクレイピングを行いたい場合は、`launch(web(), ...)` を必要な数だけ呼んで別の `host` を立てます。
+
+**成果物の保存先（`artifactsDir`）と画面表示（`headed`）**
+
+単体実行で撮った `session.app.screenshot()` やダウンロードファイルは、既定では一時フォルダに置かれ、`host.close()` で消去されます。残したいときは `launch(web(), { app: { url }, artifactsDir: 'artifacts' })` を指定します。動作を目視したいときは `headed: true` を付けます。
+
+**シグナル終了と `AbortSignal`**
+
+`launch` は既定（`handleSignals: true`）で `SIGINT`・`SIGTERM`・`SIGHUP` を受けるとブラウザを閉じてから終了します。常駐サーバーやワーカーの中に組み込む場合は `handleSignals: false` にして自前で終了管理し、1 回の処理には `launch(web(), { app, signal: AbortSignal.timeout(60_000) })` や `host.newSession({ signal })` で上限を付けます（中断時は `CANCELLED`）。
+
+**URL が変わる環境での `SessionState` 引き継ぎ（`app.identity`）**
+
+`http://localhost:3000` と `http://127.0.0.1:3000` のように接続先の表記が変わると、既定では別アプリ扱いとなり `SESSION_MISMATCH` になります。保存側と復元側の両方の `launch` に同じ `app: { url, identity: 'my-app' }` を指定すると一致させられます。
+
+**Web 以外のエンジン**
+
+`web()` を `@e2e-dev/mobile/engine` の `mobile({ platform: 'ios' })`、`@e2e-dev/desktop/engine` の `desktop()`、`@e2e-dev/electron/engine` の `electron()` に差し替えるだけで、同じ `screen`・`app`・`createAgent` のコードが使えます（モバイル端末では `saveState()` は非対応で `UNSUPPORTED_CAPABILITY` になります）。
+
+## 参考ドキュメント
+
+- [Browser and device automation（@e2e-dev/core）](https://e2e.com/docs/core)（公式ドキュメント）: 全部。特に「Drive a browser」「Keep a signed-in state」「Pass secrets」「Handle errors」「Let the agent act」「Open a host inside a test」。
+- [@e2e-dev/core リファレンス](https://e2e.com/docs/reference/core): `launch`、`Host`、`Session`、`SessionState`、`createAgent` の全オプションとエラー一覧。
+- [Errors リファレンス](https://e2e.com/docs/reference/errors): `isE2EError` で判定するエラーコード一覧（`WORKER_PROTOCOL`、`SESSION_INVALID`、`SESSION_MISMATCH`、`RUNNER_NOT_INSTALLED` など）。
+- [Caching](https://e2e.com/docs/cache): `agent.act` の記録・リプレイ・自己修復と `CacheStore`。
+
+## 自分でやってみる
+
+1. `tests/16-core-and-multi-session/shared-room.e2e.ts` を作り、モデル設定なしで公開 Testing Sandbox の `/practice/collab` に対して一意のルーム生成、2 セッション間のメッセージ交換、申請元で表示名を変えて承認を押したときの `Approver must be a different session` 表示と `Pending approval from Alice` の維持、相手セッションからの承認と双方での `Approved by Bob` 表示を検証します。`npx e2e run tests/16-core-and-multi-session` で通し、`trace.md`（または `.e2e/report.json`）に `launch-1` が記録されていることを確かめてください。
+2. ランナーなしの単体スクリプト `scripts/session-state.ts` を `try / finally` と `await host.close()` で書き（`await using` は混ぜない）、`/login` の `SessionState` 暗号化保存、誤った鍵での `SESSION_INVALID` 検出、正しい鍵での別ホスト復元による `/settings/billing` 表示、存在しない要素での `LOCATOR_NOT_FOUND` 分岐をモデル設定なしで `node scripts/session-state.ts` により完走させます。Node.js 24.8 以上を使っている場合は、別ファイル `scripts/using-cleanup.ts` で `await using` による自動後始末も動かしてみてください。
+3. 任意のモデル課題として、モデルを設定できる環境では第 6 節の `scripts/core-agent.ts` を 2 回続けて実行し、1 回目に `.e2e/core-cache` へ記録が作られ、2 回目の `agent.act` がリプレイ（`modelCalls: 0`）になることを確かめます。
+
+詰まったらページ下部の「解答例を見る」（`tests/16-core-and-multi-session/shared-room.e2e.ts`、`scripts/session-state.ts`、`scripts/using-cleanup.ts`）を確認してください。
+
+## よくある失敗
+
+| 症状 | 原因 | 直し方 |
+| --- | --- | --- |
+| `WORKER_PROTOCOL`（`the engine instance already belongs to an e2e host`） | 変数に入れた `web()` のインスタンスを 2 回の `launch()` で使い回した | `launch(web(), ...)` のように毎回新しいエンジンインスタンスを渡す |
+| `WORKER_PROTOCOL`（`the e2e host already has an opening, live, or closing session` または `the host is closed`） | 前のセッションを閉じずに同じホストで `newSession()` を呼んだ、または `host.close()` 後に呼んだ | 先に `await session.close()` する。同時に 2 セッション必要なら別の `host` を `launch` する |
+| `RUNNER_NOT_INSTALLED` | `e2e` の無い単体プロジェクトで `@e2e-dev/web` ルートの `test` 等を呼んだ | 単体スクリプトでは `@e2e-dev/web/engine` から `web` を読み込む |
+| Node.js 22 で実行すると `SyntaxError: Unexpected identifier 'host'` になる | `await using` を Node.js 22 で読み込むファイルに書いた | Node.js 22/24 共通ファイルは `try / finally` + `await host.close()` にし、`await using` は 24.8 以上向けの別ファイルへ分ける |
+| 共有ルームのテストが他の実行と干渉する | Room ID に固定文字列（`'test-room'` など）を使った | `Generate room` ボタン（または `randomUUID()`）でテストごとに一意の Room ID を作る |
+| `SESSION_INVALID` | `SessionState.import` に別の 32 バイト鍵や壊れた・改ざんされたバイト列を渡した | `export` 時と同じ 32 バイト鍵と完全なバイト列を渡す |
+| `INVALID_ARGUMENT`（`SessionState`） | `export` または `import` に渡した `key` が 32 バイトでない | `randomBytes(32)` などちょうど 32 バイトの `Uint8Array` / `Buffer` を渡す |
+| `SESSION_MISMATCH` | 保存時と異なるエンジン・プラットフォーム・`app.url`（または `app.identity`）のホストへ復元した | 同じエンジン・プラットフォーム・アプリに揃える。アドレス表記が変わる場合は双方で同じ `app.identity` を指定する |
+| `SECRET_UNAVAILABLE` または `INVALID_CONFIG`（`secrets`） | `host.secret()` に未登録の名前を渡した、または `secrets` の値が 6 文字未満 | `launch` の `secrets` に 6 文字以上の値を登録し、同じ名前を `host.secret()` へ渡す |
+| `STEP_NOT_AWAITED` | テスト内で `launch()`・`host.newSession()`・第 2 セッションの操作に `await` を付け忘れた | すべての非同期呼び出しに `await` を付け、テスト終了前に完了させる |
+| `createAgent` で `cache` を付けたのに 2 回目も毎回モデルが呼ばれる | `agent.act` の後に `waitFor()` や `agent.assert()` などの確認が無いか、`host.close()` を呼ばずに終了した | `act` 直後にセッション上の確認を置き、`finally` で必ず `host.close()` する |
+
+## まとめ
+
+- `@e2e-dev/core` は、テスト内で 2 つ目の独立したセッションを開く用途と、テストランナーなしでブラウザ・端末を自動操作する用途の両方を担います。エンジンは必ず `@e2e-dev/web/engine` から読み込みます。
+- テスト内で `launch(web(), { app: { url: app.baseUrl } })` と `host.newSession()` を使うと、別 `sid` のセッションとしてチャット同期や承認ハンドオフを検証でき、レポートと `trace.md` では `launch-1` にまとまります。
+- 単体スクリプトでは `expect` の代わりに `waitFor()` と読み取りを使い、`try / finally` + `await host.close()` で後始末すると Node.js 22.22.3 以降と 24.8 以上の双方でそのまま動きます。`await using` は Node.js 24.8 以上向けの別ファイルへ分けます。
+- `SessionState` は 32 バイト鍵で暗号化保存・復元でき、秘密情報は `launch({ secrets })` と `host.secret()` で伏せ字を保てます。エラー分岐は `instanceof` ではなく `isE2EError` で `error.code` を見ます。
+- 単体セッションに AI ステップを組み合わせる場合は `@e2e-dev/core/agent` の `createAgent` にモデルと `cache` を渡し、`agent.act` の `cacheKey` と後続の画面確認を対にしてリプレイを有効にします。
+
+次の[付録 A: プロジェクトツール、設定、runner API、エコシステム](/chapters/a1-appendix-tools-and-settings/)では、agent に自前の関数を持たせるプロジェクトツール、環境変数、telemetry、runner API など、ここまでで触れなかった機能とエコシステムを補います。

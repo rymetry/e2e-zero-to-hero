@@ -117,10 +117,11 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
   {
     code: 'SECRET_UNAVAILABLE',
     category: 'setup',
-    symptom: '`secrets.get()` による機密値の解決に失敗します。',
+    symptom:
+      '`secrets.get()` や `@e2e-dev/core` の `host.secret()` による機密値の解決に失敗します。',
     cause:
-      '`config.secrets` に定義がない、値が 6 文字未満、またはエンジン側で宣言していないシークレットを参照しました。',
-    fix: '`e2e.config.ts` の `secrets` と環境変数 `E2E_SECRET_*` を確認し、6 文字以上の値を設定します。',
+      '`config.secrets`（または `launch` の `secrets`）に定義がない、値が 6 文字未満、またはエンジン側で宣言していないシークレットを参照しました。',
+    fix: '`e2e.config.ts` の `secrets` と環境変数 `E2E_SECRET_*`、または `launch({ secrets })` の定義を確認し、6 文字以上の値を設定します。',
     chapterSlug: '09-authentication',
     chapterLabel: '第 09 章 認証と秘密情報',
   },
@@ -149,10 +150,10 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'SESSION_EXPIRED',
     category: 'setup',
     symptom:
-      '保存済みセッションの復元またはインポート時に有効期限エラーになります。',
+      '保存済みセッションまたは `@e2e-dev/core` の `SessionState` の復元・インポート時に有効期限エラーになります。',
     cause:
-      '認証セッションの有効期限が切れている、または setup テストが現在時刻以前の期限を保存しました。',
-    fix: 'setup テストを再実行してセッションを作り直し、期限計算ロジックを見直します。',
+      '認証セッションまたは `SessionState` の有効期限が切れている、あるいは setup テストが現在時刻以前の期限を保存しました。',
+    fix: 'setup テストや単体スクリプトでサインインし直してセッションを作り直し、期限計算ロジックを見直します。',
     chapterSlug: '09-authentication',
     chapterLabel: '第 09 章 認証と秘密情報',
   },
@@ -304,6 +305,39 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     fix: 'テストが使うデータと関数をプレーンなオブジェクトに入れ直して `yield` します。`this` に頼るメソッドは `() => inbox.sent()` のようにアロー関数で包みます。',
     chapterSlug: '15-services',
     chapterLabel: '第 15 章 外部サービス連携（services）',
+  },
+  {
+    code: 'RUNNER_NOT_INSTALLED',
+    category: 'config',
+    symptom:
+      '`e2e` を導入していない環境で、`@e2e-dev/web` などのルートから読み込んだ `test`・`describe`・フックを呼ぶと失敗します。',
+    cause:
+      '`@e2e-dev/core` だけの単体プロジェクトで、エンジンファクトリ用の `/engine` サブパスではなくランナー前提のルートエントリからテスト API を呼び出しました。',
+    fix: '単体自動化スクリプトでは `@e2e-dev/web/engine` のように `/engine` サブパスからエンジンを読み込みます。テストを書く場合は `e2e` パッケージを導入します。',
+    chapterSlug: '16-core-and-multi-session',
+    chapterLabel: '第 16 章 マルチセッションと単体自動化（@e2e-dev/core）',
+  },
+  {
+    code: 'SESSION_MISMATCH',
+    category: 'config',
+    symptom:
+      '保存済みセッションまたは `@e2e-dev/core` の `SessionState` を復元するタイミングで不一致エラーになり、終了コード 2 で失敗します。',
+    cause:
+      '状態を保存したときとは異なる実行・ターゲット・エンジン・プラットフォーム・アプリ（`app.identity`）のホストへ復元しようとしました。',
+    fix: '保存時と同じエンジン・プラットフォーム・アプリのホストで復元します。`localhost` と `127.0.0.1` のように URL 表記が変わる場合は、保存側と復元側の双方で同じ `app.identity` を指定します。',
+    chapterSlug: '16-core-and-multi-session',
+    chapterLabel: '第 16 章 マルチセッションと単体自動化（@e2e-dev/core）',
+  },
+  {
+    code: 'SESSION_INVALID',
+    category: 'config',
+    symptom:
+      '保存済みセッションの復元または `SessionState.import()` で認証失敗エラーになり、終了コード 2 で失敗します。',
+    cause:
+      '別の 32 バイト鍵で復号しようとした、暗号化ファイルが破損または改ざんされている、あるいは `SessionState.export()` が書き出した `session-state-1` 形式のバイト列ではありません。',
+    fix: '`export` 時と同じ 32 バイト鍵と完全なバイト列を渡します。ファイルが破損している場合はサインインし直して状態を保存し直します。',
+    chapterSlug: '16-core-and-multi-session',
+    chapterLabel: '第 16 章 マルチセッションと単体自動化（@e2e-dev/core）',
   },
   {
     code: 'INVALID_LOCATOR',
@@ -514,8 +548,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     symptom:
       'テスト本体やフックの終了時に、未待機ステップの検出エラーで失敗します。メッセージには、呼び出しを始めたテスト本体やフック（`beforeEach` / `afterEach`）、フィクスチャの準備・片付けのどれかが示されます。',
     cause:
-      '`locator.tap()` や `screen.getByRole(...).tap()`、`test.step()`、`expect.poll()`、`toPass()` などの非同期呼び出しに `await` を付け忘れています。テストスコープのフィクスチャで `use()` を `test.step()` の中で呼んだ場合も、`use()` の間ステップが終わらず、テスト本体が終わった時点でまだ動いているため、このエラーになります。',
-    fix: 'エラー行に示された呼び出しへ `await` を追加し、すべてのステップが完了してからテストを抜けるようにします。フィクスチャでは準備と片付けを別々のステップにし、`use()` はステップの外で呼びます。',
+      '`locator.tap()` や `screen.getByRole(...).tap()`、`test.step()`、`expect.poll()`、`toPass()`、`@e2e-dev/core` の `launch()` や `host.newSession()` などの非同期呼び出しに `await` を付け忘れています。テストスコープのフィクスチャで `use()` を `test.step()` の中で呼んだ場合も、`use()` の間ステップが終わらず、テスト本体が終わった時点でまだ動いているため、このエラーになります。',
+    fix: 'エラー行に示された呼び出しへ `await` を追加し、すべてのステップやホスト起動が完了してからテストを抜けるようにします。フィクスチャでは準備と片付けを別々のステップにし、`use()` はステップの外で呼びます。',
     chapterSlug: '08-debugging',
     chapterLabel: '第 08 章 デバッグ',
   },
@@ -626,6 +660,17 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     fix: '後始末の処理のエラーを直します。止めるのに時間がかかる依存なら `defineService` の `shutdownTimeout` を延ばします。',
     chapterSlug: '15-services',
     chapterLabel: '第 15 章 外部サービス連携（services）',
+  },
+  {
+    code: 'WORKER_PROTOCOL',
+    category: 'runtime',
+    symptom:
+      'エンジンやホスト・セッションの制御規約に違反し、例外または終了コード 3 で失敗します。',
+    cause:
+      '`@e2e-dev/core` で別のホストが所有中のエンジンインスタンスを再度 `launch()` に渡した、開いているセッションを閉じないまま同じホストで `host.newSession()` を呼んだ、または閉じたホストを操作しました。ランナーの `openHost` やワーカー通信で試行が重なった場合も起きます。',
+    fix: '`launch(web(), ...)` のように毎回新しいエンジンインスタンスを渡し、同じホストで次のセッションを開く前に `await session.close()` を呼びます。並列にセッションを開く場合は別のホストを `launch()` します。',
+    chapterSlug: '16-core-and-multi-session',
+    chapterLabel: '第 16 章 マルチセッションと単体自動化（@e2e-dev/core）',
   },
 ];
 

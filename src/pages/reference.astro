@@ -232,7 +232,9 @@ const tocItems = [
           <p class="ref-lead">
             組み込み <code>request</code> フィクスチャが標準提供されます（詳細は
             <a href="/chapters/05-app-and-browser/" class="lab-link">第 05 章</a>・
-            <a href="/chapters/10-api-testing/" class="lab-link">第 10 章</a>）。自作フィクスチャに
+            <a href="/chapters/10-api-testing/" class="lab-link">第 10 章</a>・
+            <a href="/chapters/15-services/" class="lab-link">第 15 章</a>・
+            <a href="/chapters/16-core-and-multi-session/" class="lab-link">第 16 章</a>）。自作フィクスチャに
             <code>request</code> という名前を付けると組み込みの <code>request</code> を拡張・置換します（型は変えられません）。
             アプリ固有のラッパーには <code>api</code> など別の名前を付けてください。
           </p>
@@ -255,6 +257,10 @@ const tocItems = [
                 <tr>
                   <td class="mono-cell">defineService / services</td>
                   <td>アプリが呼ぶメール API などの依存を実行前に起動し、テストから services フィクスチャで使う（第 15 章）</td>
+                </tr>
+                <tr>
+                  <td class="mono-cell">launch(web(), &#123; app &#125;) / host.newSession()</td>
+                  <td>@e2e-dev/core と @e2e-dev/web/engine でテスト内の第 2 セッション（レポート上は launch-1）やランナーなしの単体自動化を起動。状態の暗号化保存は SessionState、エラー判定は isE2EError（第 16 章）</td>
                 </tr>
                 <tr>
                   <td class="mono-cell">browser.cookies(urls?)</td>
@@ -330,6 +336,10 @@ const tocItems = [
                 <tr>
                   <td class="mono-cell">--strict-cache / --no-cache</td>
                   <td>壊れたキャッシュを REPLAY_STALE で即失敗させる（CI 向け）、またはキャッシュを使わず再推論（削除は e2e cache clear）</td>
+                </tr>
+                <tr>
+                  <td class="mono-agent">createAgent(session, &#123; model, cache &#125;)</td>
+                  <td>@e2e-dev/core/agent で単体セッションに agent を載せ、cacheKey 付きで act を記録・再生（第 16 章）</td>
                 </tr>
               </tbody>
             </table>
