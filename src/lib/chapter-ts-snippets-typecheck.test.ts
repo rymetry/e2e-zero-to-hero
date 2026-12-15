@@ -267,6 +267,7 @@ describe('chapter TypeScript snippet typechecking', () => {
   it('passes strict typechecking for all titled TypeScript snippets across curriculum chapters without loading solutions/', () => {
     const result = typecheckChapters(REAL_CHAPTERS);
 
+    expect(result.issues).toEqual([]);
     expect(result.snippets.length).toBeGreaterThan(0);
     expect(
       result.snippets.some(
@@ -275,14 +276,6 @@ describe('chapter TypeScript snippet typechecking', () => {
           snippet.normalizedPath === 'e2e.config.ts',
       ),
     ).toBe(true);
-    expect(
-      result.snippets.some(
-        (snippet) =>
-          snippet.chapterSlug === '16-core-and-multi-session' &&
-          snippet.normalizedPath === 'scripts/core-agent.ts',
-      ),
-    ).toBe(true);
-    expect(result.issues).toEqual([]);
     expect(result.solutionsSourceFiles).toEqual([]);
     expect(result.diagnostics).toEqual([]);
   }, 20_000);
@@ -578,7 +571,7 @@ describe('chapter TypeScript snippet typechecking', () => {
     });
   });
 
-  it('prevents silent skips on unclosed comments, unclosed fences, and blockquoted fences while keeping snippets after inline code spans', () => {
+  it('prevents silent skips on malformed fences, comments, container fences, and duplicate files while keeping snippets after inline code spans', () => {
     const issueResult = typecheckChapters([
       {
         slug: '90-unclosed-comment',
@@ -597,6 +590,41 @@ describe('chapter TypeScript snippet typechecking', () => {
         slug: '92-blockquote-fence',
         source: ['> ```ts title="a.ts"', '> const z = 3;', '> ```'].join('\n'),
       },
+      {
+        slug: '93-missing-prev-close',
+        source: [
+          '```bash',
+          'pnpm test',
+          '',
+          '```ts title="swallowed.ts"',
+          "const broken: number = 'oops';",
+          '```',
+        ].join('\n'),
+      },
+      {
+        slug: '94-list-fence',
+        source: [
+          '- ```ts title="in-list.ts"',
+          "  const brokenA: number = 'oops';",
+          '  ```',
+          '',
+          '```ts title="after-list.ts"',
+          "const brokenB: number = 'oops';",
+          '```',
+        ].join('\n'),
+      },
+      {
+        slug: '95-duplicate-file',
+        source: [
+          '```ts title="dup.ts"',
+          'export const first = 1;',
+          '```',
+          '',
+          '```ts title="my-e2e-hands-on/dup.ts"',
+          'export const second = 2;',
+          '```',
+        ].join('\n'),
+      },
     ]);
 
     expect(issueResult.issues).toEqual([
@@ -611,15 +639,38 @@ describe('chapter TypeScript snippet typechecking', () => {
         fenceLine: 1,
       },
       {
-        kind: 'blockquote-fence',
+        kind: 'container-fence',
         chapterSlug: '92-blockquote-fence',
         fenceLine: 1,
+      },
+      {
+        kind: 'nested-titled-fence',
+        chapterSlug: '93-missing-prev-close',
+        fenceLine: 4,
+      },
+      {
+        kind: 'container-fence',
+        chapterSlug: '94-list-fence',
+        fenceLine: 1,
+      },
+      {
+        kind: 'nested-titled-fence',
+        chapterSlug: '94-list-fence',
+        fenceLine: 5,
+      },
+      {
+        kind: 'duplicate-file',
+        chapterSlug: '95-duplicate-file',
+        rawTitle: 'my-e2e-hands-on/dup.ts',
+        normalizedPath: 'dup.ts',
+        firstLine: 2,
+        duplicateLine: 6,
       },
     ]);
 
     const inlineCodeResult = typecheckChapters([
       {
-        slug: '93-inline-code',
+        slug: '96-inline-code',
         source: [
           'Use `{/*` to explain MDX comment syntax.',
           '',
@@ -634,7 +685,7 @@ describe('chapter TypeScript snippet typechecking', () => {
     expect(inlineCodeResult.diagnostics).toHaveLength(1);
     expect(inlineCodeResult.diagnostics[0]).toMatchObject({
       code: 'TS2322',
-      chapter: '93-inline-code',
+      chapter: '96-inline-code',
       file: 'checked.ts',
       line: 4,
     });

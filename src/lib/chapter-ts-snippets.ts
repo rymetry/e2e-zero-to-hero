@@ -35,7 +35,12 @@ export type SnippetPlanIssue =
       readonly fenceLine: number;
     }
   | {
-      readonly kind: 'blockquote-fence';
+      readonly kind: 'container-fence';
+      readonly chapterSlug: string;
+      readonly fenceLine: number;
+    }
+  | {
+      readonly kind: 'nested-titled-fence';
       readonly chapterSlug: string;
       readonly fenceLine: number;
     };
@@ -93,7 +98,8 @@ type ScannerState =
     };
 
 const OPENING_FENCE = /^[ \t]*(`{3,}|~{3,})(.*)/;
-const BLOCKQUOTE_OPENING_FENCE = /^[ \t]*(?:>[ \t]*)+(`{3,}|~{3,})(.*)/;
+const CONTAINER_OPENING_FENCE =
+  /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d+[.)])[ \t]+)+(`{3,}|~{3,})(.*)/;
 const CLOSING_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
 const TS_LANGUAGES = new Set(['ts', 'typescript', 'mts']);
 const FENCE_INFO_WITH_META = /(\S+)\s(.+)/;
@@ -189,6 +195,13 @@ function extractTsTitle(info: string): string | undefined {
   return new MetaOptions(infoMatch[2]).getString('title');
 }
 
+function hasTitledTsOpeningFence(line: string): boolean {
+  const opening =
+    parseOpeningFence(line, OPENING_FENCE) ??
+    parseOpeningFence(line, CONTAINER_OPENING_FENCE);
+  return opening !== undefined && extractTsTitle(opening.info) !== undefined;
+}
+
 function normalizeSnippetPath(rawTitle: string): string | undefined {
   if (rawTitle.includes('\\')) {
     return undefined;
@@ -251,6 +264,13 @@ export function extractChapterTsSnippets(
         }
         state = { kind: 'text' };
       } else {
+        if (hasTitledTsOpeningFence(line)) {
+          issues.push({
+            kind: 'nested-titled-fence',
+            chapterSlug,
+            fenceLine: lineNumber,
+          });
+        }
         state.bodyLines.push(line);
       }
       continue;
@@ -276,10 +296,10 @@ export function extractChapterTsSnippets(
       continue;
     }
 
-    const blockquoteFence = parseOpeningFence(line, BLOCKQUOTE_OPENING_FENCE);
-    if (blockquoteFence && extractTsTitle(blockquoteFence.info) !== undefined) {
+    const containerFence = parseOpeningFence(line, CONTAINER_OPENING_FENCE);
+    if (containerFence && extractTsTitle(containerFence.info) !== undefined) {
       issues.push({
-        kind: 'blockquote-fence',
+        kind: 'container-fence',
         chapterSlug,
         fenceLine: lineNumber,
       });

@@ -357,7 +357,7 @@ describe('extractChapterTsSnippets', () => {
     });
   });
 
-  it('reports blockquote-fence for titled TS fences inside blockquotes and ignores untitled, non-TS, invalid-info, or commented ones', () => {
+  it('reports container-fence for titled TS fences inside blockquotes or lists and ignores untitled, non-TS, invalid-info, or commented ones', () => {
     const source = [
       '> ```ts title="foo.ts"',
       '> export const a = 1;',
@@ -395,51 +395,155 @@ describe('extractChapterTsSnippets', () => {
       '*/}',
       '',
       'note > ```ts title="inline-gt.ts"',
+      'note - ```ts title="inline-dash.ts"',
+      '-```ts title="no-space-after-dash.ts"',
+      '1.```ts title="no-space-after-num.ts"',
       '',
       '> ````ts title="four-backtick.ts"',
       '> ````',
       '',
       '> ~~~~ts title="four-tilde.ts"',
       '> ~~~~',
+      '',
+      '- ```ts title="dash-list.ts"',
+      '+ ```ts title="plus-list.ts"',
+      '*\t```ts title="star-tab-list.ts"',
+      '1. ```ts title="ordered-dot.ts"',
+      '10) ```ts title="ordered-paren.ts"',
+      '> - ```ts title="quote-dash.ts"',
+      '  - ```ts title="indented-dash.ts"',
+      '-  ```ts title="multi-space-list.ts"',
     ].join('\n');
 
-    expect(extractChapterTsSnippets('03-blockquote', source)).toEqual({
+    expect(extractChapterTsSnippets('03-container', source)).toEqual({
       snippets: [],
       issues: [
         {
-          kind: 'blockquote-fence',
-          chapterSlug: '03-blockquote',
+          kind: 'container-fence',
+          chapterSlug: '03-container',
           fenceLine: 1,
         },
         {
-          kind: 'blockquote-fence',
-          chapterSlug: '03-blockquote',
+          kind: 'container-fence',
+          chapterSlug: '03-container',
           fenceLine: 5,
         },
         {
-          kind: 'blockquote-fence',
-          chapterSlug: '03-blockquote',
+          kind: 'container-fence',
+          chapterSlug: '03-container',
           fenceLine: 9,
         },
         {
-          kind: 'blockquote-fence',
-          chapterSlug: '03-blockquote',
+          kind: 'container-fence',
+          chapterSlug: '03-container',
           fenceLine: 12,
         },
         {
-          kind: 'blockquote-fence',
-          chapterSlug: '03-blockquote',
+          kind: 'container-fence',
+          chapterSlug: '03-container',
           fenceLine: 15,
         },
         {
-          kind: 'blockquote-fence',
-          chapterSlug: '03-blockquote',
-          fenceLine: 38,
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 41,
         },
         {
-          kind: 'blockquote-fence',
-          chapterSlug: '03-blockquote',
-          fenceLine: 41,
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 44,
+        },
+        {
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 47,
+        },
+        {
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 48,
+        },
+        {
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 49,
+        },
+        {
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 50,
+        },
+        {
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 51,
+        },
+        {
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 52,
+        },
+        {
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 53,
+        },
+        {
+          kind: 'container-fence',
+          chapterSlug: '03-container',
+          fenceLine: 54,
+        },
+      ],
+    });
+  });
+
+  it('reports nested-titled-fence when an unclosed or parity-flipped fence swallows a titled TS opening fence', () => {
+    const source = [
+      '```bash',
+      'pnpm test',
+      '',
+      '```ts title="swallowed-plain.ts"',
+      'export const a = 1;',
+      '```',
+      '',
+      '```bash',
+      '- ```ts title="swallowed-list.ts"',
+      '```ts',
+      '```bash title="ignored.ts"',
+      '```ts title="bad-info.ts" `backtick`',
+      '```',
+      '',
+      '- ```ts title="list-a.ts"',
+      '  export const listA = 1;',
+      '  ```',
+      '',
+      '```ts title="after-list.ts"',
+      'export const afterList = 2;',
+      '```',
+    ].join('\n');
+
+    expect(extractChapterTsSnippets('03-nested', source)).toEqual({
+      snippets: [],
+      issues: [
+        {
+          kind: 'nested-titled-fence',
+          chapterSlug: '03-nested',
+          fenceLine: 4,
+        },
+        {
+          kind: 'nested-titled-fence',
+          chapterSlug: '03-nested',
+          fenceLine: 9,
+        },
+        {
+          kind: 'container-fence',
+          chapterSlug: '03-nested',
+          fenceLine: 15,
+        },
+        {
+          kind: 'nested-titled-fence',
+          chapterSlug: '03-nested',
+          fenceLine: 19,
         },
       ],
     });
