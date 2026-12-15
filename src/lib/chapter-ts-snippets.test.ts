@@ -628,47 +628,6 @@ describe('extractChapterTsSnippets', () => {
     });
   });
 
-  it('strips a single leading my-e2e-hands-on/ prefix only during normalization and preserves rawTitle', () => {
-    const source = [
-      '```ts title="my-e2e-hands-on/e2e.config.ts"',
-      'export const a = 1;',
-      '```',
-      '```ts title="my-e2e-hands-on/my-e2e-hands-on/nested.ts"',
-      'export const b = 2;',
-      '```',
-      '```ts title="my-e2e-hands-on.ts"',
-      'export const c = 3;',
-      '```',
-    ].join('\n');
-
-    expect(extractChapterTsSnippets('setup', source)).toEqual({
-      snippets: [
-        {
-          chapterSlug: 'setup',
-          rawTitle: 'my-e2e-hands-on/e2e.config.ts',
-          normalizedPath: 'e2e.config.ts',
-          bodyStartLine: 2,
-          code: 'export const a = 1;',
-        },
-        {
-          chapterSlug: 'setup',
-          rawTitle: 'my-e2e-hands-on/my-e2e-hands-on/nested.ts',
-          normalizedPath: 'my-e2e-hands-on/nested.ts',
-          bodyStartLine: 5,
-          code: 'export const b = 2;',
-        },
-        {
-          chapterSlug: 'setup',
-          rawTitle: 'my-e2e-hands-on.ts',
-          normalizedPath: 'my-e2e-hands-on.ts',
-          bodyStartLine: 8,
-          code: 'export const c = 3;',
-        },
-      ],
-      issues: [],
-    });
-  });
-
   it.each([
     { label: 'empty title', meta: 'title=""', expectedRaw: '' },
     { label: 'whitespace-only title', meta: 'title="   "', expectedRaw: '   ' },

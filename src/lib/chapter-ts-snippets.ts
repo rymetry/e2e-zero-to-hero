@@ -113,7 +113,6 @@ const FENCE_INFO = /(\S+)(?:\s(.+))?/;
 const COMMENT_TITLE_SCAN_LINES = 4;
 const COMMENT_TITLE_LINE =
   /^[ \t]*(?:\/\/[ \t]*(\S+)|\/\*[ \t]*(\S+?)[ \t]*\*\/)[ \t]*$/;
-const LEADING_PROJECT_PREFIX = 'my-e2e-hands-on/';
 const VALID_TS_FILENAME = /.\.m?ts$/;
 const SHIM_FILE_NAME = '__shims__.ts';
 const SETUP_CHAPTER_SLUG = 'setup';
@@ -241,9 +240,7 @@ function normalizeSnippetPath(rawTitle: string): string | undefined {
   if (!VALID_TS_FILENAME.test(fileName)) {
     return undefined;
   }
-  return rawTitle.startsWith(LEADING_PROJECT_PREFIX)
-    ? rawTitle.slice(LEADING_PROJECT_PREFIX.length)
-    : rawTitle;
+  return rawTitle;
 }
 
 function findCommentTitle(

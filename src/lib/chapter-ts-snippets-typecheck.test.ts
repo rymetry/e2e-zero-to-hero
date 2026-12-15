@@ -443,7 +443,7 @@ describe('chapter TypeScript snippet typechecking', () => {
     const setupValid: ChapterSource = {
       slug: 'setup',
       source: [
-        '```ts title="my-e2e-hands-on/e2e.config.ts"',
+        '```ts title="e2e.config.ts"',
         "import { web } from '@e2e-dev/web';",
         "import { defineConfig } from 'e2e';",
         "export default defineConfig({ tests: ['tests/**/*.e2e.ts'], targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }] });",
@@ -453,7 +453,7 @@ describe('chapter TypeScript snippet typechecking', () => {
     const setupBroken: ChapterSource = {
       slug: 'setup',
       source: [
-        '```ts title="my-e2e-hands-on/e2e.config.ts"',
+        '```ts title="e2e.config.ts"',
         "export default { targets: 'invalid' as const };",
         '```',
       ].join('\n'),
@@ -461,7 +461,7 @@ describe('chapter TypeScript snippet typechecking', () => {
     const ciChapter: ChapterSource = {
       slug: '12-ci',
       source: [
-        '```ts title="my-e2e-hands-on/e2e.merge.config.ts"',
+        '```ts title="e2e.merge.config.ts"',
         "import { github } from '@e2e-dev/github';",
         "import { defineConfig } from 'e2e';",
         "import base from './e2e.config';",
@@ -495,7 +495,7 @@ describe('chapter TypeScript snippet typechecking', () => {
     expect(fallbackFailure.diagnostics[0]).toMatchObject({
       code: 'TS2345',
       chapter: '12-ci',
-      file: 'my-e2e-hands-on/e2e.merge.config.ts',
+      file: 'e2e.merge.config.ts',
       line: 5,
     });
 
@@ -640,7 +640,7 @@ describe('chapter TypeScript snippet typechecking', () => {
           'export const first = 1;',
           '```',
           '',
-          '```ts title="my-e2e-hands-on/dup.ts"',
+          '```ts title="dup.ts"',
           'export const second = 2;',
           '```',
         ].join('\n'),
@@ -697,7 +697,7 @@ describe('chapter TypeScript snippet typechecking', () => {
       {
         kind: 'duplicate-file',
         chapterSlug: '95-duplicate-file',
-        rawTitle: 'my-e2e-hands-on/dup.ts',
+        rawTitle: 'dup.ts',
         normalizedPath: 'dup.ts',
         firstLine: 2,
         duplicateLine: 6,
