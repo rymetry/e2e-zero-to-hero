@@ -406,4 +406,4 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 - bug bash は、並列の探索と再現テストでの証明を組み合わせた運用です。確認した不具合だけを報告します。
 - エージェントが書いたテストは、第 02〜11 章の基準でレビューします。それができる人が、このフレームワークのエキスパートです。
 
-次の[第 15 章: 外部サービス連携（services）](/chapters/15-services/)では、アプリのバックエンドが呼ぶメール API の代わりを `defineService` で実行ごとに起動し、届いた確認コードでメール認証をテストします。第 15 章の実習にはローカルの Testing Sandbox が必要です。
+次の[第 15 章: 外部サービス連携（services）](/chapters/15-services/)では、アプリのバックエンドが呼ぶメール API の代わりを `defineService` で実行ごとに起動し、届いた確認コードでメール認証をテストします。第 15 章の実習にはローカルの Testing Sandbox（Node.js 24.8 以上）が必要です。用意しない場合は第 15 章を読むだけにして、[第 16 章: マルチセッションと単体自動化（@e2e-dev/core）](/chapters/16-core-and-multi-session/)の実習へ進めます。

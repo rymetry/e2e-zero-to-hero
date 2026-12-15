@@ -112,6 +112,13 @@
       "docs/reference/config.mdx",
       "docs/reference/test.mdx"
     ],
+    "16-core-and-multi-session": [
+      "docs/core.mdx",
+      "docs/reference/core.mdx",
+      "docs/reference/errors.mdx",
+      "docs/cache.mdx",
+      "docs/snippets/video-card.jsx"
+    ],
     "a1-appendix-tools-and-settings": [
       "docs/tools.mdx",
       "docs/decision-models.mdx",
@@ -143,20 +150,26 @@
       "docs/debugging.mdx",
       "docs/executors.mdx",
       "docs/subscriptions.mdx",
-      "docs/services.mdx"
+      "docs/services.mdx",
+      "docs/core.mdx",
+      "docs/reference/core.mdx",
+      "docs/snippets/video-card.jsx"
     ],
     "reference": [
       "docs/reference/screen.mdx",
       "docs/reference/expect.mdx",
       "docs/reference/request.mdx",
       "docs/services.mdx",
+      "docs/core.mdx",
+      "docs/reference/core.mdx",
       "docs/reference/agent.mdx",
       "docs/reference/cli.mdx",
       "docs/reference/reporters.mdx",
       "docs/reference/test.mdx",
       "docs/reference/web.mdx",
       "docs/reference/app.mdx",
-      "docs/reference/config.mdx"
+      "docs/reference/config.mdx",
+      "docs/snippets/video-card.jsx"
     ]
   }
 }

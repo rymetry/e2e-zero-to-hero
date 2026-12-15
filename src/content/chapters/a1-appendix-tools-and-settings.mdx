@@ -3,11 +3,11 @@ chapterNumber: "A"
 order: 17
 part: "appendix"
 title: "プロジェクトツール、設定、runner API、エコシステム"
-summary: "プロジェクトツール（defineTool）、decision model、環境変数、telemetry、e2e/runner API、および @e2e-dev/core・@e2e-dev/desktop・ホステッド環境など発展ドキュメントを整理します。"
+summary: "プロジェクトツール（defineTool）、decision model、環境変数、telemetry、e2e/runner API、および @e2e-dev/desktop・@e2e-dev/electron・ホステッド環境など発展ドキュメントを整理します。"
 modelRequirement: "partial"
 estimatedMinutes: 35
 prerequisites:
-  - "第 15 章までを終えていること（ローカルの Testing Sandbox を用意しない場合は第 15 章をスキップして第 14 章から進むことが可能。一部モデルが必要）"
+  - "第 16 章までを終えていること（ローカルの Testing Sandbox を用意しない場合は第 15 章の実習のみスキップ可能。一部モデルが必要）"
 solutionFiles:
   - filename: "reset-tool.e2e.ts"
     lang: "ts"
@@ -19,7 +19,7 @@ solutionFiles:
 
 ## この章で分かること
 
-- 第 01〜15 章で触れなかった機能とエコシステムの補足。
+- 第 01〜16 章で触れなかった機能とエコシステムの補足。
   - **プロジェクトツール**（`defineTool`）: agent が goal の途中で呼べる自前の関数（データ準備やテスト用 API の呼び出し、計算済みスタイルの読み取り）。**手を動かす**
   - **環境変数**: 認証情報の差し替え、キャッシュの置き場、CI モードなど。**手を動かす**
   - **telemetry**: CLI が何を送るか、止め方。**手を動かす**
@@ -29,7 +29,7 @@ solutionFiles:
 
 ## 前提
 
-- [第 15 章](/chapters/15-services/)までを終えていること。ローカルの Testing Sandbox を用意せずに進めたい場合は、第 15 章をスキップして[第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)から進むことができます。
+- [第 16 章](/chapters/16-core-and-multi-session/)までを終えていること（ローカルの Testing Sandbox を用意しない場合は、[第 15 章](/chapters/15-services/)は読むだけにして進めます）。
 - 第 1 節のハンズオン（および第 5 節で `explore()` を試す場合）でモデルを使います。
 
 ## 一緒にやってみる
@@ -298,7 +298,7 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 
 | トピック / パッケージ | 公式ドキュメント | いつ読むか |
 | --- | --- | --- |
-| **`@e2e-dev/core`** | [Core ガイド](https://e2e.com/docs/core) / [Reference](https://e2e.com/docs/reference/core) | テストランナーなしで素のコード（スクレイパー、ボット、データ準備）からブラウザやモバイルを駆動したいとき。テスト内で 2 つ目のセッションを開いてチャット等を検証したいとき |
+| **`@e2e-dev/core`** | [Core ガイド](https://e2e.com/docs/core) / [Reference](https://e2e.com/docs/reference/core) | テスト内で 2 つ目のセッションを開く方法やランナーなしの単体自動化スクリプトは[第 16 章](/chapters/16-core-and-multi-session/)で扱う。`mobile()` / `desktop()` / `electron()` エンジンでの単体操作や全オプションを調べたいとき |
 | **`@e2e-dev/desktop`** | [Desktop ガイド](https://e2e.com/docs/desktop) | macOS ネイティブデスクトップアプリを OS アクセシビリティツリー経由でテストしたいとき（プロトタイプ・macOS 専用） |
 | **`@e2e-dev/electron`** | [Electron ガイド](https://e2e.com/docs/electron) / [Reference](https://e2e.com/docs/reference/electron) | Electron アプリをテストしたいとき。`screen`・`expect`・`agent` はほかのプラットフォームと同じで、複数のウィンドウ、メインプロセスでのコード実行、ダイアログ、ダウンロードは `electron` フィクスチャで扱う。実験的な機能なので、`@e2e-dev/electron` の版を完全一致（`^` なし）で固定する |
 | **Next.js 連携** | [Next.js ガイド](https://e2e.com/docs/frameworks/nextjs) | `next dev` / `next start` の自動切替、`allowedDevOrigins`、App Router の `role="alert"` 対策を知りたいとき |
@@ -346,6 +346,6 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 - decision model は `executor: decisionExecutor(...)` で設定します。API キーが必要ですが、テストの書き方は変わりません。
 - 環境変数で credentials / secrets を差し替えたり、`E2E_TELEMETRY_DISABLED=1` や `DO_NOT_TRACK=1` で telemetry を止めたりできます。
 - `e2e/runner` の `list()` / `run()` / `explore()` / `openHost()` で、コードから実行・統合できます。
-- ランナーなしの自動操作や 2 セッション同時テストには `@e2e-dev/core`、macOS ネイティブアプリには `@e2e-dev/desktop`、Electron アプリには `@e2e-dev/electron`（実験的）が用意されています。アプリが使うメール API などの依存を `defineService` で起動する方法は、[第 15 章](/chapters/15-services/)で扱いました。
+- macOS ネイティブアプリには `@e2e-dev/desktop`、Electron アプリには `@e2e-dev/electron`（実験的）が用意されています。アプリが使うメール API などの依存を `defineService` で起動する方法は[第 15 章](/chapters/15-services/)、2 セッション同時テストやランナーなしの単体自動化（`@e2e-dev/core`）は[第 16 章](/chapters/16-core-and-multi-session/)で扱いました。
 
 これで e2e Zero to Hero の Part 1 および付録 A のカリキュラムは完了です。あとは自分の実務プロジェクトで `npx e2e init` から始めてみてください。モバイルアプリのテスト（Part 2、第 17〜19 章）は準備中です。

@@ -22,6 +22,7 @@ const VERSIONED_DOCUMENTS = [
   'AGENTS.md',
   'src/content/chapters/setup.mdx',
   'src/content/chapters/01-setup-and-first-run.mdx',
+  'src/content/chapters/16-core-and-multi-session.mdx',
   'src/content/chapters/a1-appendix-tools-and-settings.mdx',
 ];
 

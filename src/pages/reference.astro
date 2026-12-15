@@ -230,11 +230,7 @@ const tocItems = [
         <section id="request" class="ref-section">
           <h2 class="lab-heading">request フィクスチャとブラウザ制御</h2>
           <p class="ref-lead">
-            組み込み <code>request</code> フィクスチャが標準提供されます（詳細は
-            <a href="/chapters/05-app-and-browser/" class="lab-link">第 05 章</a>・
-            <a href="/chapters/10-api-testing/" class="lab-link">第 10 章</a>）。自作フィクスチャに
-            <code>request</code> という名前を付けると組み込みの <code>request</code> を拡張・置換します（型は変えられません）。
-            アプリ固有のラッパーには <code>api</code> など別の名前を付けてください。
+            テストランナーで標準提供される <code>request</code> フィクスチャ（<a href="/chapters/10-api-testing/" class="lab-link">第 10 章</a>）に加え、ブラウザ制御（<a href="/chapters/05-app-and-browser/" class="lab-link">第 05 章</a>）、外部サービス連携（<a href="/chapters/15-services/" class="lab-link">第 15 章</a>）、<code>@e2e-dev/core</code> のマルチセッション・単体自動化（<a href="/chapters/16-core-and-multi-session/" class="lab-link">第 16 章</a>）をまとめています。なお、自作フィクスチャに <code>request</code> という名前を付けると組み込みの <code>request</code> を拡張・置換します（型は変えられません）。アプリ固有のラッパーには <code>api</code> など別の名前を付けてください。
           </p>
 
           <Code code={requestSnippet} lang="ts" title="request フィクスチャと cookies()" />
@@ -255,6 +251,10 @@ const tocItems = [
                 <tr>
                   <td class="mono-cell">defineService / services</td>
                   <td>アプリが呼ぶメール API などの依存を実行前に起動し、テストから services フィクスチャで使う（第 15 章）</td>
+                </tr>
+                <tr>
+                  <td class="mono-cell">launch(web(), &#123; app &#125;) / host.newSession()</td>
+                  <td>@e2e-dev/core と @e2e-dev/web/engine でテスト内の第 2 セッション（レポート上は launch-1）やランナーなしの単体自動化を起動。状態の暗号化保存は SessionState、エラー判定は isE2EError（第 16 章）</td>
                 </tr>
                 <tr>
                   <td class="mono-cell">browser.cookies(urls?)</td>
@@ -297,9 +297,10 @@ const tocItems = [
         <section id="agent" class="ref-section">
           <h2 class="lab-heading">AI Agent API とリプレイキャッシュ</h2>
           <p class="ref-lead">
-            <code>agent.act</code> の手順は、後に続く確認（locator の expect や agent.assert など）が通った試行の終わりにキャッシュへ記録されます。次回の実行で記録が画面に一致すると、モデルを呼ばずに再生できます。assert / waitFor / extract は毎回モデルを呼びます（詳細は
+            <code>agent.act</code> の手順は、後に続く確認（locator の expect や agent.assert など）が通った試行の終わりにキャッシュへ記録されます。次回の実行で記録が画面に一致すると、モデルを呼ばずに再生できます。assert / waitFor / extract は毎回モデルを呼びます。ランナーなしの単体セッションでも、<code>createAgent</code> で同じ操作とリプレイキャッシュを使えます（詳細は
             <a href="/chapters/06-agent-steps/" class="lab-link">第 06 章</a>・
-            <a href="/chapters/07-replay-cache/" class="lab-link">第 07 章</a>）。
+            <a href="/chapters/07-replay-cache/" class="lab-link">第 07 章</a>・
+            <a href="/chapters/16-core-and-multi-session/" class="lab-link">第 16 章</a>）。
           </p>
 
           <div class="table-wrap">
@@ -330,6 +331,10 @@ const tocItems = [
                 <tr>
                   <td class="mono-cell">--strict-cache / --no-cache</td>
                   <td>壊れたキャッシュを REPLAY_STALE で即失敗させる（CI 向け）、またはキャッシュを使わず再推論（削除は e2e cache clear）</td>
+                </tr>
+                <tr>
+                  <td class="mono-agent">createAgent(session, &#123; model, cache &#125;)</td>
+                  <td>@e2e-dev/core/agent で単体セッションに agent を載せ、cacheKey 付きで act を記録・再生（第 16 章）</td>
                 </tr>
               </tbody>
             </table>
