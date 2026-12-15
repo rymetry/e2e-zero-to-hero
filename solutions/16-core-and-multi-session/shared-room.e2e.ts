@@ -20,7 +20,7 @@ test('exchanges messages and completes approval across two independent sessions'
   const aliceChat = screen.getByRole('region', 'Room chat');
   await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('No request yet');
 
-  // Node.js 22.22.3 と 24.8 以上の両方でそのまま動くよう try / finally で後始末する
+  // Node.js 22.22.3 以上と 24.8 以上の両方でそのまま動くよう try / finally で後始末する
   const host = await launch(web(), { app: { url: app.baseUrl } });
   try {
     const peer = await host.newSession();

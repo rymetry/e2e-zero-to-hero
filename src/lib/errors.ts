@@ -120,8 +120,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     symptom:
       '`secrets.get()` や `@e2e-dev/core` の `host.secret()` による機密値の解決に失敗します。',
     cause:
-      '`config.secrets`（または `launch` の `secrets`）に定義がない、値が 6 文字未満、またはエンジン側で宣言していないシークレットを参照しました。',
-    fix: '`e2e.config.ts` の `secrets` と環境変数 `E2E_SECRET_*`、または `launch({ secrets })` の定義を確認し、6 文字以上の値を設定します。',
+      '`config.secrets`（または `launch` の `secrets`）に未登録の名前を指定した、`config.secrets` のプロバイダ関数が 6 文字未満の値を返した、またはエンジン側で宣言していないシークレットを参照しました（静的な値が 6 文字未満の場合は `INVALID_CONFIG` になります）。',
+    fix: '`e2e.config.ts` の `secrets` と環境変数 `E2E_SECRET_*`、または `launch({ secrets })` に参照名が 6 文字以上の値で登録されているか確認します。`config.secrets` でプロバイダ関数を使う場合は、6 文字以上の文字列を返すようにします。',
     chapterSlug: '09-authentication',
     chapterLabel: '第 09 章 認証と秘密情報',
   },
@@ -321,7 +321,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'SESSION_MISMATCH',
     category: 'config',
     symptom:
-      '保存済みセッションまたは `@e2e-dev/core` の `SessionState` を復元するタイミングで不一致エラーになり、終了コード 2 で失敗します。',
+      '保存済みセッションまたは `@e2e-dev/core` の `SessionState` を復元するタイミングで不一致エラーになり、例外または終了コード 2 で失敗します。',
     cause:
       '状態を保存したときとは異なる実行・ターゲット・エンジン・プラットフォーム・アプリ（`app.identity`）のホストへ復元しようとしました。',
     fix: '保存時と同じエンジン・プラットフォーム・アプリのホストで復元します。`localhost` と `127.0.0.1` のように URL 表記が変わる場合は、保存側と復元側の双方で同じ `app.identity` を指定します。',
@@ -332,9 +332,9 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'SESSION_INVALID',
     category: 'config',
     symptom:
-      '保存済みセッションの復元または `SessionState.import()` で認証失敗エラーになり、終了コード 2 で失敗します。',
+      '保存済みセッションの復元または `SessionState.import()` で暗号データの復号・検証（認証タグ照合）ができず、例外または終了コード 2 で失敗します。',
     cause:
-      '別の 32 バイト鍵で復号しようとした、暗号化ファイルが破損または改ざんされている、あるいは `SessionState.export()` が書き出した `session-state-1` 形式のバイト列ではありません。',
+      '別の 32 バイト鍵で復号しようとした、暗号化ファイルが破損または改ざんされている、あるいは `SessionState` の `export()` が書き出した `session-state-1` 形式のバイト列ではありません。',
     fix: '`export` 時と同じ 32 バイト鍵と完全なバイト列を渡します。ファイルが破損している場合はサインインし直して状態を保存し直します。',
     chapterSlug: '16-core-and-multi-session',
     chapterLabel: '第 16 章 マルチセッションと単体自動化（@e2e-dev/core）',

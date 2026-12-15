@@ -1,4 +1,4 @@
-// 第 16 章「一緒にやってみる」「自分でやってみる」の単体自動化スクリプト（Node.js 22.22.3 以降 / 24.8 以上共通）。
+// 第 16 章「一緒にやってみる」「自分でやってみる」の単体自動化スクリプト（Node.js 22.22.3 以上 / 24.8 以上共通）。
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
