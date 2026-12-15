@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { MetaOptions } from 'astro-expressive-code';
 
 export interface ChapterTsSnippet {
   readonly chapterSlug: string;
@@ -22,6 +23,21 @@ export type SnippetPlanIssue =
       readonly normalizedPath: string;
       readonly firstLine: number;
       readonly duplicateLine: number;
+    }
+  | {
+      readonly kind: 'unclosed-comment';
+      readonly chapterSlug: string;
+      readonly commentLine: number;
+    }
+  | {
+      readonly kind: 'unclosed-fence';
+      readonly chapterSlug: string;
+      readonly fenceLine: number;
+    }
+  | {
+      readonly kind: 'blockquote-fence';
+      readonly chapterSlug: string;
+      readonly fenceLine: number;
     };
 
 export interface ExtractChapterTsSnippetsResult {
@@ -36,7 +52,6 @@ export type VirtualFileEntry =
 export interface PlanVirtualWorkspaceOptions {
   readonly virtualRoot: string;
   readonly shimCode: string;
-  readonly shimFileName?: string;
 }
 
 export interface VirtualWorkspacePlan {
@@ -67,7 +82,7 @@ export interface FormattedSnippetDiagnostic {
 
 type ScannerState =
   | { readonly kind: 'text' }
-  | { readonly kind: 'comment' }
+  | { readonly kind: 'comment'; readonly commentLine: number }
   | {
       readonly kind: 'fence';
       readonly char: '`' | '~';
@@ -78,31 +93,28 @@ type ScannerState =
     };
 
 const OPENING_FENCE = /^[ \t]*(`{3,}|~{3,})(.*)/;
+const BLOCKQUOTE_OPENING_FENCE = /^[ \t]*(?:>[ \t]*)+(`{3,}|~{3,})(.*)/;
 const CLOSING_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
 const TS_LANGUAGES = new Set(['ts', 'typescript', 'mts']);
 const FENCE_INFO_WITH_META = /(\S+)\s(.+)/;
-const DELIMITED_META_OPTION =
-  /(?:^|\s)(?:([^\s'"/{=]+)\s*=\s*)?(?:'((?:[^\\]|\\.)*?)'|"((?:[^\\]|\\.)*?)"|\/((?:[^\\]|\\.)*?)\/|\{((?:[^\\]|\\.)*?)\})(?=\s|$)/g;
-const SIMPLE_META_OPTION = /([^\s=]+)\s*=\s*(\S+)/g;
 const LEADING_PROJECT_PREFIX = 'my-e2e-hands-on/';
 const VALID_TS_FILENAME = /.\.m?ts$/;
-const DEFAULT_SHIM_FILE_NAME = '__shims__.ts';
+const SHIM_FILE_NAME = '__shims__.ts';
 const SETUP_CHAPTER_SLUG = 'setup';
 const SETUP_CONFIG_FILE = 'e2e.config.ts';
-const SETUP_CONFIG_TARGETS = new Set([
-  'e2e.config',
-  'e2e.config.ts',
-  'e2e.config.mts',
-]);
+const SETUP_CONFIG_TARGETS = new Set(['e2e.config', 'e2e.config.ts']);
 
-function parseOpeningFence(line: string):
+function parseOpeningFence(
+  line: string,
+  pattern: RegExp,
+):
   | {
       readonly char: '`' | '~';
       readonly length: number;
       readonly info: string;
     }
   | undefined {
-  const match = OPENING_FENCE.exec(line);
+  const match = pattern.exec(line);
   if (!match) {
     return undefined;
   }
@@ -129,6 +141,18 @@ function isClosingFence(
   return marker[0] === openChar && marker.length >= openLength;
 }
 
+function skipInlineCodeSpanOnLine(line: string, tickIndex: number): number {
+  let openLength = 0;
+  for (const run of line.slice(tickIndex).matchAll(/`+/g)) {
+    if (openLength === 0) {
+      openLength = run[0].length;
+    } else if (run[0].length === openLength) {
+      return tickIndex + run.index + run[0].length;
+    }
+  }
+  return tickIndex + openLength;
+}
+
 function scanMdxCommentState(line: string, inComment: boolean): boolean {
   let active = inComment;
   let cursor = 0;
@@ -146,55 +170,23 @@ function scanMdxCommentState(line: string, inComment: boolean): boolean {
       if (openIndex === -1) {
         return false;
       }
+      const tickIndex = line.slice(cursor, openIndex).indexOf('`');
+      if (tickIndex !== -1) {
+        cursor = skipInlineCodeSpanOnLine(line, cursor + tickIndex);
+        continue;
+      }
       cursor = openIndex + 3;
       active = true;
     }
   }
 }
 
-// Expressive Code の MetaOptions.getString('title') と同じ規則で最後の文字列値を取る。
-function parseTitleOption(meta: string): string | undefined {
-  const titleOptions: { readonly index: number; readonly value: string }[] = [];
-  let remaining = meta;
-
-  for (const match of meta.matchAll(DELIMITED_META_OPTION)) {
-    const [fullMatch, key, singleQuoted, doubleQuoted] = match;
-    const index = match.index;
-    remaining =
-      remaining.slice(0, index) +
-      ' '.repeat(fullMatch.length) +
-      remaining.slice(index + fullMatch.length);
-
-    if (key?.toLowerCase() !== 'title') {
-      continue;
-    }
-    if (singleQuoted !== undefined) {
-      titleOptions.push({
-        index,
-        value: singleQuoted.replace(/\\(\\|')/g, '$1'),
-      });
-    } else if (doubleQuoted !== undefined) {
-      titleOptions.push({
-        index,
-        value: doubleQuoted.replace(/\\(\\|")/g, '$1'),
-      });
-    }
+function extractTsTitle(info: string): string | undefined {
+  const infoMatch = FENCE_INFO_WITH_META.exec(info);
+  if (!infoMatch || !TS_LANGUAGES.has(infoMatch[1].toLowerCase())) {
+    return undefined;
   }
-
-  for (const match of remaining.matchAll(SIMPLE_META_OPTION)) {
-    const [, key, value] = match;
-    if (
-      key.toLowerCase() !== 'title' ||
-      value === 'true' ||
-      value === 'false'
-    ) {
-      continue;
-    }
-    titleOptions.push({ index: match.index, value });
-  }
-
-  titleOptions.sort((a, b) => a.index - b.index);
-  return titleOptions.at(-1)?.value;
+  return new MetaOptions(infoMatch[2]).getString('title');
 }
 
 function normalizeSnippetPath(rawTitle: string): string | undefined {
@@ -237,27 +229,24 @@ export function extractChapterTsSnippets(
 
     if (state.kind === 'fence') {
       if (isClosingFence(line, state.char, state.length)) {
-        const infoMatch = FENCE_INFO_WITH_META.exec(state.info);
-        if (infoMatch && TS_LANGUAGES.has(infoMatch[1].toLowerCase())) {
-          const rawTitle = parseTitleOption(infoMatch[2]);
-          if (rawTitle !== undefined) {
-            const normalizedPath = normalizeSnippetPath(rawTitle);
-            if (normalizedPath === undefined) {
-              issues.push({
-                kind: 'invalid-title',
-                chapterSlug,
-                rawTitle,
-                fenceLine: state.fenceLine,
-              });
-            } else {
-              snippets.push({
-                chapterSlug,
-                rawTitle,
-                normalizedPath,
-                bodyStartLine: state.fenceLine + 1,
-                code: state.bodyLines.join('\n'),
-              });
-            }
+        const rawTitle = extractTsTitle(state.info);
+        if (rawTitle !== undefined) {
+          const normalizedPath = normalizeSnippetPath(rawTitle);
+          if (normalizedPath === undefined) {
+            issues.push({
+              kind: 'invalid-title',
+              chapterSlug,
+              rawTitle,
+              fenceLine: state.fenceLine,
+            });
+          } else {
+            snippets.push({
+              chapterSlug,
+              rawTitle,
+              normalizedPath,
+              bodyStartLine: state.fenceLine + 1,
+              code: state.bodyLines.join('\n'),
+            });
           }
         }
         state = { kind: 'text' };
@@ -274,7 +263,7 @@ export function extractChapterTsSnippets(
       continue;
     }
 
-    const openingFence = parseOpeningFence(line);
+    const openingFence = parseOpeningFence(line, OPENING_FENCE);
     if (openingFence) {
       state = {
         kind: 'fence',
@@ -287,9 +276,32 @@ export function extractChapterTsSnippets(
       continue;
     }
 
-    if (scanMdxCommentState(line, false)) {
-      state = { kind: 'comment' };
+    const blockquoteFence = parseOpeningFence(line, BLOCKQUOTE_OPENING_FENCE);
+    if (blockquoteFence && extractTsTitle(blockquoteFence.info) !== undefined) {
+      issues.push({
+        kind: 'blockquote-fence',
+        chapterSlug,
+        fenceLine: lineNumber,
+      });
     }
+
+    if (scanMdxCommentState(line, false)) {
+      state = { kind: 'comment', commentLine: lineNumber };
+    }
+  }
+
+  if (state.kind === 'comment') {
+    issues.push({
+      kind: 'unclosed-comment',
+      chapterSlug,
+      commentLine: state.commentLine,
+    });
+  } else if (state.kind === 'fence') {
+    issues.push({
+      kind: 'unclosed-fence',
+      chapterSlug,
+      fenceLine: state.fenceLine,
+    });
   }
 
   return { snippets, issues };
@@ -305,7 +317,6 @@ function addVirtualDirectories(
   filePath: string,
   virtualRoot: string,
 ): void {
-  directories.add(virtualRoot);
   const prefix = `${virtualRoot}/`;
   for (
     let current = posix.dirname(filePath);
@@ -321,13 +332,11 @@ export function planVirtualWorkspace(
   options: PlanVirtualWorkspaceOptions,
 ): VirtualWorkspacePlan {
   const root = normalizeVirtualRoot(options.virtualRoot);
-  const shimFileName = options.shimFileName ?? DEFAULT_SHIM_FILE_NAME;
-  const shimPath = posix.join(root, shimFileName);
+  const shimPath = posix.join(root, SHIM_FILE_NAME);
   const files = new Map<string, VirtualFileEntry>([
     [shimPath, { kind: 'shim', code: options.shimCode }],
   ]);
-  const directories = new Set<string>();
-  addVirtualDirectories(directories, shimPath, root);
+  const directories = new Set<string>([root]);
 
   const rootNames: string[] = [shimPath];
   const issues: SnippetPlanIssue[] = [];
@@ -411,17 +420,16 @@ export function resolveSetupConfigFallback(
 }
 
 function formatDiagnosticLocation(
-  file: string,
+  target: string,
   line: number | undefined,
   column: number | undefined,
 ): string {
-  if (file === '') {
-    return '';
-  }
   if (line === undefined) {
-    return file;
+    return target;
   }
-  return column !== undefined ? `${file}:${line}:${column}` : `${file}:${line}`;
+  return column !== undefined
+    ? `${target}:${line}:${column}`
+    : `${target}:${line}`;
 }
 
 export function formatSnippetDiagnostics(
@@ -436,6 +444,7 @@ export function formatSnippetDiagnostics(
     let chapter: string;
     let file: string;
     let lineOffset = 1;
+    let isSnippet = false;
 
     if (input.filePath === undefined) {
       chapter = '<global>';
@@ -446,6 +455,7 @@ export function formatSnippetDiagnostics(
         chapter = entry.snippet.chapterSlug;
         file = entry.snippet.rawTitle;
         lineOffset = entry.snippet.bodyStartLine;
+        isSnippet = true;
       } else if (entry?.kind === 'shim') {
         chapter = '__shims__';
         file = posix.basename(input.filePath);
@@ -456,11 +466,20 @@ export function formatSnippetDiagnostics(
     }
 
     const line = input.line !== undefined ? lineOffset + input.line : undefined;
-    const location = formatDiagnosticLocation(file, line, column);
-    const text =
-      location !== ''
-        ? `${chapter} (${location}) [${code}]: ${input.message}`
-        : `${chapter} [${code}]: ${input.message}`;
+    let text: string;
+    if (file === '') {
+      text = `${chapter} [${code}]: ${input.message}`;
+    } else if (isSnippet) {
+      const location = formatDiagnosticLocation(
+        `src/content/chapters/${chapter}.mdx`,
+        line,
+        column,
+      );
+      text = `${location} (${file}) [${code}]: ${input.message}`;
+    } else {
+      const location = formatDiagnosticLocation(file, line, column);
+      text = `${chapter} (${location}) [${code}]: ${input.message}`;
+    }
 
     return {
       code,

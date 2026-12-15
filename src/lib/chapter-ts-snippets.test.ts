@@ -162,9 +162,42 @@ describe('extractChapterTsSnippets', () => {
           code: '',
         },
       ],
-      issues: [],
+      issues: [
+        {
+          kind: 'unclosed-fence',
+          chapterSlug: '02-fences',
+          fenceLine: 40,
+        },
+      ],
     });
   });
+
+  it.each([
+    {
+      label: 'non-TS bash fence',
+      source: ['# Heading', '```bash', 'echo hi'].join('\n'),
+      fenceLine: 2,
+    },
+    {
+      label: 'untitled tilde fence',
+      source: ['line 1', 'line 2', '~~~', 'plain text'].join('\n'),
+      fenceLine: 3,
+    },
+  ])(
+    'reports unclosed-fence at the exact fenceLine when a $label reaches EOF',
+    ({ source, fenceLine }) => {
+      expect(extractChapterTsSnippets('02-unclosed', source)).toEqual({
+        snippets: [],
+        issues: [
+          {
+            kind: 'unclosed-fence',
+            chapterSlug: '02-unclosed',
+            fenceLine,
+          },
+        ],
+      });
+    },
+  );
 
   it('ignores MDX comments outside code fences while keeping comment-like syntax inside fences and exact line numbers', () => {
     const source = [
@@ -220,7 +253,195 @@ describe('extractChapterTsSnippets', () => {
           code: 'export const lineCheck = 42;',
         },
       ],
+      issues: [
+        {
+          kind: 'unclosed-comment',
+          chapterSlug: '03-comments',
+          commentLine: 30,
+        },
+      ],
+    });
+  });
+
+  it('skips inline code spans containing {/* while still opening real comments after valid spans or unclosed backticks', () => {
+    const cleanSource = [
+      '`{/*` at line start',
+      'Inline `{/*` comment marker',
+      '``{/*`` double backticks',
+      '`` `{/*` `` double backticks wrapping single backticks',
+      '`{/*` `{/*` adjacent inline spans',
+      '`a` text `{/*` earlier span before comment marker span',
+      '`` `{/*` unclosed double backtick followed by single-tick span',
+      '{/* ` */} backtick inside active comment does not keep comment open',
+      '{/* comment with `backtick` stays open across lines',
+      '```ts title="hidden-by-comment-with-backtick.ts"',
+      'export const hiddenByBacktick = 0;',
+      '```',
+      '*/}',
+      '`{/*` {/* real single-line comment */}',
+      '```ts title="still-extracted.ts"',
+      'export const kept = 1;',
+      '```',
+      '`{/*` {/* real multiline comment',
+      '```ts title="commented-after-span.ts"',
+      'export const hidden = 2;',
+      '```',
+      '*/}',
+      '```ts title="after-real-comment.ts"',
+      'export const after = 3;',
+      '```',
+      '`x` `12345{/*`',
+      '``{/*` ``',
+      'x ```{/*```',
+    ].join('\n');
+
+    expect(extractChapterTsSnippets('03-inline', cleanSource)).toEqual({
+      snippets: [
+        {
+          chapterSlug: '03-inline',
+          rawTitle: 'still-extracted.ts',
+          normalizedPath: 'still-extracted.ts',
+          bodyStartLine: 16,
+          code: 'export const kept = 1;',
+        },
+        {
+          chapterSlug: '03-inline',
+          rawTitle: 'after-real-comment.ts',
+          normalizedPath: 'after-real-comment.ts',
+          bodyStartLine: 24,
+          code: 'export const after = 3;',
+        },
+      ],
       issues: [],
+    });
+
+    const unclosedSingleTick = [
+      'text `{/* unclosed single backtick leaves comment open',
+      '```ts title="swallowed-single.ts"',
+      'export const never = 1;',
+      '```',
+    ].join('\n');
+
+    expect(
+      extractChapterTsSnippets('03-unclosed-tick', unclosedSingleTick),
+    ).toEqual({
+      snippets: [],
+      issues: [
+        {
+          kind: 'unclosed-comment',
+          chapterSlug: '03-unclosed-tick',
+          commentLine: 1,
+        },
+      ],
+    });
+
+    const unclosedDoubleTick = [
+      'intro line',
+      '``{/*` double backtick cannot match single backtick',
+      '```ts title="swallowed-double.ts"',
+      'export const never = 2;',
+      '```',
+    ].join('\n');
+
+    expect(
+      extractChapterTsSnippets('03-unclosed-double', unclosedDoubleTick),
+    ).toEqual({
+      snippets: [],
+      issues: [
+        {
+          kind: 'unclosed-comment',
+          chapterSlug: '03-unclosed-double',
+          commentLine: 2,
+        },
+      ],
+    });
+  });
+
+  it('reports blockquote-fence for titled TS fences inside blockquotes and ignores untitled, non-TS, invalid-info, or commented ones', () => {
+    const source = [
+      '> ```ts title="foo.ts"',
+      '> export const a = 1;',
+      '> ```',
+      '',
+      '> > ~~~mts title="bar.mts"',
+      '> > export const b = 2;',
+      '> > ~~~',
+      '',
+      '  >\t>```TypeScript title="baz.ts"',
+      '  >\t>```',
+      '',
+      '> ~~~ts title="tilde-with-backtick.ts" `allowed`',
+      '> ~~~',
+      '',
+      '> ```ts title=""',
+      '> ```',
+      '',
+      '> ```ts',
+      '> const untitled = 1;',
+      '> ```',
+      '',
+      '> ```bash title="ignored.ts"',
+      '> echo hi',
+      '> ```',
+      '',
+      '> ```ts title="a.ts" `backtick-in-info`',
+      '> ```',
+      '',
+      '> ```ts title=true',
+      '> ```',
+      '',
+      '{/*',
+      '> ```ts title="commented-quote.ts"',
+      '*/}',
+      '',
+      'note > ```ts title="inline-gt.ts"',
+      '',
+      '> ````ts title="four-backtick.ts"',
+      '> ````',
+      '',
+      '> ~~~~ts title="four-tilde.ts"',
+      '> ~~~~',
+    ].join('\n');
+
+    expect(extractChapterTsSnippets('03-blockquote', source)).toEqual({
+      snippets: [],
+      issues: [
+        {
+          kind: 'blockquote-fence',
+          chapterSlug: '03-blockquote',
+          fenceLine: 1,
+        },
+        {
+          kind: 'blockquote-fence',
+          chapterSlug: '03-blockquote',
+          fenceLine: 5,
+        },
+        {
+          kind: 'blockquote-fence',
+          chapterSlug: '03-blockquote',
+          fenceLine: 9,
+        },
+        {
+          kind: 'blockquote-fence',
+          chapterSlug: '03-blockquote',
+          fenceLine: 12,
+        },
+        {
+          kind: 'blockquote-fence',
+          chapterSlug: '03-blockquote',
+          fenceLine: 15,
+        },
+        {
+          kind: 'blockquote-fence',
+          chapterSlug: '03-blockquote',
+          fenceLine: 38,
+        },
+        {
+          kind: 'blockquote-fence',
+          chapterSlug: '03-blockquote',
+          fenceLine: 41,
+        },
+      ],
     });
   });
 
@@ -518,7 +739,7 @@ describe('planVirtualWorkspace', () => {
     ]);
   });
 
-  it('supports custom shimFileName and leaves setupConfigPath undefined when setup/e2e.config.ts is absent', () => {
+  it('always places the shim at __shims__.ts and leaves setupConfigPath undefined when setup/e2e.config.ts is absent', () => {
     const nonSetupConfig: ChapterTsSnippet = {
       chapterSlug: '01-setup',
       rawTitle: 'e2e.config.ts',
@@ -537,12 +758,11 @@ describe('planVirtualWorkspace', () => {
     const plan = planVirtualWorkspace([nonSetupConfig, setupOtherFile], {
       virtualRoot: '/virtual',
       shimCode: '// shim',
-      shimFileName: 'types/custom-shims.ts',
     });
 
     expect(plan.setupConfigPath).toBeUndefined();
     expect(plan.rootNames).toEqual([
-      '/virtual/types/custom-shims.ts',
+      '/virtual/__shims__.ts',
       '/virtual/01-setup/e2e.config.ts',
       '/virtual/setup/tests/smoke.e2e.ts',
     ]);
@@ -551,8 +771,14 @@ describe('planVirtualWorkspace', () => {
       '/virtual/01-setup',
       '/virtual/setup',
       '/virtual/setup/tests',
-      '/virtual/types',
     ]);
+
+    const emptyPlan = planVirtualWorkspace([], {
+      virtualRoot: '/empty-virtual',
+      shimCode: '// shim',
+    });
+    expect(emptyPlan.rootNames).toEqual(['/empty-virtual/__shims__.ts']);
+    expect([...emptyPlan.directories]).toEqual(['/empty-virtual']);
   });
 
   it('reports duplicate-file issues within the same chapter without overwriting the first snippet', () => {
@@ -611,10 +837,6 @@ describe('resolveSetupConfigFallback', () => {
       specifier: './e2e.config.ts',
     },
     {
-      containingFile: '/repo/__virtual__/12-ci/e2e.merge.config.ts',
-      specifier: './e2e.config.mts',
-    },
-    {
       containingFile: '/repo/__virtual__/12-ci/tests/sub/spec.e2e.ts',
       specifier: '../../e2e.config',
     },
@@ -624,7 +846,7 @@ describe('resolveSetupConfigFallback', () => {
     },
     {
       containingFile: '/repo/__virtual__/12-ci/e2e.merge.config.ts',
-      specifier: './sub/../e2e.config.mts',
+      specifier: './sub/../e2e.config.ts',
     },
     {
       containingFile: '/repo/__virtual__/a/e2e.merge.config.ts',
@@ -717,6 +939,12 @@ describe('resolveSetupConfigFallback', () => {
       label: 'target is a different config file (.js)',
       containingFile: '/repo/__virtual__/12-ci/e2e.merge.config.ts',
       specifier: './e2e.config.js',
+      configPath: setupConfigPath,
+    },
+    {
+      label: 'target is non-existent config extension (.mts)',
+      containingFile: '/repo/__virtual__/12-ci/e2e.merge.config.ts',
+      specifier: './e2e.config.mts',
       configPath: setupConfigPath,
     },
     {
@@ -813,7 +1041,7 @@ describe('formatSnippetDiagnostics', () => {
         line: 431,
         column: 39,
         message: "Property 'replayed' does not exist.",
-        text: "16-core-and-multi-session (my-e2e-hands-on/scripts/core-agent.ts:431:39) [TS2339]: Property 'replayed' does not exist.",
+        text: "src/content/chapters/16-core-and-multi-session.mdx:431:39 (my-e2e-hands-on/scripts/core-agent.ts) [TS2339]: Property 'replayed' does not exist.",
       },
       {
         code: 'TS2345',
@@ -821,14 +1049,14 @@ describe('formatSnippetDiagnostics', () => {
         file: 'my-e2e-hands-on/scripts/core-agent.ts',
         line: 402,
         message: 'Line-only diagnostic.',
-        text: '16-core-and-multi-session (my-e2e-hands-on/scripts/core-agent.ts:402) [TS2345]: Line-only diagnostic.',
+        text: 'src/content/chapters/16-core-and-multi-session.mdx:402 (my-e2e-hands-on/scripts/core-agent.ts) [TS2345]: Line-only diagnostic.',
       },
       {
         code: 'TS2307',
         chapter: '16-core-and-multi-session',
         file: 'my-e2e-hands-on/scripts/core-agent.ts',
         message: 'File-only diagnostic.',
-        text: '16-core-and-multi-session (my-e2e-hands-on/scripts/core-agent.ts) [TS2307]: File-only diagnostic.',
+        text: 'src/content/chapters/16-core-and-multi-session.mdx (my-e2e-hands-on/scripts/core-agent.ts) [TS2307]: File-only diagnostic.',
       },
       {
         code: 'TS2305',

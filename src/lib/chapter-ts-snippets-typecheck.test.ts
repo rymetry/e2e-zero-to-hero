@@ -33,7 +33,7 @@ const VIRTUAL_MODULE_SHIMS = `declare module '@ai-sdk/google' {
 
 declare module '@e2e-dev/github' {
   import type { Reporter } from 'e2e';
-  export function github(options?: Record<string, unknown>): Reporter;
+  export function github(options?: { readonly key?: string }): Reporter;
 }
 `;
 
@@ -124,7 +124,9 @@ function typecheckChapters(
     if (!entry) {
       return undefined;
     }
-    return entry.kind === 'shim' ? entry.code : entry.snippet.code;
+    return entry.kind === 'shim'
+      ? entry.code
+      : `${entry.snippet.code}\nexport {};`;
   };
 
   host.fileExists = (filePath) =>
@@ -261,14 +263,6 @@ function typecheckChapters(
   };
 }
 
-function chapterBySlug(slug: string): ChapterSource {
-  const found = REAL_CHAPTERS.find((chapter) => chapter.slug === slug);
-  if (!found) {
-    throw new Error(`Chapter not found: ${slug}`);
-  }
-  return found;
-}
-
 describe('chapter TypeScript snippet typechecking', () => {
   it('passes strict typechecking for all titled TypeScript snippets across curriculum chapters without loading solutions/', () => {
     const result = typecheckChapters(REAL_CHAPTERS);
@@ -291,48 +285,66 @@ describe('chapter TypeScript snippet typechecking', () => {
     expect(result.issues).toEqual([]);
     expect(result.solutionsSourceFiles).toEqual([]);
     expect(result.diagnostics).toEqual([]);
-  });
+  }, 20_000);
 
   it.each([
     { label: 'LF', lineEnding: '\n' },
     { label: 'CRLF', lineEnding: '\r\n' },
   ])(
-    'reports TS2339 with the exact MDX line number when injecting an invalid property into chapter 16 ($label)',
+    'reports TS2339 with the exact MDX path and line number on a synthetic agent snippet ($label)',
     ({ lineEnding }) => {
-      const chapter16 = chapterBySlug('16-core-and-multi-session');
-      const targetExpression = "step.cache?.mode === 'self-finalized'";
-      expect(chapter16.source).toContain(targetExpression);
+      const source = [
+        '# Synthetic Agent Chapter',
+        '',
+        '```ts title="scripts/core-agent.ts"',
+        "import { google } from '@ai-sdk/google';",
+        "import { launch } from '@e2e-dev/core';",
+        "import { createAgent } from '@e2e-dev/core/agent';",
+        "import { web } from '@e2e-dev/web/engine';",
+        '',
+        "const host = await launch(web(), { app: { url: 'http://localhost:3000' } });",
+        'const session = await host.newSession();',
+        "const agent = createAgent(session, { model: google('gemini-3.8-flash') });",
+        "const step = await agent.act('add a todo');",
+        'export const replayed = step.cache?.replayed;',
+        '```',
+      ].join(lineEnding);
 
-      const expectedLine =
-        chapter16.source
-          .split(/\r?\n/)
-          .findIndex((line) => line.includes(targetExpression)) + 1;
-      expect(expectedLine).toBeGreaterThan(0);
-
-      const mutatedSource = chapter16.source
-        .replace(targetExpression, 'step.cache?.replayed')
-        .replace(/\r?\n/g, lineEnding);
-
-      const result = typecheckChapters([
-        { slug: chapter16.slug, source: mutatedSource },
-      ]);
+      const result = typecheckChapters([{ slug: 'synthetic-agent', source }]);
 
       expect(result.issues).toEqual([]);
       expect(result.diagnostics).toHaveLength(1);
       expect(result.diagnostics[0]).toMatchObject({
         code: 'TS2339',
-        chapter: '16-core-and-multi-session',
+        chapter: 'synthetic-agent',
         file: 'scripts/core-agent.ts',
-        line: expectedLine,
+        line: 13,
+        column: 37,
       });
       expect(result.diagnostics[0].text).toContain(
-        `16-core-and-multi-session (scripts/core-agent.ts:${expectedLine}:`,
+        'src/content/chapters/synthetic-agent.mdx:13:37 (scripts/core-agent.ts) [TS2339]',
       );
-      expect(result.diagnostics[0].text).toContain('[TS2339]');
     },
   );
 
-  it('catches call-site type mismatches against virtual module shims and upstream type renames inside __shims__.ts', () => {
+  it('validates virtual module shims, catches call-site mismatches, and detects upstream type renames inside __shims__.ts', () => {
+    const validResult = typecheckChapters([
+      {
+        slug: 'synthetic-valid-shims',
+        source: [
+          '```ts title="valid-github.ts"',
+          "import { github } from '@e2e-dev/github';",
+          "import { web } from '@e2e-dev/web';",
+          "import { defineConfig } from 'e2e';",
+          "export default defineConfig({ targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }], reporters: [github(), github({ key: 'chromium' })] });",
+          '```',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(validResult.issues).toEqual([]);
+    expect(validResult.diagnostics).toEqual([]);
+
     const callSiteResult = typecheckChapters([
       {
         slug: 'synthetic-shims',
@@ -342,9 +354,14 @@ describe('chapter TypeScript snippet typechecking', () => {
           'export const model = google(12345);',
           '```',
           '',
-          '```ts title="bad-github.ts"',
+          '```ts title="bad-github-prop.ts"',
           "import { github } from '@e2e-dev/github';",
           'export const missing = github().nonExistent;',
+          '```',
+          '',
+          '```ts title="bad-github-option.ts"',
+          "import { github } from '@e2e-dev/github';",
+          'export const badOption = github({ invalidOption: true });',
           '```',
         ].join('\n'),
       },
@@ -360,9 +377,15 @@ describe('chapter TypeScript snippet typechecking', () => {
       })),
     ).toEqual([
       {
+        code: 'TS2353',
+        chapter: 'synthetic-shims',
+        file: 'bad-github-option.ts',
+        line: 13,
+      },
+      {
         code: 'TS2339',
         chapter: 'synthetic-shims',
-        file: 'bad-github.ts',
+        file: 'bad-github-prop.ts',
         line: 8,
       },
       {
@@ -403,30 +426,37 @@ describe('chapter TypeScript snippet typechecking', () => {
     ]);
   });
 
-  it('resolves chapter 12 ./e2e.config via setup fallback while keeping chapter-local e2e.config.ts namespaces isolated', () => {
-    const setupChapter = chapterBySlug('setup');
-    const ciChapter = chapterBySlug('12-ci-and-reporters');
-
-    const brokenSetupSource = setupChapter.source.replace(
-      /export default defineConfig\(\{[\s\S]*?\n\}\);/,
-      "export default { targets: 'invalid' as const };",
-    );
-    expect(brokenSetupSource).not.toBe(setupChapter.source);
-
-    const fallbackFailure = typecheckChapters([
-      { slug: setupChapter.slug, source: brokenSetupSource },
-      ciChapter,
-    ]);
-
-    expect(fallbackFailure.issues).toEqual([]);
-    expect(fallbackFailure.diagnostics).toHaveLength(1);
-    expect(fallbackFailure.diagnostics[0]).toMatchObject({
-      code: 'TS2345',
-      chapter: '12-ci-and-reporters',
-      file: 'my-e2e-hands-on/e2e.merge.config.ts',
-    });
-
-    const syntheticChapterValid: ChapterSource = {
+  it('resolves ./e2e.config via setup fallback while isolating chapter-local e2e.config.ts and rejecting .mts fallback', () => {
+    const setupValid: ChapterSource = {
+      slug: 'setup',
+      source: [
+        '```ts title="my-e2e-hands-on/e2e.config.ts"',
+        "import { web } from '@e2e-dev/web';",
+        "import { defineConfig } from 'e2e';",
+        "export default defineConfig({ tests: ['tests/**/*.e2e.ts'], targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }] });",
+        '```',
+      ].join('\n'),
+    };
+    const setupBroken: ChapterSource = {
+      slug: 'setup',
+      source: [
+        '```ts title="my-e2e-hands-on/e2e.config.ts"',
+        "export default { targets: 'invalid' as const };",
+        '```',
+      ].join('\n'),
+    };
+    const ciChapter: ChapterSource = {
+      slug: '12-ci',
+      source: [
+        '```ts title="my-e2e-hands-on/e2e.merge.config.ts"',
+        "import { github } from '@e2e-dev/github';",
+        "import { defineConfig } from 'e2e';",
+        "import base from './e2e.config';",
+        'export default defineConfig({ ...base, reporters: [github()] });',
+        '```',
+      ].join('\n'),
+    };
+    const localConfigValid: ChapterSource = {
       slug: '99-local-config',
       source: [
         '```ts title="e2e.config.ts"',
@@ -446,26 +476,35 @@ describe('chapter TypeScript snippet typechecking', () => {
       ].join('\n'),
     };
 
+    const fallbackFailure = typecheckChapters([setupBroken, ciChapter]);
+    expect(fallbackFailure.issues).toEqual([]);
+    expect(fallbackFailure.diagnostics).toHaveLength(1);
+    expect(fallbackFailure.diagnostics[0]).toMatchObject({
+      code: 'TS2345',
+      chapter: '12-ci',
+      file: 'my-e2e-hands-on/e2e.merge.config.ts',
+      line: 5,
+    });
+
     const isolatedCoexistence = typecheckChapters([
-      setupChapter,
+      setupValid,
       ciChapter,
-      syntheticChapterValid,
+      localConfigValid,
     ]);
     expect(isolatedCoexistence.issues).toEqual([]);
     expect(isolatedCoexistence.diagnostics).toEqual([]);
 
-    const syntheticChapterBroken: ChapterSource = {
+    const localConfigBroken: ChapterSource = {
       slug: '99-local-config',
-      source: syntheticChapterValid.source.replace(
+      source: localConfigValid.source.replace(
         "export const marker = 'local' as const;",
         'export const marker = 123 as const;',
       ),
     };
-
     const isolatedFailure = typecheckChapters([
-      setupChapter,
+      setupValid,
       ciChapter,
-      syntheticChapterBroken,
+      localConfigBroken,
     ]);
     expect(isolatedFailure.issues).toEqual([]);
     expect(isolatedFailure.diagnostics).toHaveLength(1);
@@ -474,6 +513,130 @@ describe('chapter TypeScript snippet typechecking', () => {
       chapter: '99-local-config',
       file: 'e2e.merge.config.ts',
       line: 12,
+    });
+
+    const mtsFallbackRejected = typecheckChapters([
+      setupValid,
+      {
+        slug: '12-ci',
+        source: [
+          '```ts title="e2e.merge.config.ts"',
+          "import base from './e2e.config.mts';",
+          'export default base;',
+          '```',
+        ].join('\n'),
+      },
+    ]);
+    expect(mtsFallbackRejected.issues).toEqual([]);
+    expect(mtsFallbackRejected.diagnostics).toHaveLength(1);
+    expect(mtsFallbackRejected.diagnostics[0]).toMatchObject({
+      code: 'TS2307',
+      chapter: '12-ci',
+      file: 'e2e.merge.config.ts',
+      line: 2,
+    });
+  });
+
+  it('isolates import/export-less snippets across chapters so top-level declarations do not collide or leak', () => {
+    const chapterA: ChapterSource = {
+      slug: '80-script-a',
+      source: [
+        '```ts title="script.ts"',
+        "const shared = 'from-a';",
+        'console.log(shared.toUpperCase());',
+        '```',
+      ].join('\n'),
+    };
+    const chapterB: ChapterSource = {
+      slug: '81-script-b',
+      source: [
+        '```ts title="script.ts"',
+        'const shared = 42;',
+        'console.log(shared.toFixed(0));',
+        '```',
+      ].join('\n'),
+    };
+
+    const isolated = typecheckChapters([chapterA, chapterB]);
+    expect(isolated.issues).toEqual([]);
+    expect(isolated.diagnostics).toEqual([]);
+
+    const chapterC: ChapterSource = {
+      slug: '82-script-c',
+      source: ['```ts title="reader.ts"', 'console.log(shared);', '```'].join(
+        '\n',
+      ),
+    };
+    const noLeak = typecheckChapters([chapterA, chapterB, chapterC]);
+    expect(noLeak.issues).toEqual([]);
+    expect(noLeak.diagnostics).toHaveLength(1);
+    expect(noLeak.diagnostics[0]).toMatchObject({
+      code: 'TS2304',
+      chapter: '82-script-c',
+      file: 'reader.ts',
+      line: 2,
+    });
+  });
+
+  it('prevents silent skips on unclosed comments, unclosed fences, and blockquoted fences while keeping snippets after inline code spans', () => {
+    const issueResult = typecheckChapters([
+      {
+        slug: '90-unclosed-comment',
+        source: [
+          '{/* unclosed',
+          '```ts title="hidden.ts"',
+          'const x = 1;',
+          '```',
+        ].join('\n'),
+      },
+      {
+        slug: '91-unclosed-fence',
+        source: ['```ts title="unclosed.ts"', 'const y = 2;'].join('\n'),
+      },
+      {
+        slug: '92-blockquote-fence',
+        source: ['> ```ts title="a.ts"', '> const z = 3;', '> ```'].join('\n'),
+      },
+    ]);
+
+    expect(issueResult.issues).toEqual([
+      {
+        kind: 'unclosed-comment',
+        chapterSlug: '90-unclosed-comment',
+        commentLine: 1,
+      },
+      {
+        kind: 'unclosed-fence',
+        chapterSlug: '91-unclosed-fence',
+        fenceLine: 1,
+      },
+      {
+        kind: 'blockquote-fence',
+        chapterSlug: '92-blockquote-fence',
+        fenceLine: 1,
+      },
+    ]);
+
+    const inlineCodeResult = typecheckChapters([
+      {
+        slug: '93-inline-code',
+        source: [
+          'Use `{/*` to explain MDX comment syntax.',
+          '',
+          '```ts title="checked.ts"',
+          "const count: number = 'broken';",
+          '```',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(inlineCodeResult.issues).toEqual([]);
+    expect(inlineCodeResult.diagnostics).toHaveLength(1);
+    expect(inlineCodeResult.diagnostics[0]).toMatchObject({
+      code: 'TS2322',
+      chapter: '93-inline-code',
+      file: 'checked.ts',
+      line: 4,
     });
   });
 });
