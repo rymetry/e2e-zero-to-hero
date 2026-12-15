@@ -44,3 +44,6 @@ coverage/
 .claude/worktrees/
 CLAUDE.local.md
 AGENTS.override.md
+
+# Site verification evidence
+.verify/
