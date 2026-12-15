@@ -323,8 +323,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     symptom:
       '保存済みセッションまたは `@e2e-dev/core` の `SessionState` を復元するタイミングで不一致エラーになり、例外または終了コード 2 で失敗します。',
     cause:
-      '状態を保存したときとは異なる実行・ターゲット・エンジン・プラットフォーム・アプリ（`app.identity`）のホストへ復元しようとしました。',
-    fix: '保存時と同じエンジン・プラットフォーム・アプリのホストで復元します。`localhost` と `127.0.0.1` のように URL 表記が変わる場合は、保存側と復元側の双方で同じ `app.identity` を指定します。',
+      '保存時とは異なる実行・ターゲット・エンジン・プラットフォーム・アプリ（`app.identity`）で復元しようとした、または `@e2e-dev/core` で別のエンジン・プラットフォーム・アプリのホストへ `SessionState` を渡しました。',
+    fix: '保存時と同じ実行・ターゲット・エンジン・プラットフォーム・アプリ（単体実行では同じ条件のホスト）で復元します。`localhost` と `127.0.0.1` のように URL 表記が変わる場合は、保存側と復元側の双方で同じ `app.identity` を指定します。',
     chapterSlug: '16-core-and-multi-session',
     chapterLabel: '第 16 章 マルチセッションと単体自動化（@e2e-dev/core）',
   },
@@ -667,7 +667,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     symptom:
       'エンジンやホスト・セッションの制御規約に違反し、例外または終了コード 3 で失敗します。',
     cause:
-      '`@e2e-dev/core` で別のホストが所有中のエンジンインスタンスを再度 `launch()` に渡した、開いているセッションを閉じないまま同じホストで `host.newSession()` を呼んだ、または閉じたホストを操作しました。ランナーの `openHost` やワーカー通信で試行が重なった場合も起きます。',
+      '`@e2e-dev/core` で別のホストが所有中のエンジンインスタンスを再度 `launch()` に渡した、開いているセッションを閉じないまま同じホストで `host.newSession()` を呼んだ、または閉じたホストで `host.newSession()` を呼びました。ランナーの `openHost` やワーカー通信で試行が重なった場合も起きます。',
     fix: '`launch(web(), ...)` のように毎回新しいエンジンインスタンスを渡し、同じホストで次のセッションを開く前に `await session.close()` を呼びます。並列にセッションを開く場合は別のホストを `launch()` します。',
     chapterSlug: '16-core-and-multi-session',
     chapterLabel: '第 16 章 マルチセッションと単体自動化（@e2e-dev/core）',
