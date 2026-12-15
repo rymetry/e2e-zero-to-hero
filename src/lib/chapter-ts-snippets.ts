@@ -43,6 +43,13 @@ export type SnippetPlanIssue =
       readonly kind: 'nested-titled-fence';
       readonly chapterSlug: string;
       readonly fenceLine: number;
+    }
+  | {
+      readonly kind: 'comment-titled-fence';
+      readonly chapterSlug: string;
+      readonly commentPath: string;
+      readonly fenceLine: number;
+      readonly commentLine: number;
     };
 
 export interface ExtractChapterTsSnippetsResult {
@@ -102,7 +109,10 @@ const CONTAINER_OPENING_FENCE =
   /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d+[.)])[ \t]+)+(`{3,}|~{3,})(.*)/;
 const CLOSING_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
 const TS_LANGUAGES = new Set(['ts', 'typescript', 'mts']);
-const FENCE_INFO_WITH_META = /(\S+)\s(.+)/;
+const FENCE_INFO = /(\S+)(?:\s(.+))?/;
+const COMMENT_TITLE_SCAN_LINES = 4;
+const COMMENT_TITLE_LINE =
+  /^[ \t]*(?:\/\/[ \t]*(\S+)|\/\*[ \t]*(\S+?)[ \t]*\*\/)[ \t]*$/;
 const LEADING_PROJECT_PREFIX = 'my-e2e-hands-on/';
 const VALID_TS_FILENAME = /.\.m?ts$/;
 const SHIM_FILE_NAME = '__shims__.ts';
@@ -187,19 +197,28 @@ function scanMdxCommentState(line: string, inComment: boolean): boolean {
   }
 }
 
-function extractTsTitle(info: string): string | undefined {
-  const infoMatch = FENCE_INFO_WITH_META.exec(info);
+function parseTsFenceInfo(
+  info: string,
+): { readonly rawTitle: string | undefined } | undefined {
+  const infoMatch = FENCE_INFO.exec(info);
   if (!infoMatch || !TS_LANGUAGES.has(infoMatch[1].toLowerCase())) {
     return undefined;
   }
-  return new MetaOptions(infoMatch[2]).getString('title');
+  const meta = infoMatch[2];
+  return {
+    rawTitle:
+      meta !== undefined ? new MetaOptions(meta).getString('title') : undefined,
+  };
 }
 
 function hasTitledTsOpeningFence(line: string): boolean {
   const opening =
     parseOpeningFence(line, OPENING_FENCE) ??
     parseOpeningFence(line, CONTAINER_OPENING_FENCE);
-  return opening !== undefined && extractTsTitle(opening.info) !== undefined;
+  return (
+    opening !== undefined &&
+    parseTsFenceInfo(opening.info)?.rawTitle !== undefined
+  );
 }
 
 function normalizeSnippetPath(rawTitle: string): string | undefined {
@@ -227,6 +246,24 @@ function normalizeSnippetPath(rawTitle: string): string | undefined {
     : rawTitle;
 }
 
+function findCommentTitle(
+  bodyLines: readonly string[],
+): { readonly commentPath: string; readonly lineIndex: number } | undefined {
+  for (const [lineIndex, line] of bodyLines
+    .slice(0, COMMENT_TITLE_SCAN_LINES)
+    .entries()) {
+    const match = COMMENT_TITLE_LINE.exec(line);
+    if (!match) {
+      continue;
+    }
+    const commentPath = match[1] ?? match[2];
+    if (normalizeSnippetPath(commentPath) !== undefined) {
+      return { commentPath, lineIndex };
+    }
+  }
+  return undefined;
+}
+
 export function extractChapterTsSnippets(
   chapterSlug: string,
   mdxSource: string,
@@ -242,24 +279,37 @@ export function extractChapterTsSnippets(
 
     if (state.kind === 'fence') {
       if (isClosingFence(line, state.char, state.length)) {
-        const rawTitle = extractTsTitle(state.info);
-        if (rawTitle !== undefined) {
-          const normalizedPath = normalizeSnippetPath(rawTitle);
-          if (normalizedPath === undefined) {
-            issues.push({
-              kind: 'invalid-title',
-              chapterSlug,
-              rawTitle,
-              fenceLine: state.fenceLine,
-            });
+        const tsFence = parseTsFenceInfo(state.info);
+        if (tsFence !== undefined) {
+          if (tsFence.rawTitle !== undefined) {
+            const normalizedPath = normalizeSnippetPath(tsFence.rawTitle);
+            if (normalizedPath === undefined) {
+              issues.push({
+                kind: 'invalid-title',
+                chapterSlug,
+                rawTitle: tsFence.rawTitle,
+                fenceLine: state.fenceLine,
+              });
+            } else {
+              snippets.push({
+                chapterSlug,
+                rawTitle: tsFence.rawTitle,
+                normalizedPath,
+                bodyStartLine: state.fenceLine + 1,
+                code: state.bodyLines.join('\n'),
+              });
+            }
           } else {
-            snippets.push({
-              chapterSlug,
-              rawTitle,
-              normalizedPath,
-              bodyStartLine: state.fenceLine + 1,
-              code: state.bodyLines.join('\n'),
-            });
+            const commentTitle = findCommentTitle(state.bodyLines);
+            if (commentTitle !== undefined) {
+              issues.push({
+                kind: 'comment-titled-fence',
+                chapterSlug,
+                commentPath: commentTitle.commentPath,
+                fenceLine: state.fenceLine,
+                commentLine: state.fenceLine + 1 + commentTitle.lineIndex,
+              });
+            }
           }
         }
         state = { kind: 'text' };
@@ -297,7 +347,10 @@ export function extractChapterTsSnippets(
     }
 
     const containerFence = parseOpeningFence(line, CONTAINER_OPENING_FENCE);
-    if (containerFence && extractTsTitle(containerFence.info) !== undefined) {
+    if (
+      containerFence &&
+      parseTsFenceInfo(containerFence.info)?.rawTitle !== undefined
+    ) {
       issues.push({
         kind: 'container-fence',
         chapterSlug,

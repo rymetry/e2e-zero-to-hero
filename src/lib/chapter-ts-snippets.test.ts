@@ -784,6 +784,220 @@ describe('extractChapterTsSnippets', () => {
       ],
     });
   });
+
+  it('reports comment-titled-fence for bare TS/MTS filename comments in the first 4 body lines of untitled TS fences', () => {
+    const source = [
+      '```ts',
+      '// tests/line1.ts',
+      'export const a = 1;',
+      '```',
+      '',
+      '```TypeScript',
+      '/* scripts/block.mts */',
+      'export const b = 2;',
+      '```',
+      '',
+      '~~~MTS',
+      '  //\ttests/spaced.ts\t ',
+      '~~~',
+      '',
+      '```TS ins={1}',
+      '\t/*\tscripts/meta.mts\t*/  ',
+      'export const d = 4;',
+      '```',
+      '',
+      '```ts title=true',
+      '/*compact.ts*/',
+      '```',
+      '',
+      '```ts',
+      '// e2e.config.ts（抜粋）',
+      'const first = 1;',
+      '',
+      '// tests/fourth-line.ts',
+      '// tests/fifth-line-ignored.ts',
+      '```',
+      '',
+      '```ts',
+      '// tests/first-hit.ts',
+      '// tests/second-hit.ts',
+      '```',
+      '',
+      '```ts',
+      '// my-e2e-hands-on/e2e.config.ts',
+      '```',
+      '',
+      '```ts',
+      '//nospace.ts',
+      '```',
+    ].join('\n');
+
+    expect(extractChapterTsSnippets('06-comment-title', source)).toEqual({
+      snippets: [],
+      issues: [
+        {
+          kind: 'comment-titled-fence',
+          chapterSlug: '06-comment-title',
+          commentPath: 'tests/line1.ts',
+          fenceLine: 1,
+          commentLine: 2,
+        },
+        {
+          kind: 'comment-titled-fence',
+          chapterSlug: '06-comment-title',
+          commentPath: 'scripts/block.mts',
+          fenceLine: 6,
+          commentLine: 7,
+        },
+        {
+          kind: 'comment-titled-fence',
+          chapterSlug: '06-comment-title',
+          commentPath: 'tests/spaced.ts',
+          fenceLine: 11,
+          commentLine: 12,
+        },
+        {
+          kind: 'comment-titled-fence',
+          chapterSlug: '06-comment-title',
+          commentPath: 'scripts/meta.mts',
+          fenceLine: 15,
+          commentLine: 16,
+        },
+        {
+          kind: 'comment-titled-fence',
+          chapterSlug: '06-comment-title',
+          commentPath: 'compact.ts',
+          fenceLine: 20,
+          commentLine: 21,
+        },
+        {
+          kind: 'comment-titled-fence',
+          chapterSlug: '06-comment-title',
+          commentPath: 'tests/fourth-line.ts',
+          fenceLine: 24,
+          commentLine: 28,
+        },
+        {
+          kind: 'comment-titled-fence',
+          chapterSlug: '06-comment-title',
+          commentPath: 'tests/first-hit.ts',
+          fenceLine: 32,
+          commentLine: 33,
+        },
+        {
+          kind: 'comment-titled-fence',
+          chapterSlug: '06-comment-title',
+          commentPath: 'my-e2e-hands-on/e2e.config.ts',
+          fenceLine: 37,
+          commentLine: 38,
+        },
+        {
+          kind: 'comment-titled-fence',
+          chapterSlug: '06-comment-title',
+          commentPath: 'nospace.ts',
+          fenceLine: 41,
+          commentLine: 42,
+        },
+      ],
+    });
+  });
+
+  it('ignores excerpt notes, invalid paths, lines beyond line 4, non-TS fences, and titled fences for comment-titled-fence', () => {
+    const source = [
+      '```ts',
+      '// e2e.config.ts（抜粋）',
+      'const a = 1;',
+      '```',
+      '',
+      '```ts',
+      '// tests/a.ts に足す',
+      'const b = 2;',
+      '```',
+      '',
+      '```ts',
+      '// See tests/a.ts',
+      '/* a.ts（抜粋） */',
+      '/* a.ts */ const inlineAfter = 1;',
+      'const inlineBefore = 1; // a.ts',
+      '```',
+      '',
+      '```ts',
+      '// .ts',
+      '/* .mts */',
+      '// ../a.ts',
+      '// https://example.com/a.ts',
+      '```',
+      '',
+      '```ts',
+      '// foo.js',
+      '//',
+      '/* */',
+      '```',
+      '',
+      '```ts',
+      'const line1 = 1;',
+      'const line2 = 2;',
+      'const line3 = 3;',
+      'const line4 = 4;',
+      '// tests/fifth-line.ts',
+      '```',
+      '',
+      '```js',
+      '// scripts/run.ts',
+      '```',
+      '',
+      '```bash',
+      '// tests/ignored.ts',
+      '```',
+      '',
+      '```',
+      '// tests/plain.ts',
+      '```',
+      '',
+      '```ts title="tests/explicit.ts"',
+      '// tests/explicit.ts',
+      'export const explicit = 1;',
+      '```',
+    ].join('\n');
+
+    expect(extractChapterTsSnippets('06-comment-ignored', source)).toEqual({
+      snippets: [
+        {
+          chapterSlug: '06-comment-ignored',
+          rawTitle: 'tests/explicit.ts',
+          normalizedPath: 'tests/explicit.ts',
+          bodyStartLine: 52,
+          code: ['// tests/explicit.ts', 'export const explicit = 1;'].join(
+            '\n',
+          ),
+        },
+      ],
+      issues: [],
+    });
+
+    const invalidTitledSource = [
+      '```ts title=""',
+      '// tests/still-invalid-title.ts',
+      '```',
+    ].join('\n');
+
+    expect(
+      extractChapterTsSnippets(
+        '06-invalid-title-priority',
+        invalidTitledSource,
+      ),
+    ).toEqual({
+      snippets: [],
+      issues: [
+        {
+          kind: 'invalid-title',
+          chapterSlug: '06-invalid-title-priority',
+          rawTitle: '',
+          fenceLine: 1,
+        },
+      ],
+    });
+  });
 });
 
 describe('planVirtualWorkspace', () => {

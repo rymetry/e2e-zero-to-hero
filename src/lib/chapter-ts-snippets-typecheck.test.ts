@@ -269,13 +269,17 @@ describe('chapter TypeScript snippet typechecking', () => {
 
     expect(result.issues).toEqual([]);
     expect(result.snippets.length).toBeGreaterThan(0);
-    expect(
-      result.snippets.some(
-        (snippet) =>
-          snippet.chapterSlug === 'setup' &&
-          snippet.normalizedPath === 'e2e.config.ts',
+    const extractedFiles = new Set(
+      result.snippets.map(
+        (snippet) => `${snippet.chapterSlug}/${snippet.normalizedPath}`,
       ),
-    ).toBe(true);
+    );
+    expect(extractedFiles).toContain('setup/e2e.config.ts');
+    expect(extractedFiles).toContain(
+      '04-test-structure/tests/04-test-structure/accounts.ts',
+    );
+    expect(extractedFiles).toContain('15-services/services/email.ts');
+    expect(extractedFiles).toContain('15-services/tests-services/fixtures.ts');
     expect(result.solutionsSourceFiles).toEqual([]);
     expect(result.diagnostics).toEqual([]);
   }, 20_000);
@@ -389,10 +393,26 @@ describe('chapter TypeScript snippet typechecking', () => {
       },
     ]);
 
+    const findLineNumber = (source: string, needle: string): number => {
+      const lineIndex = source
+        .split('\n')
+        .findIndex((line) => line.includes(needle));
+      expect(lineIndex).toBeGreaterThanOrEqual(0);
+      return lineIndex + 1;
+    };
+
     const brokenShim = VIRTUAL_MODULE_SHIMS.replaceAll(
       'ModelInstance',
       'NonExistentModelType',
     ).replaceAll('Reporter', 'NonExistentReporterType');
+    const modelImportLine = findLineNumber(
+      brokenShim,
+      'import type { NonExistentModelType }',
+    );
+    const reporterImportLine = findLineNumber(
+      brokenShim,
+      'import type { NonExistentReporterType }',
+    );
     const shimRenameResult = typecheckChapters([], brokenShim);
 
     expect(shimRenameResult.issues).toEqual([]);
@@ -408,13 +428,57 @@ describe('chapter TypeScript snippet typechecking', () => {
         code: 'TS2305',
         chapter: '__shims__',
         file: '__shims__.ts',
-        line: 2,
+        line: modelImportLine,
       },
       {
         code: 'TS2305',
         chapter: '__shims__',
         file: '__shims__.ts',
-        line: 7,
+        line: reporterImportLine,
+      },
+    ]);
+
+    const leadingDummyShim = [
+      "declare module 'synthetic-leading-shim' {",
+      '  export const value: number;',
+      '}',
+      '',
+    ].join('\n');
+    const shiftedBrokenShim = `${leadingDummyShim}\n${brokenShim}`;
+    const shiftedModelImportLine = findLineNumber(
+      shiftedBrokenShim,
+      'import type { NonExistentModelType }',
+    );
+    const shiftedReporterImportLine = findLineNumber(
+      shiftedBrokenShim,
+      'import type { NonExistentReporterType }',
+    );
+    expect(shiftedModelImportLine).toBe(modelImportLine + 4);
+    expect(shiftedReporterImportLine).toBe(reporterImportLine + 4);
+
+    const shiftedShimRenameResult = typecheckChapters([], shiftedBrokenShim);
+    expect(shiftedShimRenameResult.issues).toEqual([]);
+    expect(
+      shiftedShimRenameResult.diagnostics.map(
+        ({ code, chapter, file, line }) => ({
+          code,
+          chapter,
+          file,
+          line,
+        }),
+      ),
+    ).toEqual([
+      {
+        code: 'TS2305',
+        chapter: '__shims__',
+        file: '__shims__.ts',
+        line: shiftedModelImportLine,
+      },
+      {
+        code: 'TS2305',
+        chapter: '__shims__',
+        file: '__shims__.ts',
+        line: shiftedReporterImportLine,
       },
     ]);
   });
@@ -571,7 +635,7 @@ describe('chapter TypeScript snippet typechecking', () => {
     });
   });
 
-  it('prevents silent skips on malformed fences, comments, container fences, and duplicate files while keeping snippets after inline code spans', () => {
+  it('prevents silent skips on malformed fences, comments, container fences, comment-titled fences, and duplicate files while keeping snippets after inline code spans', () => {
     const issueResult = typecheckChapters([
       {
         slug: '90-unclosed-comment',
@@ -625,6 +689,15 @@ describe('chapter TypeScript snippet typechecking', () => {
           '```',
         ].join('\n'),
       },
+      {
+        slug: '96-comment-titled-fence',
+        source: [
+          '```ts',
+          '// hidden.ts',
+          "const broken: number = 'oops';",
+          '```',
+        ].join('\n'),
+      },
     ]);
 
     expect(issueResult.issues).toEqual([
@@ -659,6 +732,13 @@ describe('chapter TypeScript snippet typechecking', () => {
         fenceLine: 5,
       },
       {
+        kind: 'comment-titled-fence',
+        chapterSlug: '96-comment-titled-fence',
+        commentPath: 'hidden.ts',
+        fenceLine: 1,
+        commentLine: 2,
+      },
+      {
         kind: 'duplicate-file',
         chapterSlug: '95-duplicate-file',
         rawTitle: 'my-e2e-hands-on/dup.ts',
@@ -670,7 +750,7 @@ describe('chapter TypeScript snippet typechecking', () => {
 
     const inlineCodeResult = typecheckChapters([
       {
-        slug: '96-inline-code',
+        slug: '97-inline-code',
         source: [
           'Use `{/*` to explain MDX comment syntax.',
           '',
@@ -685,7 +765,7 @@ describe('chapter TypeScript snippet typechecking', () => {
     expect(inlineCodeResult.diagnostics).toHaveLength(1);
     expect(inlineCodeResult.diagnostics[0]).toMatchObject({
       code: 'TS2322',
-      chapter: '96-inline-code',
+      chapter: '97-inline-code',
       file: 'checked.ts',
       line: 4,
     });
