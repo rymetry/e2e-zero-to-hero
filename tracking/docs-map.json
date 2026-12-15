@@ -117,6 +117,7 @@
       "docs/reference/core.mdx",
       "docs/reference/errors.mdx",
       "docs/cache.mdx",
+      "docs/reference/config.mdx",
       "docs/snippets/video-card.jsx"
     ],
     "a1-appendix-tools-and-settings": [
