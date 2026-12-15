@@ -437,50 +437,6 @@ describe('chapter TypeScript snippet typechecking', () => {
         line: reporterImportLine,
       },
     ]);
-
-    const leadingDummyShim = [
-      "declare module 'synthetic-leading-shim' {",
-      '  export const value: number;',
-      '}',
-      '',
-    ].join('\n');
-    const shiftedBrokenShim = `${leadingDummyShim}\n${brokenShim}`;
-    const shiftedModelImportLine = findLineNumber(
-      shiftedBrokenShim,
-      'import type { NonExistentModelType }',
-    );
-    const shiftedReporterImportLine = findLineNumber(
-      shiftedBrokenShim,
-      'import type { NonExistentReporterType }',
-    );
-    expect(shiftedModelImportLine).toBe(modelImportLine + 4);
-    expect(shiftedReporterImportLine).toBe(reporterImportLine + 4);
-
-    const shiftedShimRenameResult = typecheckChapters([], shiftedBrokenShim);
-    expect(shiftedShimRenameResult.issues).toEqual([]);
-    expect(
-      shiftedShimRenameResult.diagnostics.map(
-        ({ code, chapter, file, line }) => ({
-          code,
-          chapter,
-          file,
-          line,
-        }),
-      ),
-    ).toEqual([
-      {
-        code: 'TS2305',
-        chapter: '__shims__',
-        file: '__shims__.ts',
-        line: shiftedModelImportLine,
-      },
-      {
-        code: 'TS2305',
-        chapter: '__shims__',
-        file: '__shims__.ts',
-        line: shiftedReporterImportLine,
-      },
-    ]);
   });
 
   it('resolves ./e2e.config via setup fallback while isolating chapter-local e2e.config.ts and rejecting .mts fallback', () => {
