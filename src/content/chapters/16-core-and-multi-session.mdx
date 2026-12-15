@@ -31,6 +31,7 @@ solutionFiles:
 - テストレポートと `trace.md` で、第 2 セッションのステップが `launch-1` にまとまる仕組み。
 - テストランナーなしの単体実行で、`SessionState` を 32 バイト鍵で暗号化保存・復元し、`isE2EError` でエラーコードを判定する手順（Node.js 22.22.3 以上と 24.8 以上で共通に動く `try / finally` と、24.8 以上向けの `await using` 別例）。
 - 単体セッションへ `createAgent`（`@e2e-dev/core/agent`）とリプレイキャッシュ（`cacheKey`）を組み合わせる手順（モデル任意）。
+- `app.identity` による異なるベースパス間での `SessionState` 復元（`SESSION_MISMATCH` の検証と回避）と、`AbortSignal` による操作中断（`CANCELLED`）の手順。
 
 ## 前提
 
@@ -462,7 +463,7 @@ try {
 
 **URL が変わる環境での `SessionState` 引き継ぎ（`app.identity`）**
 
-`http://localhost:3000` と `http://127.0.0.1:3000` のように接続先の表記が変わると、既定では別アプリ扱いとなり `SESSION_MISMATCH` になります。保存側と復元側の両方の `launch` に同じ `app: { url, identity: 'my-app' }` を指定すると一致させられます。
+`http://localhost:3000` と `http://127.0.0.1:3000` のように接続先の表記が変わると、既定では別アプリ扱いとなり `SESSION_MISMATCH` になります。HTTP(S) の `app.url` では既定の `app.identity` がオリジンとベースパスから決まるため、`/settings` のようにベースパスだけを変えても同様に別アプリとして扱われます。保存側と復元側の両方の `launch` に同じ `app: { url, identity: 'my-app' }` を指定すると一致させられます。
 
 **Web 以外のエンジン**
 
@@ -482,8 +483,8 @@ try {
 
 1. ランナーなしの単体スクリプト `scripts/identity-and-cancel.ts` を `try / finally` と `await host.close()` で書き（`await using` は混ぜません）、モデル設定なしで公開練習用アプリ（Testing Sandbox）に対して `node scripts/identity-and-cancel.ts` で次を完走させます。
    - `app.identity` を明示したホストで `/login` から `alice` としてサインインし、`session.saveState()` で `SessionState` を取り出します。
-   - URL パス（例: `/settings`）と `app.identity` の両方が異なる別ホストでその状態を復元しようとし、`isE2EError` で `SESSION_MISMATCH` を検証します。
-   - URL パスは変えたまま同じ `app.identity` を指定した別ホストで `AbortController` と組み合わせて復元し（`newSession({ state, signal: controller.signal })`）、再ログインなしで `/settings/billing` を開いて `Signed in as alice` と `Current plan: Free` を確認します。
+   - 同じ URL のまま `app.identity` だけを変えた別ホストでその状態を復元しようとし、`isE2EError` で `SESSION_MISMATCH` を検証します。
+   - URL のベースパスを `/settings` へ変えつつ同じ `app.identity` を指定した別ホストで `AbortController` と組み合わせて復元し（`newSession({ state, signal: controller.signal })`）、再ログインなしで `/settings/billing` を開いて `Signed in as alice` と `Current plan: Free` を確認します。
    - 画面表示後に存在しないボタン（`Cancel subscription`）を `waitFor()` で待ちつつ `AbortController` で中断し（`setTimeout` で `controller.abort()` を呼び、`finally` で `clearTimeout` するなど）、`isE2EError` で `CANCELLED` を検証したうえで、開いたホストをすべて `finally` で閉じます。
 
 2. `tests/16-core-and-multi-session/shared-room.e2e.ts` で、公開練習用アプリ（Testing Sandbox）の `/practice/collab` に対する次の挙動をモデル設定なしで検証します。
@@ -517,7 +518,7 @@ try {
 | `SESSION_INVALID` | `SessionState.import` に別の 32 バイト鍵や壊れた・改ざんされたバイト列を渡した | `export` 時と同じ 32 バイト鍵と完全なバイト列を渡す |
 | `INVALID_ARGUMENT`（`SessionState`） | `export` または `import` に渡した `key` が 32 バイトでない | `randomBytes(32)` などちょうど 32 バイトの `Uint8Array` / `Buffer` を渡す |
 | `SESSION_MISMATCH` | 保存時と異なるエンジン・プラットフォーム・`app.url`（または `app.identity`）のホストへ復元した | 同じエンジン・プラットフォーム・アプリに揃える。アドレス表記が変わる場合は双方で同じ `app.identity` を指定する |
-| `CANCELLED` | `launch` や `newSession` に渡した `AbortSignal` が操作の途中で中断された、または閉じたセッションを操作した | 中断を想定する待機では `isE2EError` で `CANCELLED` を受け取り、`AbortSignal.timeout()` の上限や `session.close()` の順序を見直す |
+| `CANCELLED` | `launch` や `newSession` に渡した `AbortSignal` がすでに中断済みだったか操作中に中断された、または閉じたセッションを操作した | 中断を想定する操作では `isE2EError` で `CANCELLED` を受け取り、`AbortSignal.timeout()` の上限や `session.close()` の順序を見直す。処理を続ける場合は `newSession` の中断なら `await session.close()` 後に開き直し、`launch` の中断ならホストごと閉じて `launch` し直す |
 | `SECRET_UNAVAILABLE` または `INVALID_CONFIG`（`secrets`） | `host.secret()` に未登録の名前を渡した、または `secrets` に 6 文字未満の値を渡した | `launch` の `secrets` に 6 文字以上の値を登録し、同じ名前を `host.secret()` へ渡す |
 | `STEP_NOT_AWAITED` | テスト内で `launch()`・`host.newSession()`・第 2 セッションの操作に `await` を付け忘れた | すべての非同期呼び出しに `await` を付け、テスト終了前に完了させる |
 | `createAgent` で `cache` を付けたのに 2 回目も毎回モデルが呼ばれる | `agent.act` の後に `waitFor()` や `agent.assert()` などの確認が無いか、`host.close()` を呼ばずに終了した | `act` 直後にセッション上の確認を置き、`finally` で必ず `host.close()` する |

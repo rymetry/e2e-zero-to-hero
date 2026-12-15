@@ -1,17 +1,16 @@
+// 第 16 章「自分でやってみる」の単体自動化スクリプト（Node.js 22.22.3 以上 / 24.8 以上共通）。
 import assert from 'node:assert/strict';
 import { isE2EError, launch, type SessionState } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
 const appUrl = process.env.APP_URL ?? 'https://testing-sandbox.rymetry.workers.dev/';
-const alicePassword = process.env.ALICE_PASSWORD ?? 'password123';
-const baseUrl = new URL(appUrl);
-const altPathUrl = new URL(baseUrl.pathname === '/settings' ? '/' : '/settings', baseUrl.origin).href;
+const altPathUrl = new URL('/settings', appUrl).href;
 const sharedIdentity = 'testing-sandbox';
 const otherIdentity = 'other-app';
 
 const sourceHost = await launch(web(), {
   app: { url: appUrl, identity: sharedIdentity },
-  secrets: { ALICE_PASSWORD: alicePassword },
+  secrets: { ALICE_PASSWORD: 'password123' },
 });
 let state: SessionState;
 try {
@@ -29,7 +28,7 @@ try {
 }
 
 const mismatchHost = await launch(web(), {
-  app: { url: altPathUrl, identity: otherIdentity },
+  app: { url: appUrl, identity: otherIdentity },
 });
 try {
   let mismatchCode: string | undefined;
