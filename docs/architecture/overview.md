@@ -13,7 +13,7 @@
 - interface と抽象化は、2 つ目の実装が必要になってから作る。
 - 入れないもの（やらないこと）:
   - `@astrojs/cloudflare` による SSR ランタイム（Static Assets のみで完結させる）
-  - このリポジトリの CI での実ブラウザ E2E 実行（`e2e run` は `testing-sandbox` の CI に任せる。`e2e` 系の `devDependencies` は解答例・カリキュラム本文の型検査と同梱 docs の照合にだけ使う。[ADR 0001](../adr/0001-e2e-dev-dependencies-for-static-verification.md)）
+  - このリポジトリの CI での実ブラウザ E2E 実行（`e2e run` は `testing-sandbox` の CI に任せる。`e2e` 系の `devDependencies` は、解答例・カリキュラム本文の型検査と同梱 docs の照合、手元で動かす検証スキル `verify-e2e-zero-to-hero` のブラウザ操作にだけ使う。[ADR 0001](../adr/0001-e2e-dev-dependencies-for-static-verification.md)）
   - v1 におけるブラウザ内メモ欄・Markdown エクスポート（`ChapterNotes`）
 
 ## 構成
