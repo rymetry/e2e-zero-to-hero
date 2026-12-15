@@ -10,6 +10,9 @@ prerequisites:
   - "第 14 章までを終えていること（ローカルの Testing Sandbox を用意しない場合は第 15 章の実習をスキップして進むことが可能）"
   - "Node.js 24.8 以上（または 22.22.3 以上。await using の別例は Node.js 24.8 以上、createAgent の任意演習はモデルが必要）"
 solutionFiles:
+  - filename: "scripts/identity-and-cancel.ts"
+    lang: "ts"
+    sourcePath: "16-core-and-multi-session/identity-and-cancel.ts"
   - filename: "tests/16-core-and-multi-session/shared-room.e2e.ts"
     lang: "ts"
     sourcePath: "16-core-and-multi-session/shared-room.e2e.ts"
@@ -33,7 +36,7 @@ solutionFiles:
 
 - [第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)までを終えていること（ローカルの Testing Sandbox を用意しない場合は、[第 15 章](/chapters/15-services/)を読むだけにしてこの章の実習へ進めます）。
 - **Node.js 24.8 以上**（または **22.22.3 以上**）。この章は公開練習用アプリ（`https://testing-sandbox.rymetry.workers.dev/`）に対してそのまま実行できます。第 5 節の `await using` の別例だけは Node.js 24.8 以上が必要です。
-- 決定論的な協調テスト（第 2〜3 節）と単体スクリプト（第 4〜5 節）にモデルは不要です。第 6 節と章末の任意課題（`createAgent`）を試す場合のみモデルを使います。
+- 決定論的な協調テスト（第 2〜3 節）、単体スクリプト（第 4〜5 節）、および章末の決定論的な演習課題にモデルは不要です。第 6 節と章末の任意課題（`createAgent`）を試す場合のみモデルを使います。
 
 ## 一緒にやってみる
 
@@ -441,9 +444,9 @@ try {
 - `cache` には `dir`（既定 `.e2e/cache`、`launch` の `cwd` 基準）、`mode`（`'read-write'` / `'read-only'`）、`strict`（`true` にすると古い記録でモデルへフォールバックせず `REPLAY_STALE` で即失敗）、`store`（独自の `CacheStore`）を渡せます。
 - 秘密情報をエージェントへ渡すときは、`agent.act('Sign in with {password}', { params: { password: host.secret('ALICE_PASSWORD') }, cacheKey: 'sign-in' })` のように `host.secret()` のハンドルを `params` へ入れます。
 
-### 7. 実務での設定と応用（読むだけ）
+### 7. 実務での設定と応用
 
-実務で `@e2e-dev/core` を運用するときによく使う設定と注意点です。この章の演習には含めないため、読むだけで構いません。
+実務で `@e2e-dev/core` を運用するときによく使う設定と注意点です。このうち `AbortSignal` と `app.identity` は章末の「自分でやってみる」で実際に手を動かして確かめます。それ以外の項目は読むだけで構いません。
 
 **複数の並列セッション**
 
@@ -468,22 +471,29 @@ try {
 ## 参考ドキュメント
 
 - [Browser and device automation（@e2e-dev/core）](https://e2e.com/docs/core)（公式ドキュメント）: 全部。特に「Drive a browser」「Keep a signed-in state」「Pass secrets」「Handle errors」「Let the agent act」「Open a host inside a test」。
-- [@e2e-dev/core リファレンス](https://e2e.com/docs/reference/core): `launch`、`Host`、`Session`、`SessionState`、`createAgent` の全オプションとエラー一覧。
-- [Errors リファレンス](https://e2e.com/docs/reference/errors): `isE2EError` で判定するエラーコード一覧（`WORKER_PROTOCOL`、`SESSION_INVALID`、`SESSION_MISMATCH`、`RUNNER_NOT_INSTALLED` など）。
-- [Caching](https://e2e.com/docs/cache): `agent.act` の記録・リプレイ・自己修復と `CacheStore`。
+- [@e2e-dev/core リファレンス](https://e2e.com/docs/reference/core): `launch`、`Host`、`Session`、`SessionState`、`createAgent`（`cache.store` の型名 `CacheStore` を含む）の全オプションとエラー一覧。
+- [Errors リファレンス](https://e2e.com/docs/reference/errors): `isE2EError` で判定するエラーコード一覧（`WORKER_PROTOCOL`、`SESSION_INVALID`、`SESSION_MISMATCH`、`CANCELLED`、`RUNNER_NOT_INSTALLED` など）。
+- [Caching](https://e2e.com/docs/cache): `agent.act` の記録・リプレイ・自己修復と `cache.store`。
+- [config リファレンス（CacheConfig）](https://e2e.com/docs/reference/config#cacheconfig): 独自の `cache.store` を実装する際の `CacheStore` インターフェース定義（`writable`・`read`・`write`・`delete`）。
 
 ## 自分でやってみる
 
-第 2〜5 節と同じ題材を見ずに書き直すか、本文で作ったファイルが次の要件を満たすか確かめます。
+まずは課題 1 で、第 7 節で扱った `app.identity` と `AbortSignal` を組み合わせた単体スクリプトを自分で書いて動かします。課題 2〜3 では本文（第 2〜5 節）と同じ題材を見ずに書き直すか、作成したファイルが要件を満たすか確かめます。課題 4 はモデルを設定できる環境向けの任意課題です。
 
-1. `tests/16-core-and-multi-session/shared-room.e2e.ts` で、公開練習用アプリ（Testing Sandbox）の `/practice/collab` に対する次の挙動をモデル設定なしで検証します。
+1. ランナーなしの単体スクリプト `scripts/identity-and-cancel.ts` を `try / finally` と `await host.close()` で書き（`await using` は混ぜません）、モデル設定なしで公開練習用アプリ（Testing Sandbox）に対して `node scripts/identity-and-cancel.ts` で次を完走させます。
+   - `app.identity` を明示したホストで `/login` から `alice` としてサインインし、`session.saveState()` で `SessionState` を取り出します。
+   - URL パス（例: `/settings`）と `app.identity` の両方が異なる別ホストでその状態を復元しようとし、`isE2EError` で `SESSION_MISMATCH` を検証します。
+   - URL パスは変えたまま同じ `app.identity` を指定した別ホストで `AbortController` と組み合わせて復元し（`newSession({ state, signal: controller.signal })`）、再ログインなしで `/settings/billing` を開いて `Signed in as alice` と `Current plan: Free` を確認します。
+   - 画面表示後に存在しないボタン（`Cancel subscription`）を `waitFor()` で待ちつつ `AbortController` で中断し（`setTimeout` で `controller.abort()` を呼び、`finally` で `clearTimeout` するなど）、`isE2EError` で `CANCELLED` を検証したうえで、開いたホストをすべて `finally` で閉じます。
+
+2. `tests/16-core-and-multi-session/shared-room.e2e.ts` で、公開練習用アプリ（Testing Sandbox）の `/practice/collab` に対する次の挙動をモデル設定なしで検証します。
    - 一意のルーム生成と、2 セッション間のメッセージ交換。
    - 申請元で表示名を変えて承認を押したときの `Approver must be a different session` 表示と `Pending approval from Alice` の維持。
    - 相手セッションからの承認と、双方での `Approved by Bob` 表示。
 
    `npx e2e run tests/16-core-and-multi-session` で通し、`trace.md`（または `.e2e/report.json`）に `launch-1` が記録されていることを確かめます。
 
-2. ランナーなしの単体スクリプト `scripts/session-state.ts` を `try / finally` と `await host.close()` で書き（`await using` は混ぜません）、モデル設定なしで `node scripts/session-state.ts` により次を完走させます。
+3. ランナーなしの単体スクリプト `scripts/session-state.ts` を `try / finally` と `await host.close()` で書き（`await using` は混ぜません）、モデル設定なしで `node scripts/session-state.ts` により次を完走させます。
    - `/login` の `SessionState` 暗号化保存。
    - 誤った鍵での `SESSION_INVALID` 検出。
    - 正しい鍵での別ホスト復元による `/settings/billing` 表示。
@@ -491,9 +501,9 @@ try {
 
    Node.js 24.8 以上を使っている場合は、別ファイル `scripts/using-cleanup.ts` で `await using` による自動後始末も動かしてみます。
 
-3. 任意のモデル課題として、モデルを設定できる環境では第 6 節の `scripts/core-agent.ts` を 2 回続けて実行します。1 回目に `.e2e/core-cache` へ記録が作られ、2 回目の `agent.act` がリプレイ（`replayed: true`、`modelCalls: 0`）になることを確かめます。
+4. 任意のモデル課題として、モデルを設定できる環境では第 6 節の `scripts/core-agent.ts` を 2 回続けて実行します。1 回目に `.e2e/core-cache` へ記録が作られ、2 回目の `agent.act` がリプレイ（`replayed: true`、`modelCalls: 0`）になることを確かめます。
 
-詰まったらページ下部の「解答例を見る」（`tests/16-core-and-multi-session/shared-room.e2e.ts`、`scripts/session-state.ts`、`scripts/using-cleanup.ts`）を確認してください。
+詰まったらページ下部の「解答例を見る」（`scripts/identity-and-cancel.ts`、`tests/16-core-and-multi-session/shared-room.e2e.ts`、`scripts/session-state.ts`、`scripts/using-cleanup.ts`）を確認してください。
 
 ## よくある失敗
 
@@ -507,6 +517,7 @@ try {
 | `SESSION_INVALID` | `SessionState.import` に別の 32 バイト鍵や壊れた・改ざんされたバイト列を渡した | `export` 時と同じ 32 バイト鍵と完全なバイト列を渡す |
 | `INVALID_ARGUMENT`（`SessionState`） | `export` または `import` に渡した `key` が 32 バイトでない | `randomBytes(32)` などちょうど 32 バイトの `Uint8Array` / `Buffer` を渡す |
 | `SESSION_MISMATCH` | 保存時と異なるエンジン・プラットフォーム・`app.url`（または `app.identity`）のホストへ復元した | 同じエンジン・プラットフォーム・アプリに揃える。アドレス表記が変わる場合は双方で同じ `app.identity` を指定する |
+| `CANCELLED` | `launch` や `newSession` に渡した `AbortSignal` が操作の途中で中断された、または閉じたセッションを操作した | 中断を想定する待機では `isE2EError` で `CANCELLED` を受け取り、`AbortSignal.timeout()` の上限や `session.close()` の順序を見直す |
 | `SECRET_UNAVAILABLE` または `INVALID_CONFIG`（`secrets`） | `host.secret()` に未登録の名前を渡した、または `secrets` に 6 文字未満の値を渡した | `launch` の `secrets` に 6 文字以上の値を登録し、同じ名前を `host.secret()` へ渡す |
 | `STEP_NOT_AWAITED` | テスト内で `launch()`・`host.newSession()`・第 2 セッションの操作に `await` を付け忘れた | すべての非同期呼び出しに `await` を付け、テスト終了前に完了させる |
 | `createAgent` で `cache` を付けたのに 2 回目も毎回モデルが呼ばれる | `agent.act` の後に `waitFor()` や `agent.assert()` などの確認が無いか、`host.close()` を呼ばずに終了した | `act` 直後にセッション上の確認を置き、`finally` で必ず `host.close()` する |
