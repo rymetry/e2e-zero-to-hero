@@ -79,8 +79,7 @@ my-e2e-hands-on/
 
 **service** は、アプリが必要とする依存（メール API、OAuth プロバイダ、データベースなど）を起動する仕組みです。e2e は実行の始めにアプリより先に service を起動し、アプリを止めた後で service を止めます。`services/email.ts` を作ります。
 
-```ts
-// services/email.ts
+```ts title="services/email.ts"
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -150,8 +149,7 @@ export const email = defineService({
 
 `e2e.services.config.ts` を作ります。
 
-```ts
-// e2e.services.config.ts
+```ts title="e2e.services.config.ts"
 import { web } from '@e2e-dev/web';
 import { defineConfig } from 'e2e';
 import { email } from './services/email';
@@ -196,8 +194,7 @@ export default defineConfig({
 
 `services` フィクスチャに型を付けるため、`tests-services/fixtures.ts` を作ります。
 
-```ts
-// tests-services/fixtures.ts
+```ts title="tests-services/fixtures.ts"
 import { test as base } from '@e2e-dev/web';
 import type config from '../e2e.services.config.ts';
 
@@ -220,8 +217,7 @@ export const test = base.extend<{ inbox: { address: string } }, {}, typeof confi
 
 最初に作った `tests-services/fixtures.ts` の `test` を使って、`tests-services/email-verification.e2e.ts` を作ります。
 
-```ts
-// tests-services/email-verification.e2e.ts
+```ts title="tests-services/email-verification.e2e.ts"
 import { expect } from 'e2e';
 import { test } from './fixtures';
 

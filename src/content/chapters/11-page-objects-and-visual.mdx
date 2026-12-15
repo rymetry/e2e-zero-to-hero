@@ -34,8 +34,7 @@ solutionFiles:
 
 第 02〜04 章のテストでは、`screen.getByLabel('New todo')` や `getByRole('list', 'Todos').getByRole('listitem')` を何度も書きました。1 つの画面のロケータと操作を 1 か所に集めます。`tests/11-page-objects-and-visual/pages/todos-page.ts` を作ります（`.e2e.ts` ではないのでテストとしては拾われません）。
 
-```ts
-// tests/11-page-objects-and-visual/pages/todos-page.ts
+```ts title="tests/11-page-objects-and-visual/pages/todos-page.ts"
 import type { Agent, Locator, Screen } from 'e2e';
 
 /** /todos 画面のロケータと操作を 1 か所に集めたページオブジェクト。 */
@@ -91,8 +90,7 @@ export class TodosPage {
 
 `tests/11-page-objects-and-visual/fixtures.ts` を作ります。第 10 章で学んだ組み込みの `request` フィクスチャと、`browser.cookies('/api/todos')` を組み合わせて `seedTodos` フィクスチャを定義します。
 
-```ts
-// tests/11-page-objects-and-visual/fixtures.ts
+```ts title="tests/11-page-objects-and-visual/fixtures.ts"
 import { test as base } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import { TodosPage } from './pages/todos-page';
@@ -127,8 +125,7 @@ export const test = base.extend<{
 
 `seedTodos` が作ったデータは、ページを開き直すと Todo 一覧に表示されます。最初の `app.open` の直後は、練習用アプリが `/api/me` を呼んでセッション cookie を受け取る前のことがあります。残件数の表示を待ってから `seedTodos` を呼ぶと、同じセッションにデータを用意できます。
 
-```ts
-// tests/11-page-objects-and-visual/seeded-todos.e2e.ts
+```ts title="tests/11-page-objects-and-visual/seeded-todos.e2e.ts"
 import { expect } from 'e2e';
 import { test } from './fixtures';
 
@@ -157,8 +154,7 @@ npx e2e run tests/11-page-objects-and-visual/seeded-todos.e2e.ts
 
 `addWithAgent` に `Buy milk` を渡し、登録までの画面操作をモデルに任せます。`agent` はこのテストで受け取り、メソッドの引数に渡します。先ほどの `todosPage` フィクスチャは `screen` だけで作れるので、ロケータを使うテストにはモデルの設定が要りません。
 
-```ts
-// tests/11-page-objects-and-visual/todos-agent.e2e.ts
+```ts title="tests/11-page-objects-and-visual/todos-agent.e2e.ts"
 import { expect } from 'e2e';
 import { test } from './fixtures';
 
@@ -180,8 +176,7 @@ npx e2e run tests/11-page-objects-and-visual/todos-agent.e2e.ts --tag agent
 
 `add` で Add ボタンを押して Todo を 2 件登録します。続けて「Buy milk」を完了にし、残件数と完了リストの表示を確かめます。
 
-```ts
-// tests/11-page-objects-and-visual/todos-page.e2e.ts
+```ts title="tests/11-page-objects-and-visual/todos-page.e2e.ts"
 import { expect } from 'e2e';
 import { test } from './fixtures';
 
@@ -208,8 +203,7 @@ npx e2e run tests/11-page-objects-and-visual/todos-page.e2e.ts
 
 `tests/11-page-objects-and-visual/visual.e2e.ts` を作ります。
 
-```ts
-// tests/11-page-objects-and-visual/visual.e2e.ts
+```ts title="tests/11-page-objects-and-visual/visual.e2e.ts"
 import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
