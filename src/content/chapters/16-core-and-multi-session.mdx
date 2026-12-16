@@ -518,7 +518,7 @@ try {
 | `SESSION_INVALID` | `SessionState.import` に別の 32 バイト鍵や壊れた・改ざんされたバイト列を渡した | `export` 時と同じ 32 バイト鍵と完全なバイト列を渡す |
 | `INVALID_ARGUMENT`（`SessionState`） | `export` または `import` に渡した `key` が 32 バイトでない | `randomBytes(32)` などちょうど 32 バイトの `Uint8Array` / `Buffer` を渡す |
 | `SESSION_MISMATCH` | 保存時と異なるエンジン・プラットフォーム・`app.url`（または `app.identity`）、あるいは環境区分（ローカルの `test` と公開 URL の `production`）のホストへ復元した | 同じエンジン・プラットフォーム・アプリに揃える。ローカル同士・公開 URL 同士でアドレス表記やベースパスが変わる場合は双方で同じ `app.identity` を指定する。ローカルと公開 URL の間では引き継げないため、復元先でサインインし直す |
-| `CANCELLED` | `launch` や `newSession` に渡した `AbortSignal` がすでに中断済みだったか操作中に中断された、または閉じたセッションを操作した | 中断を想定する操作では `isE2EError` で `CANCELLED` を受け取り、`AbortSignal.timeout()` の上限や `session.close()` の順序を見直す。処理を続ける場合は `newSession` の中断なら `await session.close()` 後に開き直し、`launch` の中断ならホストごと閉じて `launch` し直す |
+| `CANCELLED` | `launch` や `newSession` に渡した `AbortSignal` がすでに中断済みだったか操作中に中断された、または閉じたセッションを操作した | 中断を想定する操作では `isE2EError` で `CANCELLED` を受け取り、`AbortSignal.timeout()` の上限や `session.close()` の順序を見直す。取得後の操作中に中断されたうえで処理を続ける場合は、`newSession` 側の `signal` 中断なら `await session.close()` 後に開き直し、`launch` 側の `signal` 中断ならホストごと閉じて `launch` し直す |
 | `SECRET_UNAVAILABLE` または `INVALID_CONFIG`（`secrets`） | `host.secret()` に未登録の名前を渡した、または `secrets` に 6 文字未満の値を渡した | `launch` の `secrets` に 6 文字以上の値を登録し、同じ名前を `host.secret()` へ渡す |
 | `STEP_NOT_AWAITED` | テスト内で `launch()`・`host.newSession()`・第 2 セッションの操作に `await` を付け忘れた | すべての非同期呼び出しに `await` を付け、テスト終了前に完了させる |
 | `createAgent` で `cache` を付けたのに 2 回目も毎回モデルが呼ばれる | `agent.act` の後に `waitFor()` や `agent.assert()` などの確認が無いか、`host.close()` を呼ばずに終了した | `act` 直後にセッション上の確認を置き、`finally` で必ず `host.close()` する |

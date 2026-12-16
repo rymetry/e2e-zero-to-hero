@@ -12,6 +12,7 @@ import {
 
 const SRC_DIR = new URL('../', import.meta.url);
 const CHAPTERS_DIR = new URL('../content/chapters/', import.meta.url);
+const PAGES_DIR = new URL('../pages/', import.meta.url);
 const BUNDLED_DOCS_DIR = new URL(
   '../../node_modules/e2e/docs/',
   import.meta.url,
@@ -56,6 +57,11 @@ const CHAPTERS = readdirSync(CHAPTERS_DIR)
     slug: file.replace(/\.mdx$/, ''),
     source: readFileSync(new URL(file, CHAPTERS_DIR), 'utf8'),
   }));
+
+const PAGES = filesUnder(PAGES_DIR, /\.astro$/).map((file) => ({
+  page: file.replace(/\.astro$/, ''),
+  source: readFileSync(new URL(file, PAGES_DIR), 'utf8'),
+}));
 
 const SITE_SOURCES = filesUnder(SRC_DIR, /\.(astro|mdx|ts)$/)
   .filter((path) => !path.endsWith('.test.ts'))
@@ -148,15 +154,17 @@ describe('tracking/docs-map.json', () => {
     expect(unregistered).toEqual({});
   });
 
-  it('registers every official page linked from a tracked site page', () => {
-    const pages = Object.keys(DOCS_MAP.pages).map((page) => ({
-      page,
-      source: readFileSync(
-        new URL(`../pages/${page}.astro`, import.meta.url),
-        'utf8',
-      ),
-    }));
-    const linked = pages.map(({ page, source }) => ({
+  // 対象は src/pages/**/*.astro に直書きされた公式リンク。共通コンポーネント（Footer.astro など）と src/lib/errors.ts は対象外。
+  it('registers every official page linked from any Astro page and names only existing pages', () => {
+    expect(PAGES.length).toBeGreaterThan(0);
+
+    const existingPages = new Set(PAGES.map(({ page }) => page));
+    const missingPages = Object.keys(DOCS_MAP.pages).filter(
+      (page) => !existingPages.has(page),
+    );
+    expect(missingPages).toEqual([]);
+
+    const linked = PAGES.map(({ page, source }) => ({
       page,
       files: officialDocsUrls(source).flatMap(
         (url) => docsFileOf(url, DOCS) ?? [],
