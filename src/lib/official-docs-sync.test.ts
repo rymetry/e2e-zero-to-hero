@@ -125,22 +125,51 @@ describe('tracking/docs-map.json', () => {
     ).toEqual([]);
   });
 
-  it("registers every official page in each chapter's reference section for that chapter", () => {
-    const referenced = CHAPTERS.map(({ slug, source }) => ({
+  it('registers every official page linked anywhere in each chapter for that chapter', () => {
+    const linked = CHAPTERS.map(({ slug, source }) => ({
       slug,
       // 同梱 docs に無いページへのリンクは、下のリンクの検査が報告する。
-      files: referenceDocsUrls(source).flatMap(
+      files: officialDocsUrls(source).flatMap(
         (url) => docsFileOf(url, DOCS) ?? [],
       ),
     }));
-    expect(referenced.some(({ files }) => files.length > 0)).toBe(true);
+    expect(linked.some(({ files }) => files.length > 0)).toBe(true);
 
     const unregistered = Object.fromEntries(
-      referenced
+      linked
         .map(({ slug, files }) => [
           slug,
           [...new Set(files)].filter(
             (file) => !DOCS_MAP.chapters[slug]?.includes(file),
+          ),
+        ])
+        .filter(([, files]) => files.length > 0),
+    );
+    expect(unregistered).toEqual({});
+  });
+
+  it('registers every official page linked from a tracked site page', () => {
+    const pages = Object.keys(DOCS_MAP.pages).map((page) => ({
+      page,
+      source: readFileSync(
+        new URL(`../pages/${page}.astro`, import.meta.url),
+        'utf8',
+      ),
+    }));
+    const linked = pages.map(({ page, source }) => ({
+      page,
+      files: officialDocsUrls(source).flatMap(
+        (url) => docsFileOf(url, DOCS) ?? [],
+      ),
+    }));
+    expect(linked.some(({ files }) => files.length > 0)).toBe(true);
+
+    const unregistered = Object.fromEntries(
+      linked
+        .map(({ page, files }) => [
+          page,
+          [...new Set(files)].filter(
+            (file) => !DOCS_MAP.pages[page]?.includes(file),
           ),
         ])
         .filter(([, files]) => files.length > 0),

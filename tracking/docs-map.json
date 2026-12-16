@@ -1,5 +1,5 @@
 {
-  "$comment": "章・ページ → 前提にする docs ファイル（e2e-inc/e2e リポジトリ内のパス）。src/content/chapters/*.mdx の「読む」節およびサイト共通ページと揃える。",
+  "$comment": "章・ページ → 前提にする docs ファイル（e2e-inc/e2e リポジトリ内のパス）。src/content/chapters/*.mdx の本文および「参考ドキュメント」節、ならびにサイト共通ページと揃える。",
   "chapters": {
     "setup": [
       "docs/quickstart.mdx",
@@ -18,6 +18,7 @@
       "docs/quickstart.mdx",
       "docs/core-concepts.mdx",
       "docs/reference/cli.mdx",
+      "docs/reference/errors.mdx",
       "docs/subscriptions.mdx",
       "docs/snippets/model-provider.jsx",
       "docs/snippets/setup-prompt-card.jsx",
@@ -63,6 +64,7 @@
       "docs/reference/test.mdx",
       "docs/reference/config.mdx",
       "docs/reference/environment.mdx",
+      "docs/reference/cli.mdx",
       "docs/snippets/video.jsx"
     ],
     "10-api-testing": [
