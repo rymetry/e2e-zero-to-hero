@@ -3,7 +3,7 @@ chapterNumber: "06"
 order: 6
 part: "part-1"
 title: "agent ステップ"
-summary: "agent.act で自然言語のゴールを渡し直後に expect で固定する原則、agent.assert・waitFor・extract の使い分け、agentContext による語彙指定、およびモデル・サブスクリプション設定を学びます。"
+summary: "agent.act で自然言語のゴールを渡し末尾の expect や途中待機 locator.waitFor() で確認する原則、agent.assert・waitFor・extract の使い分け、agentContext による語彙指定、およびモデル・サブスクリプション設定を学びます。"
 modelRequirement: "required"
 estimatedMinutes: 30
 prerequisites:
@@ -18,7 +18,7 @@ solutionFiles:
 ## この章で分かること
 
 - `agent.act('ゴール')` で、操作の手順ではなく**ゴール**を自然言語で渡して、モデルに画面を操作させる方法。
-- `act` の後に必ず `expect` で結果を**固定**する理由。1 ゴール 1 チェックの原則。
+- テストの末尾に `expect`（途中の準備待ちには `locator.waitFor()`）を置いて結果を固定し、リプレイキャッシュを確定させる原則。
 - 画面について質問する `assert` / `waitFor` / `extract`。
 - モデルに語彙を教える `agentContext`、`context`、`system`。
 
@@ -114,8 +114,7 @@ export default defineConfig({
 `tests/06-agent-steps/agent.e2e.ts` を作ります。モデルを使うテストには `agent` タグを付けます（[第 12 章](/chapters/12-ci-and-reporters/)で CI から除外するためです）。`zod` がまだ入っていなければ `npm install -D zod` を実行してください。
 
 ```ts title="tests/06-agent-steps/agent.e2e.ts"
-import { describe, test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+import { describe, expect, test } from 'e2e';
 import { z } from 'zod';
 
 // モデルを使うテストには agent タグを付ける（CI で除外できるように）
@@ -125,6 +124,7 @@ describe('agent steps', { tags: ['agent'] }, () => {
     const result = await agent.act('add a todo named {title}', { params: { title: 'Buy milk' } });
     console.log('summary:', result.summary);
     console.log('modelCalls:', result.modelCalls, 'actions:', result.actions, 'cache:', result.cache);
+
     await expect(screen.getByRole('checkbox', 'Buy milk')).toBeVisible();
     await expect(screen.getByRole('status')).toHaveText('1 remaining');
   });
@@ -132,7 +132,7 @@ describe('agent steps', { tags: ['agent'] }, () => {
 ```
 
 ```bash
-npx e2e run tests/06-agent-steps/agent.e2e.ts:7
+npx e2e run tests/06-agent-steps/agent.e2e.ts:6
 ```
 
 ```text
@@ -164,25 +164,37 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 
 モデルが見ているのは[第 02 章](/chapters/02-locators/)の「ロールと名前のツリー」です。HTML も cookie も見ていません。だからモデルも `textbox "New todo"`、`button "Add"` という言葉で操作しています。
 
-**なぜ `act` の後に `expect` を書くのか**。`act` が「できた」と言っても、それはモデルの判断です。`expect` は画面の事実です。`act` の後に続くこのような確認が通ると、attempt の終わりに `act` の操作が**記録**されます（[第 07 章](/chapters/07-replay-cache/)）。後に確認が 1 つも無い `act` は毎回モデルを呼びます。
+**なぜ `act` の後に確認を書くのか**。`act` が「できた」と言っても、それはモデルの判断です。`expect` や `locator.waitFor()` は画面の事実です。`act` の後に続く確認（テスト末尾の `expect` や `agent.assert`、途中の `locator.waitFor()` や `browser.waitForURL()`）が通ると、attempt の終わりに `act` の操作が**記録**されます（[第 07 章](/chapters/07-replay-cache/)）。後に確認が 1 つも無い `act` は毎回モデルを呼びます。
 
-### 3. 2 つのゴールは 2 回の `act`
+### 3. 準備と本操作の `act` を分け、途中は `.waitFor()` で待つ
 
 ```ts
-  test('two goals are two act calls', async ({ app, agent, screen }) => {
+  test('marks the second todo as done', async ({ app, agent, screen }) => {
+    const firstTitle = 'Buy milk';
+    const targetTitle = 'Walk the dog';
+    const targetTodo = screen.getByRole('checkbox', targetTitle);
+
     await app.open('/todos');
-    await agent.act('add a todo named {title}', { params: { title: 'Walk the dog' } });
+    await agent.act('add a todo named {title}', { params: { title: firstTitle } });
+    await agent.act('add a todo named {title}', { params: { title: targetTitle } });
+    // 準備の完了は expect ではなく waitFor() で待つ（リプレイキャッシュも確定する）
+    await targetTodo.waitFor();
+
+    // 表示上の 2 番目を操作する（新しい項目が末尾に追加されるリスト）
+    await agent.act('mark {title} as done', { params: { title: targetTitle } });
+
+    await expect(targetTodo).toBeChecked();
+    await expect(screen.getByRole('checkbox', firstTitle)).not.toBeChecked();
     await expect(screen.getByRole('status')).toHaveText('1 remaining');
-    await agent.act('mark the "Walk the dog" todo as done');
-    await expect(screen.getByRole('checkbox', 'Walk the dog')).toBeChecked();
-    await expect(screen.getByRole('status')).toHaveText('0 remaining');
   });
 ```
 
-「todo を追加して完了にする」と 1 つの `act` に書きたくなりますが、分けます。
+1 つのテストには 1 つの振る舞い（ここでは「2 番目の todo を完了にする」）だけを持たせ、準備の `act` と本操作の `act` を分けます。
 
-- 確認したい結果が 2 つあるなら、ゴールも 2 つです。間に `expect` を挟むことで、どちらで壊れたかが分かります。
-- 第 07 章のキャッシュ記録もゴール単位です。1 つ目が通れば、2 つ目を直している間、1 つ目はモデルを呼ばずにリプレイされます。
+- テストの途中で画面が整うのを待つときは、`expect` を挟まずに `locator.waitFor()` を使います。`expect` はテスト末尾の結果確認にまとめます。
+- `locator.waitFor()` が通った時点で先行する準備の `act` もリプレイキャッシュの記録対象として確定します（[第 07 章](/chapters/07-replay-cache/)）。そのため、後半を直している間も準備の `act` はモデルを呼ばずにリプレイされます。
+- 長い画面遷移で次の操作の前に特定の部品が出るのを待ちたい場合や、`maxSteps` / `maxModelCalls` の上限に収めたい場合も、同じように `act` を分けて途中に `.waitFor()` を挟みます。
+- リストの 1 件を操作するテストでは、第 02 章の原則どおり 2 件用意して表示上の 2 番目を操作し、1 番目が変化していないことも確認します。
 
 逆に、「入力欄までスクロールする」「バナーを閉じる」のような**途中の手順**はゴールではありません。モデルが自分で見つけます。書くのは結果だけです。
 
@@ -193,25 +205,32 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
     await app.open('/todos');
     await screen.getByLabel('New todo').fill('Write the report');
     await screen.getByRole('button', 'Add').tap();
-    await expect(screen.getByRole('status')).toHaveText('1 remaining');
+    await screen.getByRole('checkbox', 'Write the report').waitFor();
+
     await agent.assert('there is exactly one todo and it is not done yet');
   });
 
   test('waitFor: a condition that takes time', async ({ app, agent }) => {
     await app.open('/slow');
+
     await agent.waitFor('a heading that says "Loaded" is on the screen', { interval: 500 });
   });
 
   test('extract: structured data from the screen', async ({ app, agent, screen }) => {
+    const newTodo = screen.getByLabel('New todo');
+    const addButton = screen.getByRole('button', 'Add');
+
     await app.open('/todos');
     for (const title of ['Buy milk', 'Walk the dog']) {
-      await screen.getByLabel('New todo').fill(title);
-      await screen.getByRole('button', 'Add').tap();
+      await newTodo.fill(title);
+      await addButton.tap();
     }
-    await expect(screen.getByRole('status')).toHaveText('2 remaining');
+    await screen.getByRole('checkbox', 'Walk the dog').waitFor();
+
     const data = await agent.extract('every todo title, and how many remain', {
       schema: z.object({ titles: z.array(z.string()), remaining: z.number().int() }),
     });
+
     expect(data.titles).toEqual(['Buy milk', 'Walk the dog']);
     expect(data.remaining).toBe(2);
   });
@@ -226,7 +245,7 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 
 **観察ポイント**
 
-- `assert` は**待ちません**。「まだ出ていない」なら失敗です。画面が整ってから呼んでください（上の例では `expect` で整えてから呼んでいます）。
+- `assert` と `extract` は**待ちません**。「まだ出ていない」なら失敗です。画面が整ってから呼んでください（上の例では `locator.waitFor()` で整えてから呼んでいます）。
 - `assert` の主張が画面から判断できない（必要な情報が無い）ときは `ASSERTION_INCONCLUSIVE` で失敗します。「画面にあるもの」について聞いてください。
 - `assert` に `{ explore: true }` を明示すると、スクロールして複数ビューポートから情報を集めて判定できます（既定上限はスクロール 10 回・モデル呼び出し 6 回）。ただし要素をクリックして状態を変える操作や、時間経過を待つ用途ではありません。要素や期待値を明確に指定できる場合は引き続き `expect` を使います。
 - `agent.waitFor` は自然言語で表した条件を待ちます。最初に一度判定し、その後は画面や URL に変化があると再判定します。例の「Loaded」のように見出しを指定できる場合は、ロケータの `expect(...).toBeVisible()` でも待てます。
@@ -246,6 +265,7 @@ describe('vocabulary for the agent', {
   test('agentContext explains what the screen calls things', async ({ app, agent, screen }) => {
     await app.open('/ambiguous');
     await agent.act('delete the post, not the draft');
+
     await expect(screen.getByRole('status')).toHaveText('Deleted the published post');
   });
 });
@@ -264,10 +284,10 @@ describe('vocabulary for the agent', {
 ゴールの書き方の原則をまとめます。
 
 - **画面に出ている言葉を使う**。"Add" ボタンがあるなら "add"、"Upgrade to Pro" なら "upgrade to Pro" と書きます。
-- **1 ゴール = 1 つの結果**。結果が 2 つなら、ゴールも 2 つに分けます。
+- **1 テスト = 1 つの振る舞い**。検証したい振る舞いが 2 つあるならテストを分け、準備の `act` と本操作の `act` の間は `locator.waitFor()` で整えます。
 - **値は `params`**。文章には埋め込まずに渡します。
 - **手順を書かない**。「スクロールして」「少し待って」は要りません。
-- **直後に `expect`**。モデルの判断ではなく、画面の事実で固定します。
+- **末尾に `expect`（または `agent.assert`）**。モデルの判断ではなく画面の事実で結果を固定し、リプレイキャッシュの記録も確定させます。
 
 ### 完成形
 
@@ -276,13 +296,13 @@ npx e2e run tests/06-agent-steps
 ```
 
 ```text
- ✓ |web| tests/06-agent-steps/agent.e2e.ts (6 tests) 37.26s ai 62.9k tokens · 45% cached
+ ✓ |web| tests/06-agent-steps/agent.e2e.ts (6 tests) 42.10s ai 78.4k tokens · 45% cached
       Tests  6 passed (6)
-         AI  62.9k tokens · 45% cached · 17 model calls · chatgpt.responses/gpt-6-luna
-      Cache  4 missed
+         AI  78.4k tokens · 45% cached · 21 model calls · chatgpt.responses/gpt-6-luna
+      Cache  5 missed
 ```
 
-初回は 17 回のモデル呼び出し、約 63,000 トークンです。`Cache 4 missed` は「4 つの `act` に使える記録が無く、モデルが最初から実行した」という意味で、「今回記録した」という意味ではありません。記録が保存されるかどうかは、`act` の後に続く確認が通ったかなどで決まります。保存されなかった `act` があれば、同じ行に `not saved` の件数が出ます。もう一度実行してみてください。[第 07 章](/chapters/07-replay-cache/)の話が先に見えます。
+初回は 5 つの `act` を含めて 21 回前後のモデル呼び出しになります（時間やトークン数はモデルと実行回によって変わります）。`Cache 5 missed` は「5 つの `act` に使える記録が無く、モデルが最初から実行した」という意味で、「今回記録した」という意味ではありません。記録が保存されるかどうかは、`act` の後に続く確認（`expect` や `locator.waitFor()` など）が通ったかなどで決まります。保存されなかった `act` があれば、同じ行に `not saved` の件数が出ます。もう一度実行してみてください。[第 07 章](/chapters/07-replay-cache/)の話が先に見えます。
 
 ## 参考ドキュメント
 
@@ -297,13 +317,13 @@ npx e2e run tests/06-agent-steps
 
 `tests/06-agent-steps/billing-agent.e2e.ts` を作り、次を満たすテストを書いてください。
 
-1. `{ tags: ['agent'] }` を付け、テストの冒頭で `/login` を開いて `alice` / `password123` でサインインします。ヘッダーに "Signed in as alice" が出るのを `expect` で待ってから `/settings/billing` を開き、`status` が "Current plan: Free" であることを確かめます。
+1. `describe(..., { tags: ['agent'] }, ...)` でまとめ、テストの冒頭で `/login` を開いて `alice` / `password123` でサインインします。途中の準備待ちは `expect` ではなく `.waitFor()` を使い、ヘッダーに "Signed in as alice" が出るのを `.waitFor()` で待ってから `/settings/billing` を開き、`status` に "Current plan: Free" が出るのを `filter({ hasText: /^Current plan: Free$/ }).waitFor()` で待ちます。
 2. `agent.act` で Pro プランにアップグレードします（確認ダイアログが出ます。結果は「Pro になる」の 1 つなので 1 ゴールです）。
 3. `expect` で `status` に "Pro" が含まれることを固定します。
 4. `agent.assert` で「現在のプランとして Pro が表示されている」ことを判定します。
 5. アップグレードのボタンが消えたことを `expect(...).toBeHidden()` で確認します。
 
-手順 1 で保存セッション（[第 09 章](/chapters/09-authentication/)の `session: 'alice'`）を使わないのは、このテストがプランを変えるからです。練習用アプリはプランをサーバー側に保存しているので、同じ保存セッションを使うテスト同士ではプランも共有される仕組みです。`session: 'alice'` で書くと、同じく `alice` でプランを上げる第 09 章の `billing.e2e.ts` と一緒に走ったとき、順序しだいでどちらかが失敗します。詳しくは第 09 章の「3. セッションを使う」で説明します。サインインの後は "Signed in as alice" を待ってから次のページを開いてください。待たずに `app.open` すると、サインインの処理と競合して失敗することがあります。
+手順 1 で保存セッション（[第 09 章](/chapters/09-authentication/)の `session: 'alice'`）を使わないのは、このテストがプランを変えるからです。練習用アプリはプランをサーバー側に保存しているので、同じ保存セッションを使うテスト同士ではプランも共有される仕組みです。`session: 'alice'` で書くと、同じく `alice` でプランを上げる第 09 章の `billing.e2e.ts` と一緒に走ったとき、順序しだいでどちらかが失敗します。詳しくは第 09 章の「3. セッションを使う」で説明します。サインインの後は "Signed in as alice" を `.waitFor()` で待ってから次のページを開いてください。待たずに `app.open` すると、サインインの処理と競合して失敗することがあります。
 
 手順 5 を `agent.assert('there is no longer a button to upgrade')` と書くとどうなるかも試してみてください。無いことも `agent.assert` で聞けますし、通ることもあります（手元の実行では通りました）。ただ、画面に見えている範囲だけでは判断の材料が足りず、`ASSERTION_INCONCLUSIVE` になる場合があります。そのため結果が実行ごとに揺れやすく（flaky）、無いことを確かめるなら `expect(...).toBeHidden()` のほうが確実です。手順 3 と 4 では両方の判定を試しています。期待する表示や件数を指定できるときは `expect`、画面の内容を言葉で解釈する必要があるときは `agent.assert` が向いています。
 
@@ -316,13 +336,13 @@ npx e2e run tests/06-agent-steps
 | `MODEL_PROVIDER_FAILED` | サブスクリプション未ログイン、または API キー未設定 | `npx e2e login openai`（利用プロバイダに合わせて `github-copilot` / `opencode-console` / `spacexsi`）または環境変数を確認 |
 | `MODEL_UNAVAILABLE` | ビルトイン agent に `ai` パッケージまたは `model` が無い、GitHub Copilot がそのモデルをアカウントに提供していない、またはカスタム executor に `waitFor` / `extract` の判定手段や `e2e explore` の探索・計画用モデルが無い | `ai` パッケージの導入と `model` の設定を確認する。GitHub Copilot はプランが提供するモデルに替える。カスタム executor には `judge` か `model` を足す（`claudeCode()` / `codex()` は `executor` だけで動く。詳細は[エラーコード逆引き](/errors/)） |
 | `ACTION_FAILED` で `act` | モデルがゴールに達せなかった | ゴールの言葉を画面の言葉に直す。`--debug` で何を見て何を試したか確認（[第 08 章](/chapters/08-debugging/)） |
-| `ASSERTION_INCONCLUSIVE` | 画面に判断材料が無い | 先に `expect` で画面を整える。画像が要るなら `vision: true`（`claudeCode()` / `codex()` の `agent.assert` では使えない） |
+| `ASSERTION_INCONCLUSIVE` | 画面に判断材料が無い | 先に `locator.waitFor()` で画面を整える。画像が要るなら `vision: true`（`claudeCode()` / `codex()` の `agent.assert` では使えない） |
 | `STEP_BUDGET_EXHAUSTED` / `STEP_TIMEOUT` | ゴールが大きすぎる | ゴールを分ける |
 | `act` が毎回遅い | 後に確認（`expect` など）が無くて記録されない | `act` の後に `expect` で結果を確かめる（[第 07 章](/chapters/07-replay-cache/)） |
 
 ## まとめ
 
-- `act` にはゴールを渡します。画面の言葉で書き、1 ゴール 1 結果にして、値は `params` で渡し、直後に `expect` を置くのが基本です。
+- `act` にはゴールを渡します。画面の言葉で書き、1 テスト 1 振る舞いに絞り、値は `params` で渡します。途中の準備待ちは `locator.waitFor()`、結果の固定はテスト末尾の `expect`（または `agent.assert`）に置くのが基本です。
 - `assert` / `waitFor` / `extract` は画面への質問です。待つのは `waitFor` だけで、どれもキャッシュには乗りません。
 - 語彙は `context` / `agentContext` で、振る舞いは `system` で伝えます。
 - 費用はトークン数で見えます。`act` 1 回で 2 万トークン前後が目安です。
