@@ -119,8 +119,10 @@ ASSERTION_FAILED: expected "0 remaining" to be "1 remaining"
 
 | 待ちたいもの | 書くもの |
 | --- | --- |
-| 画面の状態（文字、表示、個数） | `await expect(ロケータ).マッチャー()` |
-| URL | `await expect(browser).toHaveURL(...)` |
+| 途中の画面表示・状態（準備・遷移待ち） | `await ロケータ.waitFor()`（必要に応じて `filter({ hasText })` や `{ state: 'hidden' }` で絞る） |
+| 途中の URL 遷移（準備・遷移待ち） | `await browser.waitForURL(...)` |
+| テスト末尾の画面状態の検証（文字、表示、個数） | `await expect(ロケータ).マッチャー()` |
+| テスト末尾の URL・タイトルの検証 | `await expect(browser).toHaveURL(...)` / `toHaveTitle(...)` |
 | 言葉でしか言えない状態 | `await agent.waitFor('…')`（モデルが要る） |
 | API や DB の値 | `await expect.poll(() => 読む関数).マッチャー()` |
 | 複数ステップのまとまり | `await expect(async () => { ... }).toPass()` |
@@ -162,7 +164,7 @@ observed: text "0 remaining" (match count 1)
 
 Add を押したときの API が 500 を返していました。テストは正しく、アプリ側の問題です。**`observed` が最後まで同じ値で、App log にエラーがあるなら、テストではなくアプリを疑う**、が判断の順序です。
 
-**直し方**: ここでは `route` でわざと 500 にしているので、直すべきはテストではなくアプリです。`fixed.e2e.ts` の 4 番は、Add の tap と組で `browser.waitForResponse({ method: 'POST', url: '**/api/todos' })` を待ち、POST の応答が 4xx/5xx でないことを明示的に確かめる書き方にしてあります。URL だけを渡すとメソッドを問わず一致するので、同じ URL への GET（`app.open` 時の一覧の読み込み）と区別できません。本物のアプリが落ちたときに、画面の文字ではなく API の状態で失敗するようになります。
+**直し方**: ここでは `route` でわざと 500 にしているので、直すべきはテストではなくアプリです。`fixed.e2e.ts` の 4 番は、Add の tap と `browser.waitForResponse({ method: 'POST', url: '**/api/todos' })` を `Promise.all` で組にして待ち、POST の応答が 4xx/5xx でないことを明示的に確かめる書き方にしてあります。URL だけを渡すとメソッドを問わず一致するので、同じ URL への GET（`app.open` 時の一覧の読み込み）と区別できません。本物のアプリが落ちたときに、画面の文字ではなく API の状態で失敗するようになります。
 
 ### 5. モデルがゴールに到達できない
 
@@ -256,16 +258,16 @@ e2e では、テストを 1 ステップずつ止めながら画面やログを�
 #### `e2e run --step` で 1 ステップずつ進める
 
 ```bash
-npx e2e run tests/08-debugging/fixed.e2e.ts --grep "^1\." --step --headed
+npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step --headed
 ```
 
-最初のステップを実行した後、次のステップの前で一時停止します。`--headed` を一緒に付けるとブラウザを目で見ながら進められます。下の出力例の `fixed.e2e.ts:7` は、解答例の `fixed.e2e.ts`（1 行目がコメント）での行番号です。自分で書いたファイルでは、行番号がずれることがあります。
+最初のステップを実行した後、次のステップの前で一時停止します。`--headed` を一緒に付けるとブラウザを目で見ながら進められます。下の出力例の `fixed.e2e.ts:8` は、解答例の `fixed.e2e.ts`（1 行目がコメント）での行番号です。自分で書いたファイルでは、行番号がずれることがあります。
 
 ```text
  ❯ |web| tests/08-debugging/fixed.e2e.ts 0/1
-   └── 1. fixed: use the name on screen (k3f9)
+   └── debugging fixes > 1. fixed: use the name on screen (k3f9)
        ✓ app.open "/todos" 412ms
-       ⏸ step 2  locator.fill "getByLabel("New todo")"  tests/08-debugging/fixed.e2e.ts:7
+       ⏸ step 2  locator.fill "getByLabel("New todo")"  tests/08-debugging/fixed.e2e.ts:8
 
 Paused (k3f9) at step 2
   press enter to run this step, press h to show help, press q to quit
@@ -290,7 +292,7 @@ Paused (k3f9) at step 2
 標準入力または標準出力が TTY でない環境では、`--step` はテストをバックグラウンドで保持し、最初の停止ステップと画面ツリーを表示してすぐ戻ります。同じディレクトリから次のサブコマンドで操作します。
 
 ```bash
-npx e2e run tests/08-debugging/fixed.e2e.ts --grep "^1\." --step
+npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step
 npx e2e run --step next   # 1 ステップ進めて次の停止点で戻る
 npx e2e run --step rest   # 残りを止めずに最後まで実行する
 npx e2e run --step stop   # 実行を中断する（終了コード 130）
@@ -308,6 +310,8 @@ test('inspects the screen halfway', async ({ app, screen }) => {
   await screen.getByLabel('New todo').fill('Buy milk');
   await screen.pause(); // ここで一時停止
   await screen.getByRole('button', 'Add').tap();
+
+  await expect(screen.getByRole('status')).toHaveText('1 remaining');
 });
 ```
 
@@ -420,7 +424,7 @@ npx e2e run --last-failed --action-timeout 5000
 - `trace.md` の Steps（読み取りの履歴）、App log、Screen at failure で、テスト・ロケータ・アプリのどれが原因かを切り分けます。
 - `TEST_TIMEOUT` はテスト全体の制限時間切れです。そのとき待っていたステップは `CANCELLED` になり、どこで待っていたかが分かります。
 - 途中の状態を見たいときは `--step`（TTY キー / 非 TTY サブコマンド）や `screen.pause()`、必要なら MCP の `open_session { attach }` を使います。
-- `sleep` は書きません。`expect` / `toHaveURL` / `waitFor` / `expect.poll` / `toPass` で待ちます。
+- `sleep` は書きません。途中の待機には `locator.waitFor()` / `browser.waitForURL()`、末尾の検証には `expect`、自然言語条件には `agent.waitFor`、値やブロックの再試行には `expect.poll` / `toPass` を使います。
 - 直すときは 1 つだけ、`--action-timeout 5000` で、リプレイキャッシュの記録を活かして再実行します。
 
 次の[第 09 章: 認証と秘密情報](/chapters/09-authentication/)では、ログインを 1 回だけ行って使い回す「セッション」と、秘密情報の扱いを学びます（モデル不要）。

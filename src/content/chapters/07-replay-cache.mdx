@@ -32,8 +32,7 @@ solutionFiles:
 `tests/07-replay-cache/cache.e2e.ts` を作ります。
 
 ```ts title="tests/07-replay-cache/cache.e2e.ts"
-import { describe, test } from '@e2e-dev/web';
-import { expect, unique } from 'e2e';
+import { describe, expect, test, unique } from 'e2e';
 
 describe('replay cache', {
   tags: ['agent'],
@@ -43,6 +42,7 @@ describe('replay cache', {
     await app.open('/todos');
     const result = await agent.act('add a todo named {title}', { params: { title: 'Recorded' } });
     console.log('cache:', result.cache?.mode, result.cache?.reason ?? '');
+
     await expect(screen.getByRole('checkbox', 'Recorded')).toBeVisible(); // この確認が通ると記録される
   });
 
@@ -55,10 +55,13 @@ describe('replay cache', {
 
   test('unique keeps the key stable while the value changes', async ({ app, agent, screen }) => {
     await app.open('/todos');
-    const title = unique(`Run ${Date.now()}`); // 毎回違う値だが、キャッシュの鍵には影響しない
-    const result = await agent.act('add a todo named {title}', { params: { title } });
+    const title = `Run ${Date.now()}`; // 元の文字列を手元に残して検証に使う
+    const result = await agent.act('add a todo named {title}', {
+      params: { title: unique(title) }, // 毎回違う値だが、キャッシュの鍵には影響しない
+    });
     console.log('cache:', result.cache?.mode, result.cache?.reason ?? '');
-    await expect(screen.getByRole('list', 'Todos').getByRole('listitem')).toHaveCount(1);
+
+    await expect(screen.getByRole('checkbox', title)).toBeVisible();
   });
 });
 ```
@@ -102,11 +105,11 @@ cache: self-finalized
 cache: no replay: nothing recorded for this step yet; recording not saved: no check passed after this step
 ```
 
-- 3 つ目は `unique(...)` で毎回違うタイトルを渡していますが、リプレイされました。`unique` で包んだ値は鍵に入らないからです。
+- 3 つ目は `title` に元の文字列を保持したまま `params` 側だけ `unique(title)` で包んで渡しています。毎回違うタイトルでも鍵に入らないためリプレイされつつ、末尾の `expect` では元の `title` で作成した項目そのものを確かめられます。
 
 ### 2. 何が記録されるか
 
-同じテストで複数の `act` を実行した場合は、最後に結果をまとめて確認できます。たとえば、空の一覧に 2 回の `act` で Todo を 1 件ずつ追加し、`toHaveCount(2)` で一覧の項目数を確かめます。`read-write` モードでは、この確認が通ると両方の `act` が記録されます。
+同じテストで複数の `act` を実行した場合は、最後に結果をまとめて確認できます。たとえば、空の一覧に 2 回の `act` で Todo を 1 件ずつ追加し、末尾の `expect` で結果を確かめると、`read-write` モードでは両方の `act` が記録されます。また、準備の `act` の直後に `locator.waitFor()` や `browser.waitForURL()` を置いておけば（[第 06 章](/chapters/06-agent-steps/)第 3 節）、その後のステップでテストが失敗しても、確認済みの準備ステップは記録されたまま残ります。
 
 `.e2e/cache/` に、`act` 1 つにつき 1 つの JSON ができます。`npx e2e cache ls` や `npx e2e cache stats` で一覧とサイズを確認でき、中身もそのまま読めます。
 
@@ -185,7 +188,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 
 `waitFor` は最初に 1 回判定します。既定では画面や URL が変わると再判定し、変化が続く間は `interval`（既定 3 秒）ごとに最大 1 回判定します。
 
-なお、確認として認められるのは `expect(locator)`、`expect(browser)`、`locator.waitFor()`、`agent.assert` / `agent.waitFor` などです。素の値に対する `expect(value).toBe(...)` や `expect.poll(...)`、`agent.extract(...)` だけでは記録の確認にはなりません。
+なお、確認として認められるのは `expect(locator)`、`expect(browser)`、`locator.waitFor()`、`browser.waitForURL()`、`agent.assert`、`agent.waitFor` です。素の値に対する `expect(value).toBe(...)` や `expect.poll(...)`、`textContent()` などの読み取り、`agent.extract(...)`、別の `agent.act`、テストが通っただけでは記録の確認になりません。
 
 費用を抑えるには、`act` で行った操作の結果をロケータの `expect` で確かめます。画面の内容を言葉で判断する必要がある場合は `agent.assert` を使います。
 

@@ -28,25 +28,25 @@ solutionFiles:
 
 ## 一緒にやってみる
 
-この章のテストは `tests/03-expect/expect.e2e.ts` に書きます。
+この章のテストは `tests/03-expect/expect.e2e.ts` に書きます（`browser` フィクスチャを使う第 6 節だけ `tests/03-expect/browser-matchers.e2e.ts` に分けます）。
 
 ### 1. アサーションは待つ
 
 練習用アプリの `/slow` は、2 秒後に "Loaded" という見出しが出るページです。
 
 ```ts title="tests/03-expect/expect.e2e.ts"
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+import { expect, test } from 'e2e';
 
 test('an assertion waits for the app', async ({ app, screen }) => {
   await app.open('/slow');
+
   // "Loaded" は 2 秒後に出る。expect は出るまで（既定 5 秒まで）読み直し続ける。
   await expect(screen.getByRole('heading', 'Loaded')).toBeVisible();
 });
 ```
 
 ```bash
-npx e2e run tests/03-expect/expect.e2e.ts:4
+npx e2e run tests/03-expect/expect.e2e.ts:3
 ```
 
 通ります。`trace.md` の Steps を見てください。
@@ -85,6 +85,7 @@ test('text matchers: exact, contained, pattern', async ({ app, screen }) => {
   await app.open('/todos');
   await screen.getByLabel('New todo').fill('Buy milk');
   await screen.getByRole('button', 'Add').tap();
+
   const status = screen.getByRole('status');
   await expect(status).toHaveText('1 remaining');        // 完全一致（前後の空白は無視）
   await expect(status).toContainText('remaining');       // 部分一致
@@ -143,24 +144,42 @@ npx e2e run tests/03-expect/expect.e2e.ts --grep "hidden spinner"
 
 ### 5. 値、個数、状態、表示領域のマッチャー
 
+1 つのテストには 1 つの振る舞いだけを書き、途中の待機は `.waitFor()`、`expect` はテストの末尾にまとめます。「追加する」と「完了にする」は別の振る舞いなので、2 つのテストに分けます。
+
 ```ts
-test('value, count and state matchers', async ({ app, screen }) => {
-  await app.open('/todos');
+test('adds a todo and resets the input', async ({ app, screen }) => {
   const input = screen.getByLabel('New todo');
+  const addButton = screen.getByRole('button', 'Add');
+  const items = screen.getByRole('list', 'Todos').getByRole('listitem');
+
+  await app.open('/todos');
   await input.fill('Buy milk');
-  await expect(input).toHaveValue('Buy milk');
-  await screen.getByRole('button', 'Add').tap();
+  await addButton.tap();
+
   await expect(input).toBeEmpty();                       // 追加後は空になる（toHaveValue('') でも同じ）
   await expect(input).toBeFocused();                     // フォーカスは入力欄に戻る
-
-  const items = screen.getByRole('list', 'Todos').getByRole('listitem');
   await expect(items).toHaveCount(1);
-  const checkbox = screen.getByRole('checkbox', 'Buy milk');
-  await expect(checkbox).not.toBeChecked();
-  await checkbox.check();
-  await expect(checkbox).toBeChecked();
-  await expect(screen.getByRole('button', 'Add')).toBeEnabled();
+  await expect(screen.getByRole('checkbox', 'Buy milk')).not.toBeChecked();
+  await expect(addButton).toBeEnabled();
   await expect(screen.getByRole('heading', 'Todos')).toBeInViewport();
+});
+
+test('marks the second todo as done', async ({ app, screen }) => {
+  const input = screen.getByLabel('New todo');
+  const addButton = screen.getByRole('button', 'Add');
+  const secondTodo = screen.getByRole('checkbox', 'Walk the dog');
+
+  await app.open('/todos');
+  for (const title of ['Buy milk', 'Walk the dog']) {
+    await input.fill(title);
+    await addButton.tap();
+  }
+  await secondTodo.waitFor();
+
+  await secondTodo.check();
+
+  await expect(secondTodo).toBeChecked();
+  await expect(screen.getByRole('checkbox', 'Buy milk')).not.toBeChecked();
 });
 ```
 
@@ -175,43 +194,68 @@ test('value, count and state matchers', async ({ app, screen }) => {
 
 第 02 章の「操作はちょうど 1 つに一致」は、`expect` にも当てはまります。`toHaveCount` と、リスト形式の `toHaveText([...])`・`toContainText([...])` だけが複数一致を許す例外です。
 
-ARIA ウィジェットや非同期の状態変化を練習したいときは、Testing Sandbox の **`/controls/inputs`** と **`/practice/dynamic`** でも同じマッチャーを試せます。
+ARIA ウィジェットや非同期の状態変化を練習したいときは、Testing Sandbox の **`/controls/inputs`** と **`/practice/dynamic`** でも同じマッチャーを試せます（それぞれ 1 つの振る舞いごとにテストを分けます）。
 
 ```ts
-// /controls/inputs: slider / switch / combobox の値と状態を確認する
+// /controls/inputs: slider / switch の初期値を確認する
 await app.open('/controls/inputs');
+
 await expect(screen.getByRole('slider', 'Timeout (seconds)')).toHaveValue('30');
 await expect(screen.getByRole('switch', 'Email notifications')).toBeChecked();
 
+// /controls/inputs: combobox を開くと展開状態になる
+await app.open('/controls/inputs');
 const country = screen.getByRole('combobox', 'Country');
-await expect(country).not.toBeExpanded();
 await country.tap();
+
 await expect(country).toBeExpanded();
+
+// /controls/inputs: combobox から項目を選ぶと値が反映されて閉じる
+await app.open('/controls/inputs');
+const countrySelect = screen.getByRole('combobox', 'Country');
+await countrySelect.tap();
 await screen.getByRole('option', 'Japan').tap();
-await expect(country).toHaveValue('Japan');
 
-// /practice/dynamic: 遅延有効化と progressbar の完了を sleep なしで待つ
+await expect(countrySelect).toHaveValue('Japan');
+await expect(countrySelect).not.toBeExpanded();
+
+// /practice/dynamic: 遅延有効化を sleep なしで待つ
 await app.open('/practice/dynamic');
-const runAction = screen.getByRole('button', 'Run action');
-await expect(runAction).toBeDisabled();
 await screen.getByRole('button', 'Enable action').tap();
-await expect(runAction).toBeEnabled();
 
+await expect(screen.getByRole('button', 'Run action')).toBeEnabled();
+
+// /practice/dynamic: progressbar の完了を sleep なしで待つ
+await app.open('/practice/dynamic');
 await screen.getByRole('button', 'Start job').tap();
+
 await expect(screen.getByRole('progressbar', 'Job progress')).toHaveValue('100');
 ```
 
 ### 6. ブラウザのマッチャー
 
-`browser` フィクスチャには、URL・タイトル・クラスのマッチャーがあります。
+`browser` フィクスチャには、URL・タイトル・クラスのマッチャーがあります。`browser` を型付きで使うため、`tests/03-expect/browser-matchers.e2e.ts` として `@e2e-dev/web` から `test` を読み込みます。
 
-```ts
-test('browser matchers: url and title', async ({ app, browser, screen }) => {
+```ts title="tests/03-expect/browser-matchers.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('checks the URL and title of the todos page', async ({ app, browser }) => {
   await app.open('/todos');
+
   await expect(browser).toHaveURL('/todos');
   await expect(browser).toHaveTitle(/Todos/);
+});
+
+test('redirects an unauthenticated visitor from Billing to /login', async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open('/todos');
   await screen.getByRole('link', 'Billing').tap();
-  await expect(browser).toHaveURL('/login');             // 未ログインなので /login に飛ぶ
+
+  await expect(browser).toHaveURL('/login'); // 未ログインなので /login に飛ぶ
 });
 ```
 
@@ -300,8 +344,9 @@ npx e2e run tests/03-expect
 ```
 
 ```text
+ ✓ |web| tests/03-expect/browser-matchers.e2e.ts (2 tests)
  ✓ |web| tests/03-expect/expect.e2e.ts (8 tests | 2 skipped)
-      Tests  6 passed | 2 skipped (8)
+      Tests  8 passed | 2 skipped (10)
 ```
 
 ## 参考ドキュメント
