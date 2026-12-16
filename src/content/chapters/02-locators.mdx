@@ -3,7 +3,7 @@ chapterNumber: "02"
 order: 2
 part: "part-1"
 title: "ロケータ"
-summary: "アクセシビリティツリーを土台に、getByRole を第一選択として画面の部品を指す方法、LOCATOR_AMBIGUOUS や INVALID_LOCATOR の対処、blur・連続タップ・インメモリファイル添付、そして screen.scrollTo と locator.scrollTo によるスクロールまで学びます。"
+summary: "アクセシビリティツリーを土台に、getByRole を第一選択として画面の部品を指す方法、locator.waitFor による途中待機、LOCATOR_AMBIGUOUS や INVALID_LOCATOR の対処、blur・連続タップ・インメモリファイル添付、そして screen.scrollTo と locator.scrollTo によるスクロールまで学びます。"
 modelRequirement: "none"
 estimatedMinutes: 30
 prerequisites:
@@ -18,6 +18,7 @@ solutionFiles:
 
 - 画面の部品を「ロール（役割）と名前」で指す考え方（`body` のような雑な指定からの卒業）。
 - `getByRole` → `getByLabel` → `getByText` → `getByTestId` という優先順と、それぞれの使いどころ。
+- テストの途中で要素の表示を待つ `locator.waitFor()` と、テスト末尾の結果確認に使う `expect` の使い分け。
 - 一致が多すぎる（`LOCATOR_AMBIGUOUS`）、広すぎる、構文や引数が誤っている（`INVALID_LOCATOR`）といった失敗と、`filter` / `first` / `nth` / スコープで直す方法。
 - `blur()`、`tap({ count })`、インメモリ `setInputFiles({ name, mimeType, buffer })` など実践的なロケータ操作。
 - ページ全体を動かす `screen.scrollTo(edge)` と、ページの中の一覧を動かす `locator.scrollTo(edge)` の使い分け。
@@ -36,18 +37,17 @@ solutionFiles:
 e2e は画面を、HTML ではなく **アクセシビリティツリー**（部品の木構造）として見ています。スクリーンリーダーが読むロールと名前を土台に、`testid=` などの手がかりも加えたものです。`screen.debug()` でそのツリーを印字できます。
 
 ```ts title="tests/02-locators/locators.e2e.ts"
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+import { expect, test } from 'e2e';
 
 test('prints the screen tree', async ({ app, screen }) => {
   await app.open('/todos');
-  await expect(screen.getByRole('heading', 'Todos')).toBeVisible(); // 画面ができるのを待ってから
+  await screen.getByRole('heading', 'Todos').waitFor(); // 画面ができるのを待ってから
   await screen.debug();
 });
 ```
 
 ```bash
-npx e2e run tests/02-locators/locators.e2e.ts:4
+npx e2e run tests/02-locators/locators.e2e.ts:3
 ```
 
 ```text
@@ -110,7 +110,9 @@ stdout | |web| tests/02-locators/locators.e2e.ts > prints the screen tree
 
 ただし、`listitem "Home"` や `status "0 remaining"` の行は例外です。引用符の中はその部品に表示されている文字で、名前ではありません。Web の `listitem` と `status` は中の文字を名前にしないので、`getByRole('listitem', 'Home')` や `getByRole('status', '0 remaining')` では見つかりません。名前の付いていない `listitem` や `status` は、`getByRole('listitem').filter({ hasText: 'Home' })` のように文字で絞ります（第 6 節）。項目の中のリンクなら `getByRole('link', 'Home')` で指せます。
 
-なぜ `screen.debug()` の前に `expect(...).toBeVisible()` を挟んだか。`screen.debug()` は「今の画面」を待たずに読むので、ページがまだ描画中だと空に近いツリーが出ます。`expect` は見出しが出るまで待ってくれるので、その後なら完成したツリーが読めます（[第 03 章](/chapters/03-expect/)で詳しく扱います）。
+先頭の `import` 行にも注目してください。第 01 章では `browser` フィクスチャを使ったため `test` を `@e2e-dev/web` から読み込みましたが、このファイルのように `browser` を使わないテストでは、`test` と `expect` をまとめて `e2e` から読み込みます。`@e2e-dev/web` から `test` を読み込むのは、`browser` フィクスチャを型付きで使うファイルだけです。
+
+なぜ `screen.debug()` の前に `waitFor()` を挟んだかも押さえておきます。`screen.debug()` は「今の画面」を待たずに読むので、ページがまだ描画中だと空に近いツリーが出ます。`locator.waitFor()` は見出しが画面に表示されるまで待ってくれるので、その後なら完成したツリーが読めます。テストの途中での待機や準備の完了待ちには `locator.waitFor()`（既定は `'visible'`、ほかに `'hidden'` / `'attached'` / `'detached'` を指定でき、制限時間は操作と同じ既定 30 秒）を使い、テスト末尾の結果確認に `expect` をまとめるのが e2e の基本形です（[第 03 章](/chapters/03-expect/)で `expect` を詳しく扱います）。
 
 同じツリーはブラウザでも見られます。Chrome で `/todos` を開き、開発者ツール（F12）→ Elements → 右側の Accessibility ペインを開くと、選んだ要素のロールと名前が表示されます。
 
@@ -123,6 +125,7 @@ test('role and name: add a todo', async ({ app, screen }) => {
   await app.open('/todos');
   await screen.getByRole('textbox', 'New todo').fill('Buy milk');
   await screen.getByRole('button', 'Add').tap();
+
   await expect(screen.getByRole('checkbox', 'Buy milk')).toBeVisible();
   await expect(screen.getByRole('status')).toHaveText('1 remaining');
 });
@@ -169,6 +172,7 @@ test('scope to the list first', async ({ app, screen }) => {
   await app.open('/todos');
   await screen.getByRole('textbox', 'New todo').fill('Buy milk');
   await screen.getByRole('button', 'Add').tap();
+
   const list = screen.getByRole('list', 'Todos');
   await expect(list.getByRole('listitem')).toHaveCount(1);
 });
@@ -185,6 +189,7 @@ test('label, text and test id reach the same controls', async ({ app, screen }) 
   await app.open('/todos');
   await screen.getByLabel('New todo').fill('Walk the dog');
   await screen.getByTestId('add-todo').tap();
+
   await expect(screen.getByText('Walk the dog')).toBeVisible();
   await expect(screen.getByTestId('remaining')).toHaveText('1 remaining');
 });
@@ -207,8 +212,7 @@ test('label, text and test id reach the same controls', async ({ app, screen }) 
 `/ambiguous` には "Delete" というボタンが 2 つあります。`tests/02-locators/ambiguous.e2e.ts` を作ります。
 
 ```ts title="tests/02-locators/ambiguous.e2e.ts"
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+import { expect, test } from 'e2e';
 
 // わざと失敗するテスト。LOCATOR_AMBIGUOUS を見たいときだけ test.skip を test に変えて実行する。
 test.skip('too many matches: this fails with LOCATOR_AMBIGUOUS', async ({ app, screen }) => {
@@ -219,7 +223,7 @@ test.skip('too many matches: this fails with LOCATOR_AMBIGUOUS', async ({ app, s
 
 ```text
 LOCATOR_AMBIGUOUS: locator matched 2 nodes, expected exactly one: getByRole("button", name: "Delete")
- ❯ tests/02-locators/ambiguous.e2e.ts:7:3
+ ❯ tests/02-locators/ambiguous.e2e.ts:6:3
  ❯ at https://testing-sandbox.rymetry.workers.dev/ambiguous
  ❯ on screen #n3010 button "Delete" testid="delete-draft"
  ❯ on screen #n3014 button "Delete" testid="delete-published"
@@ -236,18 +240,21 @@ LOCATOR_AMBIGUOUS: locator matched 2 nodes, expected exactly one: getByRole("but
 test('scope by region', async ({ app, screen }) => {
   await app.open('/ambiguous');
   await screen.getByRole('region', 'Published').getByRole('button', 'Delete').tap();
+
   await expect(screen.getByRole('status')).toHaveText('Deleted the published post');
 });
 
 test('narrow with filter', async ({ app, screen }) => {
   await app.open('/ambiguous');
   await screen.getByRole('region').filter({ hasText: 'Drafts' }).getByRole('button', 'Delete').tap();
+
   await expect(screen.getByRole('status')).toHaveText('Deleted the draft');
 });
 
 test('fall back to a test id', async ({ app, screen }) => {
   await app.open('/ambiguous');
   await screen.getByTestId('delete-published').tap();
+
   await expect(screen.getByRole('status')).toHaveText('Deleted the published post');
 });
 ```
@@ -262,42 +269,58 @@ test('fall back to a test id', async ({ app, screen }) => {
 
 ```ts
 test('scope into one list item with filter', async ({ app, screen }) => {
+  const newTodo = screen.getByLabel('New todo');
+  const addButton = screen.getByRole('button', 'Add');
+  const items = screen.getByRole('list', 'Todos').getByRole('listitem');
+  const dogItem = items.filter({ hasText: 'Walk the dog' });
+
   await app.open('/todos');
   for (const title of ['Buy milk', 'Walk the dog', 'Write the report']) {
-    await screen.getByLabel('New todo').fill(title);
-    await screen.getByRole('button', 'Add').tap();
+    await newTodo.fill(title);
+    await addButton.tap();
   }
-  const list = screen.getByRole('list', 'Todos');
-  await expect(list.getByRole('listitem')).toHaveCount(3);
+  await items.filter({ hasText: 'Write the report' }).waitFor();
 
-  const dogItem = list.getByRole('listitem').filter({ hasText: 'Walk the dog' });
+  // 表示上の 2 番目を削除し、1 番目が残って変化していないことも確かめる
   await dogItem.getByRole('button', 'Delete').tap();
 
-  await expect(list.getByRole('listitem')).toHaveCount(2);
-  await expect(screen.getByText('Walk the dog')).toHaveCount(0);
+  await expect(items).toHaveCount(2);
+  await expect(screen.getByRole('checkbox', 'Walk the dog')).toHaveCount(0);
+  await expect(screen.getByRole('checkbox', 'Buy milk')).toBeVisible();
+  await expect(screen.getByRole('checkbox', 'Buy milk')).not.toBeChecked();
 });
 ```
 
-**観察ポイント**: `list.getByRole('listitem').filter({ hasText: 'Walk the dog' })` は「Todos リストの項目のうち、Walk the dog を含むもの」です。その中の `button "Delete"` を押すので、他の行の Delete は押しません。
+**観察ポイント**
+
+- `items.filter({ hasText: 'Walk the dog' })` は「Todos リストの項目のうち、Walk the dog を含むもの」です。その中の `button "Delete"` を押すので、他の行の Delete は押しません。
+- 準備の 3 件がそろったことを確認する途中待機には、`expect` ではなく `.waitFor()` を使っています。
+- リストの 1 件を削除・編集・完了するテストでは、2 件以上を用意して**表示上の 2 番目**（新しい項目が末尾に増えるこの一覧では 2 番目に追加した項目）を操作し、1 番目がそのまま残っていることも確認します。常に 1 行目を消してしまう不具合を、1 件目の操作だけでは見逃すためです。
 
 順番で指すこともできます。
 
 ```ts
 test('first, last and nth pick one of many', async ({ app, screen }) => {
+  const newTodo = screen.getByLabel('New todo');
+  const addButton = screen.getByRole('button', 'Add');
+  const items = screen.getByRole('list', 'Todos').getByRole('listitem');
+
   await app.open('/todos');
   for (const title of ['one', 'two', 'three']) {
-    await screen.getByLabel('New todo').fill(title);
-    await screen.getByRole('button', 'Add').tap();
+    await newTodo.fill(title);
+    await addButton.tap();
   }
-  const items = screen.getByRole('list', 'Todos').getByRole('listitem');
+  await items.filter({ hasText: 'three' }).waitFor();
+
   await items.first().getByRole('checkbox').check();
   await items.nth(1).getByRole('checkbox').check();
+
   await expect(screen.getByRole('status')).toHaveText('1 remaining');
   await expect(items.last().getByRole('checkbox')).not.toBeChecked();
 });
 ```
 
-`nth` は 0 から数えます（`nth(1)` は 2 番目）。順番で指すのは、並びが変わると壊れるので、`filter` で指せるときはそちらを使ってください。
+`nth` は 0 から数えます（`nth(1)` は 2 番目）。ただし、順番での指定は並びが変わると壊れ、`.first()` で曖昧さを隠す使い方も不具合を見逃す原因になります。実務では、上の `filter` のように対象を名前や文字で絞れる書き方を優先してください。
 
 ### 7. グループの名前
 
@@ -308,6 +331,7 @@ test('groups are named by their legend', async ({ app, screen }) => {
   await app.open('/todos');
   const filters = screen.getByRole('group', 'Filter');
   await filters.getByRole('radio', 'Completed').check();
+
   await expect(filters.getByRole('radio', 'Completed')).toBeChecked();
   await expect(screen.getByRole('list', 'Todos').getByRole('listitem')).toHaveCount(0);
 });
@@ -329,7 +353,7 @@ await email.blur();
 await screen.getByText('Shipping address').tap({ count: 3 });
 
 // 3. setInputFiles(): パス指定だけでなくインメモリデータも渡せる（Web 専用、合計 50 MiB 未満）
-// Testing Sandbox の /files でそのまま試せます
+// Testing Sandbox の /files でそのまま試せる（選択解除したいときは空配列 [] を渡す）
 await app.open('/files');
 const fileInput = screen.getByLabel('Upload a file');
 await fileInput.setInputFiles({
@@ -338,10 +362,10 @@ await fileInput.setInputFiles({
   buffer: Buffer.from('Receipt total: 12.00'),
 });
 await screen.getByRole('button', 'Upload').tap();
+
 await expect(
   screen.getByRole('list', 'Uploaded files').getByText('receipt.txt', { exact: false }),
 ).toBeVisible();
-await fileInput.setInputFiles([]); // 未選択に戻すときは空配列を渡す
 ```
 
 また、ロケータの書き方自体が誤っている場合（`nth(-1)`、空の `filter({})`、未対応オプション `{ nam: 'Save' }`、あるいは `browser.locator()` に渡した壊れた CSS / XPath セレクタなど）は、`LOCATOR_NOT_FOUND` ではなく **`INVALID_LOCATOR`** エラーで即座に失敗します。要素を探しに行く前にテストコード側のミスを教えてくれるので、修正箇所をすぐ特定できます。
@@ -355,14 +379,13 @@ await fileInput.setInputFiles([]); // 未選択に戻すときは空配列を渡
 `/practice/dynamic` の「Infinite feed」は、ページの中でそれ自体がスクロールするフィード（`feed-container`）です。最初は 10 件を表示し、下端までスクロールすると続きを読み込みます。`tests/02-locators/scroll.e2e.ts` を作ります。
 
 ```ts title="tests/02-locators/scroll.e2e.ts"
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+import { expect, test } from 'e2e';
 
 test('screen.scrollTo scrolls the page', async ({ app, screen }) => {
   await app.open('/practice/dynamic');
-  await expect(screen.getByRole('heading', 'Infinite feed')).toBeVisible();
-  await expect(screen.getByRole('contentinfo')).not.toBeInViewport();
+  await screen.getByRole('heading', 'Infinite feed').waitFor();
   await screen.scrollTo('bottom');
+
   await expect(screen.getByRole('contentinfo')).toBeInViewport();
   await expect(screen.getByTestId('feed-count')).toHaveText('Showing 10 of 50');
 });
@@ -370,8 +393,9 @@ test('screen.scrollTo scrolls the page', async ({ app, screen }) => {
 test('locator.scrollTo scrolls the feed inside the page', async ({ app, screen }) => {
   await app.open('/practice/dynamic');
   const items = screen.getByRole('list', 'Feed items').getByRole('listitem');
-  await expect(items).toHaveCount(10);
+  await screen.getByTestId('feed-count').filter({ hasText: /^Showing 10 of 50$/ }).waitFor();
   await screen.getByTestId('feed-container').scrollTo('bottom');
+
   await expect(items.filter({ hasText: 'Item 11' })).toBeVisible();
 });
 ```
@@ -431,15 +455,17 @@ npx e2e run tests/02-locators
 | `INVALID_LOCATOR` | ロケータの引数不正（負の `nth`、`getBy*` の未知のオプション）や不正なセレクタ構文。`tap` など操作の未知のオプションは `INVALID_ARGUMENT` | エラーメッセージに示された引数・セレクタ構文を直す |
 | `toHaveCount` の数が多い | ロールだけで画面全体から探している | 一覧や領域にスコープする |
 | `getByText('Sign in')` が曖昧 | リンクとボタンの両方に同じ文字がある | `getByRole('button', 'Sign in')` のようにロールで指す |
-| `screen.debug()` が空に近い | 描画前に読んだ | 先に `expect(...).toBeVisible()` で待つ |
+| `screen.debug()` が空に近い | 描画前に読んだ | 先に `locator.waitFor()` で見出しなどの表示を待つ |
 | `screen.scrollTo` でページの中の一覧が動かない | ページとは別のスクロール領域になっている | 一覧を指したロケータで `scrollTo` を呼ぶ |
 | `scrollTo` の後の `toHaveCount` が合わない | 1 回で増える件数はアプリ次第で、`scrollTo` は遅い読み込みを待たない | 件数ではなく、必要な行を `filter({ hasText })` で指して `expect` で待つ |
 
 ## まとめ
 
 - 画面は「ロール "名前"」のツリーです。`screen.debug()` でいつでも見られます。
+- `browser` フィクスチャを使わないテストは `e2e` から `test` と `expect` をまとめて読み込みます。
+- テストの途中待機には `locator.waitFor()` を使い、`expect` はテスト末尾の結果確認にまとめます。
 - `getByRole(role, name)` が第一選択です。label → text → test id の順に落とします。
-- 操作はちょうど 1 つに一致させます。多すぎたらスコープ、`filter`、`first` / `nth` で絞ります。引数やセレクタの誤りは `INVALID_LOCATOR` で弾かれます。
+- 操作はちょうど 1 つに一致させます。多すぎたらスコープや `filter` で絞り、リストの 1 件を操作するテストでは 2 件以上用意して表示上の 2 番目を操作し、1 番目が不変なことも確認します。引数やセレクタの誤りは `INVALID_LOCATOR` で弾かれます。
 - `blur()`、`tap({ count })`、インメモリ `setInputFiles({ name, mimeType, buffer })` などの操作も揃っています。
 - ページ全体は `screen.scrollTo(edge)`、ページの中の一覧はそのロケータの `scrollTo(edge)` で端まで動かします。読み込まれる件数には頼らず、必要な行を `expect` で待ちます。
 

@@ -3,7 +3,7 @@ chapterNumber: "05"
 order: 5
 part: "part-1"
 title: "app と browser"
-summary: "app フィクスチャのライフサイクル操作、browser フィクスチャの evaluate・URL フィルタ付き cookies()・ビューポート・ダークモード・route モック・waitForResponse と waitForRequest・clock による時刻とタイマーの操作・name と version、web() と app ターゲット設定、推論された型を保つ設定の書き方を学びます。"
+summary: "app フィクスチャのライフサイクル操作、browser フィクスチャの waitForURL・evaluate・URL フィルタ付き cookies()・ビューポート・ダークモード・route モック・waitForResponse と waitForRequest・clock による時刻とタイマーの操作・name と version、web() と app ターゲット設定、推論された型を保つ設定の書き方を学びます。"
 modelRequirement: "none"
 estimatedMinutes: 35
 prerequisites:
@@ -23,7 +23,7 @@ solutionFiles:
 ## この章で分かること
 
 - `app` フィクスチャ: ページを開く、戻る、ページを開き直す、状態を消す、スクリーンショットを撮る操作。
-- `browser` フィクスチャ: ページから値を読む、URL 指定で絞り込める `cookies()`、ビューポートとダークモード、API のモック、リクエストとレスポンスの待ち方、ネイティブダイアログ・別タブ・iframe の操作。
+- `browser` フィクスチャ: 途中の URL 遷移を待つ `waitForURL`、ページから値を読む `evaluate`、URL 指定で絞り込める `cookies()`、ビューポートとダークモード、API のモック、リクエストとレスポンスの待ち方、ネイティブダイアログ・別タブ・iframe の操作。
 - `browser.clock`: ページの時刻を決め、タイマーをテストの指示で進める方法。
 - config の `web()` オプション、`browser.name` と `browser.version`、アプリを「どこで動かすか」（公開 URL / `APP_URL` / `APP_DIR`）の切り替え。
 - 推論された型を保つ設定の書き方（`defineConfig` と `as const satisfies E2EConfig`）。
@@ -40,56 +40,84 @@ solutionFiles:
 `tests/05-app-and-browser/app.e2e.ts` を作ります。
 
 ```ts title="tests/05-app-and-browser/app.e2e.ts"
-import { test } from '@e2e-dev/web';
+import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('baseUrl and open', async ({ app, browser }) => {
-  console.log('baseUrl:', app.baseUrl);
-  await app.open();                      // config の app.url そのもの
-  await expect(browser).toHaveURL('/');
-  await app.open('/todos');              // 相対パス
-  await expect(browser).toHaveURL('/todos');
-  await app.open(new URL('/slow', app.baseUrl).href); // 絶対 URL でもよい
-  await expect(browser).toHaveURL('/slow');
-});
+describe('app lifecycle', () => {
+  test('opens the root URL by default', async ({ app, browser }) => {
+    console.log('baseUrl:', app.baseUrl);
+    await app.open(); // config の app.url そのもの
 
-test('back', async ({ app, browser, screen }) => {
-  await app.open('/todos');
-  await screen.getByRole('link', 'Ambiguous page').tap();
-  await expect(browser).toHaveURL('/ambiguous');
-  await app.back();
-  await expect(browser).toHaveURL('/todos');
+    await expect(browser).toHaveURL('/');
+  });
+
+  test('opens a relative path', async ({ app, browser }) => {
+    await app.open('/todos');
+
+    await expect(browser).toHaveURL('/todos');
+  });
+
+  test('opens an absolute URL built from app.baseUrl', async ({ app, browser }) => {
+    await app.open(new URL('/slow', app.baseUrl).href);
+
+    await expect(browser).toHaveURL('/slow');
+  });
+
+  test('goes back to the previous page', async ({ app, browser, screen }) => {
+    await app.open('/todos');
+    await screen.getByRole('link', 'Ambiguous page').tap();
+    await browser.waitForURL('/ambiguous'); // 途中の URL 遷移待ちには waitForURL を使う
+    await app.back();
+
+    await expect(browser).toHaveURL('/todos');
+  });
 });
 ```
 
-**観察ポイント**: `app.baseUrl` は config の `app.url` を解決した値です（`stdout` に出ます）。末尾に `/` は付かないので、文字列を足して `${app.baseUrl}/slow` と書けます。`app.url` がオリジンだけ（パスを含まない）なら、`new URL('/slow', app.baseUrl)` でも同じ URL になります。なお、[第 10 章](/chapters/10-api-testing/)では組み込みの `request` フィクスチャを使って相対パス `/api/...` を直接呼び出す方法も学びます。
+**観察ポイント**
+
+- `app.baseUrl` は config の `app.url` を解決した値です（`stdout` に出ます）。末尾に `/` は付かないので、文字列を足して `${app.baseUrl}/slow` と書けます。`app.url` がオリジンだけ（パスを含まない）なら、`new URL('/slow', app.baseUrl)` でも同じ URL になります。なお、[第 10 章](/chapters/10-api-testing/)では組み込みの `request` フィクスチャを使って相対パス `/api/...` を直接呼び出す方法も学びます。
+- `goes back to the previous page` の途中で遷移完了を待つ箇所には、`expect(browser).toHaveURL` ではなく `browser.waitForURL('/ambiguous')` を使っています。第 02 章の `locator.waitFor()` と同じく、テストの途中の待機と末尾の検証（`expect`）を分ける書き方です。`browser.waitForURL` は第 5 節の `route` / `waitForResponse` と同じ URL グロブ（`**/ambiguous` や相対パス `'/ambiguous'`）と正規表現を受け取ります。
 
 ### 2. `app`: 作り直す、消す
 
-練習用アプリは cookie でセッションを区別しています。`restart` と `clearState` の違いが、そのままセッションの違いとして見えます。
+練習用アプリは cookie でセッションを区別しています。`restart` と `clearState` の違いが、そのままセッションの違いとして見えます。2 つの振る舞いを別々のテストとして `describe('app lifecycle', ...)` の中に足します。
 
 ```ts
-test('restart keeps the session, clearState drops it', async ({ app, screen }) => {
-  await app.open('/todos');
-  await screen.getByLabel('New todo').fill('Survives a restart');
-  await screen.getByRole('button', 'Add').tap();
-  await expect(screen.getByRole('status')).toHaveText('1 remaining');
+  test('restart keeps the session', async ({ app, screen }) => {
+    const todo = screen.getByRole('checkbox', 'Survives a restart');
+    await app.open('/todos');
+    await screen.getByLabel('New todo').fill('Survives a restart');
+    await screen.getByRole('button', 'Add').tap();
+    await todo.waitFor();
 
-  await app.restart();                   // 同じコンテキストのままページを開き直す。cookie は残る → 同じセッション
-  await app.open('/todos');
-  await expect(screen.getByRole('status')).toHaveText('1 remaining');
+    await app.restart(); // 同じコンテキストのままページを開き直す。cookie は残る → 同じセッション
+    await app.open('/todos');
 
-  await app.clearState();                // cookie も消える → 新しいセッション
-  await app.open('/todos');
-  await expect(screen.getByRole('status')).toHaveText('0 remaining');
-});
+    await expect(todo).toBeVisible();
+    await expect(screen.getByRole('status')).toHaveText('1 remaining');
+  });
 
-test('screenshot returns a path', async ({ app }) => {
-  await app.open('/');
-  const path = await app.screenshot('home');
-  console.log('screenshot at', path);
-  expect(path).toMatch(/home\.png$/);
-});
+  test('clearState drops the session', async ({ app, screen }) => {
+    const todo = screen.getByRole('checkbox', 'Dropped by clearState');
+    await app.open('/todos');
+    await screen.getByLabel('New todo').fill('Dropped by clearState');
+    await screen.getByRole('button', 'Add').tap();
+    await todo.waitFor();
+
+    await app.clearState(); // cookie も消える → 新しいセッション
+    await app.open('/todos');
+
+    await expect(screen.getByRole('status')).toHaveText('0 remaining');
+  });
+
+  test('screenshot returns a path', async ({ app }) => {
+    await app.open('/');
+    const path = await app.screenshot('home');
+    console.log('screenshot at', path);
+
+    expect(path).toMatch(/home\.png$/);
+  });
 ```
 
 | メソッド | 何が起きるか | 使いどころ |
@@ -108,46 +136,52 @@ test('screenshot returns a path', async ({ app }) => {
 `tests/05-app-and-browser/browser.e2e.ts` を作ります。
 
 ```ts title="tests/05-app-and-browser/browser.e2e.ts"
-import { test } from '@e2e-dev/web';
+import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('read the page: url, title, evaluate, cookies', async ({ app, browser }) => {
-  await app.open('/todos');
-  expect(await browser.url()).toContain('/todos');
-  // title() は今の値を 1 回読むだけ。ページがタイトルを変えるまで待ってから読む（第 03 章）
-  await expect(browser).toHaveTitle('Todos · Testing Sandbox');
-  expect(await browser.title()).toBe('Todos · Testing Sandbox');
-  const lang = await browser.evaluate(() => document.documentElement.lang);
-  expect(lang).toBe('ja');
+describe('browser fixture', () => {
+  test('reads page metadata, DOM values, and scoped cookies', async ({ app, browser, screen }) => {
+    await app.open('/todos');
+    // title() などの読み取りは待たない。見出しの描画完了を待ってから読む（第 02・03 章）
+    await screen.getByRole('heading', 'Todos').waitFor();
+    const url = await browser.url();
+    const title = await browser.title();
+    const lang = await browser.evaluate(() => document.documentElement.lang);
+    // 引数なしは全 cookie、URL を渡すとそのエンドポイントへ送信される cookie だけ返る
+    const allCookies = await browser.cookies();
+    const apiCookies = await browser.cookies('/api/todos');
 
-  // 引数なしは全 cookie、URL を渡すとそのエンドポイントへ送信される cookie だけ返る
-  const allCookies = await browser.cookies();
-  expect(allCookies.map((c) => c.name)).toContain('sid');
-
-  const apiCookies = await browser.cookies('/api/todos');
-  expect(apiCookies.map((c) => c.name)).toContain('sid');
+    expect(url).toContain('/todos');
+    expect(title).toBe('Todos · Testing Sandbox');
+    expect(lang).toBe('ja');
+    expect(allCookies.map((c) => c.name)).toContain('sid');
+    expect(apiCookies.map((c) => c.name)).toContain('sid');
+  });
 });
 ```
 
 **観察ポイント**
 
-- `browser.title()` を `app.open` の直後に読むと、まだ "Testing Sandbox" のことがあります（アプリがタイトルを後から変えるため）。[第 03 章](/chapters/03-expect/)の「読み取りは待たない」がそのまま出た例です。`expect(browser).toHaveTitle(...)` で待ってから読んでいます。
+- `browser.title()` を `app.open` の直後に読むと、まだ古いタイトルが返ることがあります（アプリがタイトルを後から変える場合）。[第 03 章](/chapters/03-expect/)の「読み取りは待たない」と同じ仕組みのため、見出しの表示を `.waitFor()` で待ってから読んでいます。タイトル自体を検証したいだけなら、読み取りではなく末尾で `await expect(browser).toHaveTitle(...)` を使います。
 - `browser.evaluate(関数)` はページの中でその関数を動かし、戻り値を返します。関数はページ側に送られるので、テストの変数は使えません（第 2 引数で JSON 値を渡します）。
 - `browser.cookies(urls?)` は、相対パス（`'/api/todos'`）や URL 配列（`['/api/todos', 'https://auth.example.com']`）を受け取り、domain・path・`Secure` 属性に一致してそのリクエストへ実際に送られる cookie だけを絞り込めます。[第 10 章](/chapters/10-api-testing/)でブラウザのセッション cookie を API リクエストへ引き継ぐときにも役立ちます。
 
 ### 4. `browser`: ビューポートとメディア、オフライン切り替え
 
+ここからのテストも `browser.e2e.ts` の `describe('browser fixture', ...)` の中に足します。
+
 ```ts
-test('viewport and media emulation', async ({ app, browser }) => {
-  await browser.setViewport({ width: 390, height: 844 });
-  await browser.emulateMedia({ colorScheme: 'dark' });
-  await app.open('/');
-  const width = await browser.evaluate(() => window.innerWidth);
-  expect(width).toBe(390);
-  const dark = await browser.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches);
-  expect(dark).toBe(true);
-  await app.screenshot('phone-dark');
-});
+  test('viewport and media emulation', async ({ app, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    await browser.emulateMedia({ colorScheme: 'dark' });
+    await app.open('/');
+    await app.screenshot('phone-dark');
+    const width = await browser.evaluate(() => window.innerWidth);
+    const dark = await browser.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches);
+
+    expect(width).toBe(390);
+    expect(dark).toBe(true);
+  });
 ```
 
 **観察ポイント**: `app.open` の**前**に呼ぶと、最初からその大きさ・その配色で描画されます。スクリーンショット `phone-dark.png` を開いて、スマホ幅のダークモードになっていることを見てください。テスト全体で固定したいなら config の `web({ viewport, colorScheme })` に書きます。
@@ -157,49 +191,52 @@ test('viewport and media emulation', async ({ app, browser }) => {
 ### 5. `browser`: API をモックする、通信を待つ
 
 ```ts
-test('mock an API with route', async ({ app, browser, screen }) => {
-  await browser.route('**/api/todos', async (route) => {
-    await route.fulfill({
-      json: [
-        { id: 1, title: 'From the mock', done: false, createdAt: 0 },
-        { id: 2, title: 'Also mocked', done: true, createdAt: 0 },
-      ],
+  test('mock an API with route', async ({ app, browser, screen }) => {
+    await browser.route('**/api/todos', async (route) => {
+      await route.fulfill({
+        json: [
+          { id: 1, title: 'From the mock', done: false, createdAt: 0 },
+          { id: 2, title: 'Also mocked', done: true, createdAt: 0 },
+        ],
+      });
     });
+    await app.open('/todos');
+
+    const list = screen.getByRole('list', 'Todos');
+    await expect(list.getByRole('listitem')).toHaveCount(2);
+    await expect(screen.getByRole('checkbox', 'Also mocked')).toBeChecked();
+    await expect(screen.getByRole('status')).toHaveText('1 remaining');
   });
-  await app.open('/todos');
-  const list = screen.getByRole('list', 'Todos');
-  await expect(list.getByRole('listitem')).toHaveCount(2);
-  await expect(screen.getByRole('checkbox', 'Also mocked')).toBeChecked();
-  await expect(screen.getByRole('status')).toHaveText('1 remaining');
-});
 
-test('wait for a response', async ({ app, browser, screen }) => {
-  await app.open('/todos');
-  await screen.getByLabel('New todo').fill('Watched');
-  const [response] = await Promise.all([
-    browser.waitForResponse({ method: 'POST', url: '**/api/todos' }),
-    screen.getByRole('button', 'Add').tap(),
-  ]);
-  expect(response.status).toBe(201);
-  const body = await response.json();
-  expect(body).toMatchObject({ title: 'Watched', done: false });
-  // response.request は、このレスポンスに対応するリクエスト
-  expect(response.request.method).toBe('POST');
-  expect(JSON.parse(response.request.postData ?? '{}')).toEqual({ title: 'Watched' });
-});
+  test('wait for a response', async ({ app, browser, screen }) => {
+    await app.open('/todos');
+    await screen.getByLabel('New todo').fill('Watched');
+    const [response] = await Promise.all([
+      browser.waitForResponse({ method: 'POST', url: '**/api/todos' }),
+      screen.getByRole('button', 'Add').tap(),
+    ]);
+    const body = await response.json();
 
-test('wait for a request', async ({ app, browser, screen }) => {
-  await app.open('/todos');
-  await screen.getByLabel('New todo').fill('Sent by the page');
-  const [request] = await Promise.all([
-    browser.waitForRequest(
-      (request) => request.method === 'POST' && new URL(request.url).pathname === '/api/todos',
-    ),
-    screen.getByRole('button', 'Add').tap(),
-  ]);
-  expect(request.headers['content-type']).toContain('application/json');
-  expect(JSON.parse(request.postData ?? '{}')).toEqual({ title: 'Sent by the page' });
-});
+    expect(response.status).toBe(201);
+    expect(body).toMatchObject({ title: 'Watched', done: false });
+    // response.request は、このレスポンスに対応するリクエスト
+    expect(response.request.method).toBe('POST');
+    expect(JSON.parse(response.request.postData ?? '{}')).toEqual({ title: 'Watched' });
+  });
+
+  test('wait for a request', async ({ app, browser, screen }) => {
+    await app.open('/todos');
+    await screen.getByLabel('New todo').fill('Sent by the page');
+    const [request] = await Promise.all([
+      browser.waitForRequest(
+        (request) => request.method === 'POST' && new URL(request.url).pathname === '/api/todos',
+      ),
+      screen.getByRole('button', 'Add').tap(),
+    ]);
+
+    expect(request.headers['content-type']).toContain('application/json');
+    expect(JSON.parse(request.postData ?? '{}')).toEqual({ title: 'Sent by the page' });
+  });
 ```
 
 **観察ポイント**
@@ -226,29 +263,36 @@ await browser.route({ method: 'GET', url: '**/api/practice/data' }, async (route
 });
 await app.open('/practice/network');
 await screen.getByRole('button', 'Fetch data').tap();
+
 await expect(screen.getByRole('status', 'Fetch status')).toHaveText('Mocked data');
 
-// 2. /overlays/browser: onDialog と waitForPopup
+// 2a. /overlays/browser: onDialog で prompt に応答する
 await app.open('/overlays/browser');
 const off = await browser.onDialog(async (dialog) => {
   await dialog.accept('e2e');
 });
 await screen.getByRole('button', 'Trigger prompt').tap();
 await off();
+
 await expect(screen.getByRole('status')).toHaveText('Entered: e2e');
 
+// 2b. /overlays/browser: waitForPopup で別タブの遷移を確かめる
+// （元のタブへ戻って操作を続けたいときは、操作の途中で await popup.close() を呼ぶ）
+await app.open('/overlays/browser');
 const popup = await browser.waitForPopup(() =>
   screen.getByRole('link', 'Open in new tab').tap(),
 );
+void popup;
+
 await expect(browser).toHaveURL('/new-tab');
 await expect(screen.getByRole('heading', 'New tab page')).toBeVisible();
-await popup.close(); // 元のタブがアクティブに戻る
 
 // 3. /practice/frames: iframe 内のフォームを frameLocator で操作する
 await app.open('/practice/frames');
 const frame = browser.frameLocator('iframe[title="Embedded form"]');
 await frame.getByLabel('Frame note').fill('Hello from frame');
 await frame.getByRole('button', 'Send from frame').tap();
+
 await expect(screen.getByRole('status', 'Iframe status')).toHaveText(
   'Received from frame: Hello from frame',
 );
@@ -269,63 +313,105 @@ await expect(screen.getByRole('status', 'Iframe status')).toHaveText(
 `tests/05-app-and-browser/clock.e2e.ts` を作ります。
 
 ```ts title="tests/05-app-and-browser/clock.e2e.ts"
-import { test } from '@e2e-dev/web';
+import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('setFixedTime checks the UTC business hours', async ({ app, browser, screen }) => {
-  await browser.clock.install({ time: '2026-12-09T08:00:00Z' }); // ページを開く前に偽の時計を入れる
-  await browser.clock.pauseAt('2026-12-09T08:59:59Z'); // install より後の時刻まで進めて止める
-  await app.open('/practice/clock');
+describe('browser.clock', () => {
+  test.each([
+    {
+      time: '2026-12-09T08:59:59Z',
+      expectedTime: '2026-12-09 08:59:59 UTC',
+      expectedWindow: 'Closed (outside 09:00-18:00 UTC)',
+    },
+    {
+      time: '2026-12-09T09:00:00Z',
+      expectedTime: '2026-12-09 09:00:00 UTC',
+      expectedWindow: 'Open (09:00-18:00 UTC)',
+    },
+    {
+      time: '2026-12-09T17:59:59Z',
+      expectedTime: '2026-12-09 17:59:59 UTC',
+      expectedWindow: 'Open (09:00-18:00 UTC)',
+    },
+    {
+      time: '2026-12-09T18:00:00Z',
+      expectedTime: '2026-12-09 18:00:00 UTC',
+      expectedWindow: 'Closed (outside 09:00-18:00 UTC)',
+    },
+  ])(
+    'checks UTC business hours at $time',
+    async ({ time, expectedTime, expectedWindow }, { app, browser, screen }) => {
+      await browser.clock.install({ time: '2026-12-09T08:00:00Z' }); // ページを開く前に偽の時計を入れる
+      await browser.clock.pauseAt('2026-12-09T08:00:01Z'); // install より後の時刻まで進めて止める
+      await app.open('/practice/clock');
+      const hours = screen.getByRole('region', 'Business hours');
+      await browser.clock.setFixedTime(time);
+      await hours.getByRole('button', 'Check time').tap(); // ページに Date.now() を読み直させる
 
-  const hours = screen.getByRole('region', 'Business hours');
-  const currentTime = hours.getByRole('status', 'Current time');
-  const serviceWindow = hours.getByRole('status', 'Service window');
-  const checkTime = hours.getByRole('button', 'Check time');
-  await expect(currentTime).toHaveText('2026-12-09 08:59:59 UTC');
-  await expect(serviceWindow).toHaveText('Closed (outside 09:00-18:00 UTC)');
+      await expect(hours.getByRole('status', 'Current time')).toHaveText(expectedTime);
+      await expect(hours.getByRole('status', 'Service window')).toHaveText(expectedWindow);
+    },
+  );
 
-  await browser.clock.setFixedTime('2026-12-09T09:00:00Z');
-  await checkTime.tap(); // ページに Date.now() を読み直させる
-  await expect(currentTime).toHaveText('2026-12-09 09:00:00 UTC');
-  await expect(serviceWindow).toHaveText('Open (09:00-18:00 UTC)');
+  test('runFor fires every due timer', async ({ app, browser, screen }) => {
+    await browser.clock.install({ time: '2026-12-09T10:00:00Z' });
+    await browser.clock.pauseAt('2026-12-09T10:00:05Z');
+    await app.open('/practice/clock');
+    const countdown = screen.getByRole('region', 'Token countdown');
+    const countdownStatus = countdown.getByRole('status', 'Countdown status');
+    const ticks = screen.getByRole('region', 'Heartbeat ticker').getByRole('status', 'Heartbeat count');
+    await countdown.getByRole('button', 'Start 60s countdown').tap();
+    await countdownStatus.filter({ hasText: /^Expires in 60s$/ }).waitFor();
 
-  await browser.clock.setFixedTime('2026-12-09T17:59:59Z');
-  await checkTime.tap();
-  await expect(serviceWindow).toHaveText('Open (09:00-18:00 UTC)');
+    await browser.clock.runFor(1000); // 1 秒の間に期限が来たタイマーをすべて発火する
 
-  await browser.clock.setFixedTime('2026-12-09T18:00:00Z');
-  await checkTime.tap();
-  await expect(serviceWindow).toHaveText('Closed (outside 09:00-18:00 UTC)');
-});
+    await expect(countdownStatus).toHaveText('Expires in 59s');
+    await expect(ticks).toHaveText('Ticks: 2');
+  });
 
-test('fastForward, runFor and resume move the timers differently', async ({ app, browser, screen }) => {
-  await browser.clock.install({ time: '2026-12-09T10:00:00Z' });
-  await browser.clock.pauseAt('2026-12-09T10:00:05Z');
-  await app.open('/practice/clock');
+  test('fastForward jumps ahead and fires each timer at most once', async ({ app, browser, screen }) => {
+    await browser.clock.install({ time: '2026-12-09T10:00:00Z' });
+    await browser.clock.pauseAt('2026-12-09T10:00:05Z');
+    await app.open('/practice/clock');
+    const countdown = screen.getByRole('region', 'Token countdown');
+    const countdownStatus = countdown.getByRole('status', 'Countdown status');
+    const ticks = screen.getByRole('region', 'Heartbeat ticker').getByRole('status', 'Heartbeat count');
+    await countdown.getByRole('button', 'Start 60s countdown').tap();
+    await countdownStatus.filter({ hasText: /^Expires in 60s$/ }).waitFor();
 
-  const countdown = screen.getByRole('region', 'Token countdown');
-  const countdownStatus = countdown.getByRole('status', 'Countdown status');
-  const ticks = screen.getByRole('region', 'Heartbeat ticker').getByRole('status', 'Heartbeat count');
-  await expect(countdownStatus).toHaveText('Idle');
-  await expect(ticks).toHaveText('Ticks: 0'); // 時計が止まっているので tick は動かない
+    await browser.clock.fastForward('00:30'); // 30 秒先へ飛ぶ。各タイマーは最大 1 回
 
-  await countdown.getByRole('button', 'Start 60s countdown').tap();
-  await expect(countdownStatus).toHaveText('Expires in 60s');
+    await expect(countdownStatus).toHaveText('Expires in 30s');
+    await expect(ticks).toHaveText('Ticks: 1');
+  });
 
-  await browser.clock.runFor(1000); // 1 秒の間に期限が来たタイマーをすべて発火する
-  await expect(countdownStatus).toHaveText('Expires in 59s');
-  await expect(ticks).toHaveText('Ticks: 2');
+  test('fastForward expires the 60s countdown', async ({ app, browser, screen }) => {
+    await browser.clock.install({ time: '2026-12-09T10:00:00Z' });
+    await browser.clock.pauseAt('2026-12-09T10:00:05Z');
+    await app.open('/practice/clock');
+    const countdown = screen.getByRole('region', 'Token countdown');
+    const countdownStatus = countdown.getByRole('status', 'Countdown status');
+    const ticks = screen.getByRole('region', 'Heartbeat ticker').getByRole('status', 'Heartbeat count');
+    await countdown.getByRole('button', 'Start 60s countdown').tap();
+    await countdownStatus.filter({ hasText: /^Expires in 60s$/ }).waitFor();
 
-  await browser.clock.fastForward('00:30'); // 30 秒先へ飛ぶ。各タイマーは最大 1 回
-  await expect(countdownStatus).toHaveText('Expires in 29s');
-  await expect(ticks).toHaveText('Ticks: 3');
+    await browser.clock.fastForward('01:00');
 
-  await browser.clock.fastForward('00:29');
-  await expect(countdownStatus).toHaveText('Token expired');
-  await expect(ticks).toHaveText('Ticks: 4');
+    await expect(countdownStatus).toHaveText('Token expired');
+    await expect(ticks).toHaveText('Ticks: 1');
+  });
 
-  await browser.clock.resume(); // ここから実時間で進む
-  await expect(ticks).not.toHaveText('Ticks: 4');
+  test('resume restarts timers in real time', async ({ app, browser, screen }) => {
+    await browser.clock.install({ time: '2026-12-09T10:00:00Z' });
+    await browser.clock.pauseAt('2026-12-09T10:00:05Z');
+    await app.open('/practice/clock');
+    const ticks = screen.getByRole('region', 'Heartbeat ticker').getByRole('status', 'Heartbeat count');
+    await ticks.filter({ hasText: /^Ticks: 0$/ }).waitFor(); // 時計が止まっているので tick は動かない
+
+    await browser.clock.resume(); // ここから実時間で進む
+
+    await expect(ticks).not.toHaveText('Ticks: 0');
+  });
 });
 ```
 
@@ -344,22 +430,20 @@ test('fastForward, runFor and resume move the timers differently', async ({ app,
 
 - `install({ time })` は `app.open` の**前**に呼びます。ページは最初から偽の時計で読み込まれ、`Date`・`performance`・タイマーがその時計に従います。`install` だけでは時計が実時間で進み続けるので、`install` の時刻より後の時刻で `pauseAt` を呼んで止めます。止めた時計のタイマーは、テストが `runFor` か `fastForward` で進めたときだけ動きます。
 - 時刻は epoch ミリ秒、`Date`、文字列のいずれかで渡します。文字列はランナー側の `new Date()` で解釈されるので、末尾に `Z` を付けて UTC で書くと、手元のタイムゾーンに左右されません。`runFor` と `fastForward` の引数はミリ秒の数値か、`'ss'`・`'mm:ss'`・`'hh:mm:ss'` の文字列です。`'00:30'` は 30 秒です。
-- 1 つ目のテストは営業時間の境界を確かめます。`pauseAt` でページを開いた時点の時刻とタイマーを止めたうえで、境界ごとの時刻変更だけを `setFixedTime` で差し替えています（タイマーを止めずに `Date.now()` だけ固定するなら、`pauseAt` を挟まず `setFixedTime` 単独でも使えます）。時刻を変えて **Check time** を押すと、ページがその時刻を読み直します。08:59:59 は Closed、09:00:00 は Open、17:59:59 は Open、18:00:00 は Closed です。
+- 営業時間の境界確認は `test.each` で境界値ごとに 1 テストずつ分けています（1 テストに複数境界を直列で詰め込まないため、どの時刻の判定が壊れたかタイトルからすぐ分かります）。`pauseAt` でページを開いた時点の時刻とタイマーを止めたうえで、`setFixedTime` で境界時刻を差し替えて **Check time** を押します。08:59:59 は Closed、09:00:00 は Open、17:59:59 は Open、18:00:00 は Closed です。
 
-2 つ目のテストでは、止めた時計の進め方で結果が変わります。各呼び出しの後の画面は次のとおりです。
+タイマーを進める 4 つのテストでは、止めた時計の進め方ごとの違いがそのまま表れます。
 
-| 呼び出し | Countdown status | Heartbeat count | 起きたこと |
+| テストで呼ぶメソッド | Countdown status | Heartbeat count | 起きたこと |
 | --- | --- | --- | --- |
-| ページを開く | `Idle` | `Ticks: 0` | 時計が止まっていて、tick は発火しない |
-| **Start 60s countdown** を押す | `Expires in 60s` | `Ticks: 0` | 残り時間の更新が始まる |
 | `runFor(1000)` | `Expires in 59s` | `Ticks: 2` | 1 秒の間に期限が来たタイマーをすべて発火し、500 ms の tick は 2 回動く |
-| `fastForward('00:30')` | `Expires in 29s` | `Ticks: 3` | 30 秒先へ飛び、各タイマーを 1 回だけ発火する |
-| `fastForward('00:29')` | `Token expired` | `Ticks: 4` | 開始から 60 秒に達して失効する |
-| `resume()` | `Token expired` | `Ticks: 4` から増え続ける | 時計が実時間で進む |
+| `fastForward('00:30')` | `Expires in 30s` | `Ticks: 1` | 30 秒先へ飛び、各タイマーを最大 1 回だけ発火する |
+| `fastForward('01:00')` | `Token expired` | `Ticks: 1` | 開始から 60 秒に達して失効する（tick の発火は 1 回だけ） |
+| `resume()` | `Idle` | `Ticks: 0` から増え続ける | 時計が実時間で進む |
 
-`fastForward('00:30')` の後、カウントダウンは `29s` まで進むのに、Heartbeat は 1 しか増えません。カウントダウンは発火のたびに締め切りまでの残りを `performance.now()` から計算するので、1 回の発火で 30 秒分進みます。Heartbeat は発火の回数を数えるので、1 回分しか増えません。繰り返しタイマーの回数を数える画面では、途中の発火をすべて起こす `runFor` を使います。
+`fastForward('00:30')` の後、カウントダウンは 30 秒分進むのに、Heartbeat は 1 しか増えません。カウントダウンは発火のたびに締め切りまでの残りを `performance.now()` から計算するので、1 回の発火で 30 秒分進みます。Heartbeat は発火の回数を数えるので、1 回分しか増えません。繰り返しタイマーの回数を数える画面では、途中の発火をすべて起こす `runFor` を使います。
 
-動くのはページの時刻だけです。テストのタイムアウトや `expect` の再試行は実時間のままなので、止めた時計が `expect` の待ちを止めることはありません。最後の `not.toHaveText('Ticks: 4')` は、`resume()` の後に実時間で増える tick を、いつもの再試行で待っています。
+動くのはページの時刻だけです。テストのタイムアウトや `expect` の再試行は実時間のままなので、止めた時計が `expect` の待ちを止めることはありません。最後の `not.toHaveText('Ticks: 0')` は、`resume()` の後に実時間で増える tick を、いつもの再試行で待っています。
 
 ### 7. config: 接続先とブラウザの設定
 
@@ -387,11 +471,12 @@ targets: [{ engine: web(), app }],
 テストの中では、どのブラウザで動いているかを `browser.name` と `browser.version` で読めます。`browser.e2e.ts` に次のテストを足します。
 
 ```ts
-// tests/05-app-and-browser/browser.e2e.ts に足す
-test('name and version', async ({ browser }) => {
-  console.log('browser', browser.name, browser.version);
-  expect(browser.name).toBe('chromium');
-});
+  // tests/05-app-and-browser/browser.e2e.ts の describe('browser fixture', ...) の中に足す
+  test('name and version', async ({ browser }) => {
+    console.log('browser', browser.name, browser.version);
+
+    expect(browser.name).toBe('chromium');
+  });
 ```
 
 `browser.name` は `web({ browser })` の値（`'chromium'`・`'firefox'`・`'webkit'`）、`browser.version` は起動したブラウザが報告する版です。このテストは 2 つを `stdout` に出します。どちらもステップではなくプロパティなので、`await` は要らず、最初のページを開く前にも読めます。特定のブラウザにしかない機能のテストは、[第 04 章](/chapters/04-test-structure/)の `test.skip(条件, 理由)` と組み合わせて、`test.skip(browser.name !== 'chromium', 'PDF export is Chromium only')` のように飛ばします。
@@ -453,11 +538,11 @@ npx e2e run tests/05-app-and-browser
 ```
 
 ```text
- ✓ |web| tests/05-app-and-browser/app.e2e.ts (4 tests)
+ ✓ |web| tests/05-app-and-browser/app.e2e.ts (7 tests)
  ✓ |web| tests/05-app-and-browser/browser.e2e.ts (6 tests)
- ✓ |web| tests/05-app-and-browser/clock.e2e.ts (2 tests)
+ ✓ |web| tests/05-app-and-browser/clock.e2e.ts (8 tests)
  Test Files  3 passed (3)
-      Tests  12 passed (12)
+      Tests  21 passed (21)
 ```
 
 ファイルごとの行は終わった順に出るので、並び順は実行のたびに変わります。`browser.e2e.ts` の `name and version` は、`stdout` に `browser chromium` と版番号を出します。
@@ -511,7 +596,7 @@ npx e2e run --config e2e.phone.config.ts tests/05-app-and-browser/browser.e2e.ts
 
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
-| `browser.title()` や `url()` が古い値 | 読み取りは待たない | `expect(browser).toHaveTitle` / `toHaveURL` で待つ |
+| `browser.title()` や `url()` が古い値 | 読み取りは待たない | 途中待機は `browser.waitForURL` / `locator.waitFor`、末尾の検証は `expect(browser).toHaveTitle` / `toHaveURL` を使う |
 | `route` が効かない | ページを開いた後に登録した | `app.open` の前に `browser.route` |
 | `waitForResponse` や `waitForRequest` が `ACTION_FAILED` で時間切れ | 操作を終えてから待ち始めたので、通信はもう済んでいた | `Promise.all([待ち, 操作])` で操作より前に待ちを登録する |
 | `fastForward` の後、繰り返しタイマーの回数が足りない | `fastForward` は期限が来たタイマーを最大 1 回しか発火しない | 途中の発火をすべて起こすなら `runFor` |
@@ -522,7 +607,7 @@ npx e2e run --config e2e.phone.config.ts tests/05-app-and-browser/browser.e2e.ts
 ## まとめ
 
 - `app` は「開く・戻る・作り直す・消す・撮る」といった操作を担当します。`restart` は状態を残し、`clearState` は消します。
-- `browser` はページから読み（`evaluate`、URL 絞り込み対応の `cookies`）、環境を変え（`setViewport`、`emulateMedia`、`setNetwork`）、通信・ダイアログ・別タブ・iframe を扱います（`route`、`waitForResponse`、`waitForRequest`、`onDialog`、`waitForPopup`、`frameLocator`）。
+- `browser` は途中の遷移を待ち（`waitForURL`）、ページから読み（`evaluate`、URL 絞り込み対応の `cookies`）、環境を変え（`setViewport`、`emulateMedia`、`setNetwork`）、通信・ダイアログ・別タブ・iframe を扱います（`route`、`waitForResponse`、`waitForRequest`、`onDialog`、`waitForPopup`、`frameLocator`）。
 - 通信の待ちは操作より前に登録します。`waitForRequest` は送った時点の `WebRequest` を返し、`waitForResponse` が返す `PageResponse` からは `.request` で送った中身も読めます。
 - `app.open` の前に `browser.clock.install` と `pauseAt` を呼ぶと、ページのタイマーはテストが進めたときだけ動きます。`runFor` は途中の発火をすべて起こし、`fastForward` は各タイマーを最大 1 回だけ発火します。
 - `web()` でブラウザを設定し、`app` でテスト対象の場所を決めます。接続先は `APP_URL` / `APP_DIR` で切り替えられます。動いているブラウザは `browser.name` と `browser.version` で読めます。
