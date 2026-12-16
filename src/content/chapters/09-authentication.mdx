@@ -85,29 +85,36 @@ test.setup('sign in as alice', { sessions: ['alice'] }, async ({ app, screen, se
 import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-describe('billing, signed in', { session: 'alice' }, () => {
-  test('opens without the sign-in form', async ({ app, browser, screen }) => {
-    await app.open('/settings/billing');
-    await expect(browser).toHaveURL('/settings/billing');
-    await expect(screen.getByText('Signed in as alice')).toBeVisible();
-    await expect(screen.getByRole('status')).toHaveText('Current plan: Free');
+describe('billing', () => {
+  describe('signed in', { session: 'alice' }, () => {
+    test('opens without the sign-in form', async ({ app, browser, screen }) => {
+      await app.open('/settings/billing');
+
+      await expect(browser).toHaveURL('/settings/billing');
+      await expect(screen.getByText('Signed in as alice')).toBeVisible();
+      await expect(screen.getByRole('status')).toHaveText('Current plan: Free');
+    });
+
+    test('upgrades to Pro', async ({ app, screen }) => {
+      const upgrade = screen.getByRole('button', 'Upgrade to Pro');
+      const dialog = screen.getByRole('dialog');
+
+      await app.open('/settings/billing');
+      await upgrade.tap();
+      await dialog.waitFor();
+      await dialog.getByRole('button', 'Confirm').tap();
+
+      await expect(dialog).toBeHidden();
+      await expect(screen.getByRole('status')).toContainText('Pro');
+      await expect(upgrade).toBeHidden();
+    });
   });
 
-  test('upgrades to Pro', async ({ app, screen }) => {
+  test('without a session, billing redirects to login', async ({ app, browser }) => {
     await app.open('/settings/billing');
-    await screen.getByRole('button', 'Upgrade to Pro').tap();
-    const dialog = screen.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', 'Confirm').tap();
-    await expect(dialog).toBeHidden();
-    await expect(screen.getByRole('status')).toContainText('Pro');
-    await expect(screen.getByRole('button', 'Upgrade to Pro')).toBeHidden();
-  });
-});
 
-test('without a session, billing redirects to login', async ({ app, browser }) => {
-  await app.open('/settings/billing');
-  await expect(browser).toHaveURL('/login');
+    await expect(browser).toHaveURL('/login');
+  });
 });
 ```
 
@@ -124,7 +131,7 @@ npx e2e run tests/09-authentication
 **観察ポイント**
 
 - `{ session: 'alice' }` を付けたテストは、保存された cookie・localStorage・IndexedDB を持った状態で始まります。ページは開かれていないので、最初に `app.open` します。
-- `describe` に付ければ中の全テストに効きます。3 つ目のテストは付けていないので、未ログインのまま `/login` に飛ばされます。
+- `describe` に付ければ、その中の全テストに効きます。3 つ目のテストは `{ session: 'alice' }` の付いた `describe` の外にあるので、未ログインのまま `/login` に飛ばされます。
 - 2 つのテストが**同じセッション**を復元しますが、ブラウザ側の状態は互いに影響しません。復元は「保存時点のコピー」から始まるからです。
 - 必要な setup テストは、ディレクトリ単位の実行でも、`:行番号` で 1 つだけ選んだときでも自動で先に走ります。
 
@@ -136,26 +143,36 @@ npx e2e run tests/09-authentication
 
 上の `billing.e2e.ts` が通るのは、同じファイルのテストが既定では上から順に 1 つのワーカーで走り、`Current plan: Free` の確認が先に済むからです。別のファイルにも `session: 'alice'` でプランを上げるテストがあると、実行の順序しだいで、後に走った方が `Current plan: Free` の確認や `Upgrade to Pro` ボタンの操作で失敗します。
 
-そこでこの教材では、**ほかのテストと同じ状態を取り合うテストは、保存セッションを共有しない**ことにしています。これは e2e の決まりではなく、上の公式の仕様と練習用アプリの作りから導いた指針です。上の `billing.e2e.ts` と[第 10 章](/chapters/10-api-testing/)の `signed-in-api.e2e.ts` は、どちらも `session: 'alice'` のまま状態を変えています。再試行の無い実行でそれでも通るのは、変える状態（プランと todo）が重ならず、同じファイルの中では順に走るからです（再試行のときの注意は、方法 2 の後に書いています）。状態を読むだけのテストも、これまでどおり `session: 'alice'` で構いません。`sid` を分ける方法は 2 つあります。
+そこでこの教材では、**ほかのテストと同じ状態を取り合うテストは、保存セッションを共有しない**ことにしています。これは e2e の決まりではなく、上の公式の仕様と練習用アプリの作りから導いた指針です。上の `billing.e2e.ts` と[第 10 章](/chapters/10-api-testing/)の `signed-in-api.e2e.ts` は、どちらも `session: 'alice'` のまま状態を変えています（`signed-in-api.e2e.ts` では追加した todo をフィクスチャの後片付けで消しています）。再試行の無い実行で `billing.e2e.ts` も通るのは、変える状態（プランと todo）が重ならず、同じファイルの中では順に走るからです（再試行のときの注意は、方法 2 の後に書いています）。状態を読むだけのテストも、これまでどおり `session: 'alice'` で構いません。`sid` を分ける方法は 2 つあります。
 
 **方法 1: テストの中で自分でサインインする。** テストは新しいブラウザコンテキストで始まるので、`sid` も新しくなります。章末の演習の解答例もこの形です。
 
 ```ts
-import { test } from '@e2e-dev/web';
-import { credentials, expect } from 'e2e';
+import { credentials, describe, expect, test } from 'e2e';
 
-test('upgrades to Pro on its own sid', async ({ app, screen }) => {
-  const alice = credentials.user('alice');
-  await app.open('/login');
-  await screen.getByLabel('Username').fill(alice.username);
-  await screen.getByLabel('Password').fill(alice.password);
-  await screen.getByRole('button', 'Sign in').tap();
-  // サインインが終わるのを待ってから次へ進む。待たないと次の app.open と競合する
-  await expect(screen.getByText('Signed in as alice')).toBeVisible();
+describe('billing upgrade with its own session', () => {
+  test('upgrades to Pro on its own sid', async ({ app, screen }) => {
+    const alice = credentials.user('alice');
+    const upgrade = screen.getByRole('button', 'Upgrade to Pro');
+    const dialog = screen.getByRole('dialog');
 
-  await app.open('/settings/billing');
-  await expect(screen.getByRole('status')).toHaveText('Current plan: Free');
-  // ここから先でプランを変えても、ほかのテストの sid には影響しない
+    await app.open('/login');
+    await screen.getByLabel('Username').fill(alice.username);
+    await screen.getByLabel('Password').fill(alice.password);
+    await screen.getByRole('button', 'Sign in').tap();
+    // サインインが終わるのを待ってから次へ進む。待たないと次の app.open と競合する
+    await screen.getByText('Signed in as alice').waitFor();
+
+    await app.open('/settings/billing');
+    await upgrade.tap();
+    await dialog.waitFor();
+    await dialog.getByRole('button', 'Confirm').tap();
+
+    // 自分の sid なので、プランを変えてもほかのテストの sid には影響しない
+    await expect(dialog).toBeHidden();
+    await expect(screen.getByRole('status')).toContainText('Pro');
+    await expect(upgrade).toBeHidden();
+  });
 });
 ```
 
@@ -286,13 +303,10 @@ credential "alice" has no username; set username or E2E_USER_ALICE_USERNAME
 
 ## 自分でやってみる
 
-`tests/09-authentication/todos-signed-in.e2e.ts` を作り、次を満たすテストを書いてください。
+`tests/09-authentication/todos-signed-in.e2e.ts` を作り、保存セッションは使わず `credentials.user('alice')` で自分でサインインする 2 つのテストを書いてください（サインアウトが同じ `sid` を使う他のテストを巻き込むため。理由は「3. セッションを使う」の説明のとおり）。
 
-1. 保存セッションは使わず、`credentials.user('alice')` で自分でサインインしてから `/todos` を開きます（サインアウトが同じ `sid` を使う他のテストを巻き込むため。理由は「3. セッションを使う」の説明のとおり）。
-2. ヘッダーに "Signed in as alice" が出ていることを確認します。
-3. todo を 1 件追加します。
-4. "Sign out" ボタンを押し、ヘッダーが "Sign in" リンクに戻ることを確認します。
-5. `/settings/billing` を開くと `/login` に飛ぶことを確認します。
+1. サインイン後に `/todos` で todo を 1 件追加し、ヘッダーに "Signed in as alice" が出ていることと、追加した todo と残件数（`1 remaining`）を確認します。
+2. サインイン後に "Sign out" ボタンを押し、"Sign in" リンクが表示されるのを待ってから `/settings/billing` を開いたとき、`/login` に飛んで "Sign in" リンクが見えることを確認します。
 
 詰まったらページ下部の「解答例を見る」（`todos-signed-in.e2e.ts`）を確認してください。
 
