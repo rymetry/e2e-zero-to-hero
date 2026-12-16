@@ -264,7 +264,7 @@ npx e2e run tests/01-setup-and-first-run/example.e2e.ts:4
 | `NO_TESTS` | ファイル名が `*.e2e.ts` でない、または `tests/` の外に置いた | `tests/01-setup-and-first-run/<名前>.e2e.ts` に置く |
 | `APP_UNREACHABLE` | `APP_URL` の指す先にアプリがいない | URL を確認する。公開 URL なら `APP_URL` を外す |
 | `NODE_UNSUPPORTED` | Node.js のバージョンが古い | Node.js 24.8 以上（または 22.22.3 以上）へ上げる |
-| `MODEL_UNAVAILABLE` | `agent` フィクスチャを使ったが、選んだエージェントに必要なモデルや判定手段が無い（`agents` や `model` の未設定、アカウント未提供モデルの指定、カスタム executor の判定手段不足など） | この章では `agent` を使わない。使うときはモデルを設定・変更するか、`agents` のエントリにモデルなしで ACP の `executor` を置く。詳細は[第 06 章](/chapters/06-agent-steps/)や[エラーコード逆引き](/errors/)で確認する |
+| `MODEL_UNAVAILABLE` | `agent` フィクスチャを使ったが、選んだエージェントに必要なパッケージ・モデル・判定手段が無い（`ai` パッケージの未導入、`agents` や `model` の未設定、アカウント未提供モデルの指定、カスタム executor の判定手段不足など） | この章では `agent` を使わない。使うときは `ai` パッケージとモデルを設定・変更するか、`agents` のエントリにモデルなしで ACP の `executor` を置く。詳細は[第 06 章](/chapters/06-agent-steps/)や[エラーコード逆引き](/errors/)で確認する |
 | `:行番号` を付けたら `NO_TESTS` になる | 指定した行が `test(` の行でない（上の行を編集してずれた） | `test(` の行番号を数え直す。`NO_TESTS` のメッセージにテストのある行が出る |
 
 ## まとめ

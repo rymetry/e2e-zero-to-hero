@@ -170,7 +170,7 @@ jobs:
     # issue が出ると終了コード 1 になるため、マージゲートではなくレビュー補助として動かす
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # ベースブランチとの差分計算に履歴が必要
       # ... npm ci、npx e2e-web install chromium --with-deps など
