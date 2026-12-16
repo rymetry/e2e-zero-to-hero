@@ -31,8 +31,7 @@ solutionFiles:
 
 テスト本体・`beforeEach`・`afterEach` では組み込みの `request` フィクスチャが使えます。`tests/10-api-testing/api.e2e.ts` を作ります。
 
-```ts
-// tests/10-api-testing/api.e2e.ts
+```ts title="tests/10-api-testing/api.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import { z } from 'zod';
@@ -186,8 +185,7 @@ test('poll a value that settles later', async ({ request }) => {
 
 フィクスチャにまとめるとすっきりします。`tests/10-api-testing/signed-in-api.ts` を作ります。
 
-```ts
-// tests/10-api-testing/signed-in-api.ts
+```ts title="tests/10-api-testing/signed-in-api.ts"
 import type { APIRequestOptions, WebResponse } from 'e2e';
 import { test as base } from '@e2e-dev/web';
 
@@ -210,8 +208,7 @@ export const test = base.extend<{
 
 使う側の `tests/10-api-testing/signed-in-api.e2e.ts` です。
 
-```ts
-// tests/10-api-testing/signed-in-api.e2e.ts
+```ts title="tests/10-api-testing/signed-in-api.e2e.ts"
 import { expect } from 'e2e';
 import { test } from './signed-in-api';
 
@@ -253,8 +250,7 @@ npx e2e run tests/10-api-testing
 
 次のテストは `tests/10-api-testing/files.e2e.ts` を新しく作って保存します。
 
-```ts
-// tests/10-api-testing/files.e2e.ts
+```ts title="tests/10-api-testing/files.e2e.ts"
 import { expect } from 'e2e';
 import { z } from 'zod';
 import { test } from './signed-in-api';
@@ -336,8 +332,7 @@ expect(removed.status).toBe(204);
 
 ここまでのテストは Web ターゲットで動くので、API しか呼ばなくてもブラウザコンテキストが開きます。API だけの大きなスイートでは無駄なので、**エンジンなしのターゲット**を別 config に分けるのが自然です。`e2e.api.config.ts` を作ります（`npx e2e init --engine none` が効くのは新しい config を作るときだけで、作られるのも `e2e.config.ts` なので、ここでは手で書きます）。テストファイルは、通常の config（`tests/**/*.e2e.ts`）に拾われない `tests-api/` に置きます。
 
-```ts
-// e2e.api.config.ts
+```ts title="e2e.api.config.ts"
 import { defineConfig } from 'e2e';
 
 export default defineConfig({
@@ -346,8 +341,7 @@ export default defineConfig({
 });
 ```
 
-```ts
-// tests-api/health.e2e.ts
+```ts title="tests-api/health.e2e.ts"
 import { expect, test } from 'e2e';
 
 const API_URL = process.env.API_URL ?? 'https://testing-sandbox.rymetry.workers.dev';

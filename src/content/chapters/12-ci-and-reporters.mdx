@@ -278,7 +278,7 @@ jobs:
 
 シャードの各ジョブが `github()` を持つと、それぞれが自分のシャードの結果だけを報告します。マトリクスのジョブは同じ PR コメントを共有するので、最後に終わったシャードの結果で上書きされます（公式ドキュメントの [Pull request comments](https://e2e.com/docs/github#matrix-jobs) の「Matrix jobs」）。統合した結果を 1 回だけ投稿するため、第 3 節の config 例にある `github()` を `e2e.config.ts` の `reporters` から外し、集約ジョブだけが読む設定ファイルを作ります。
 
-```ts title="my-e2e-hands-on/e2e.merge.config.ts"
+```ts title="e2e.merge.config.ts"
 // 集約ジョブの e2e merge-reports だけが読む設定
 import { github } from '@e2e-dev/github';
 import { defineConfig } from 'e2e';

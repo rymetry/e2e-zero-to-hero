@@ -50,8 +50,7 @@ config の読み込み時にパスワードが検査され、6 文字未満（�
 
 `tests/09-authentication/auth.setup.e2e.ts` を作ります。
 
-```ts
-// tests/09-authentication/auth.setup.e2e.ts
+```ts title="tests/09-authentication/auth.setup.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { credentials, expect } from 'e2e';
 
@@ -222,7 +221,7 @@ await expect(browser).toHaveURL('/todos');
 API キーやトークンのように、テスト中に入力する値やエンジンの認証オプションに渡す値は `secrets` に置きます。練習用アプリには該当する入力欄が無いので、書き方だけ示します。
 
 ```ts
-// e2e.config.ts
+// e2e.config.ts（抜粋）
   secrets: {
     'api-token': process.env.API_TOKEN ?? '',
   },

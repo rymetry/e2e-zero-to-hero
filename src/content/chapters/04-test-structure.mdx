@@ -33,8 +33,7 @@ solutionFiles:
 
 `tests/04-test-structure/structure.e2e.ts` を作ります。
 
-```ts
-// tests/04-test-structure/structure.e2e.ts
+```ts title="tests/04-test-structure/structure.e2e.ts"
 import { afterEach, beforeAll, beforeEach, describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
@@ -192,8 +191,7 @@ describe('independent views', { parallel: true }, () => {
 
 テストが長くなると、`trace.md` の Steps に操作が平らに並び、どこからどこまでが 1 つの手順なのかを読み取りにくくなります。`test.step(タイトル, 関数)` で呼び出しをまとめると、レポートにタイトルの行ができ、中で呼んだ操作や `expect` がその下に入れ子で並びます。`tests/04-test-structure/steps.e2e.ts` を作ります。
 
-```ts
-// tests/04-test-structure/steps.e2e.ts
+```ts title="tests/04-test-structure/steps.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
@@ -249,8 +247,7 @@ npx e2e run tests/04-test-structure/steps.e2e.ts
 
 「todo が 3 件ある状態から始めたい」テストが何本もあるとします。毎回 `beforeEach` に書く代わりに、**フィクスチャ**として定義します。`tests/04-test-structure/fixtures.ts` を作ります（`.e2e.ts` ではないので、テストとしては拾われません）。
 
-```ts
-// tests/04-test-structure/fixtures.ts
+```ts title="tests/04-test-structure/fixtures.ts"
 import { test as base } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
@@ -315,8 +312,7 @@ export const seededTest = base.extend<TodoFixtures, WorkerShared>({
 
 使う側は `tests/04-test-structure/fixtures.e2e.ts` です。
 
-```ts
-// tests/04-test-structure/fixtures.e2e.ts
+```ts title="tests/04-test-structure/fixtures.e2e.ts"
 import { expect } from 'e2e';
 import { seededTest as test } from './fixtures';
 
@@ -400,8 +396,7 @@ STEP_NOT_AWAITED: the fixture "seeded" setup returned before test.step "Seed and
 
 `tests/04-test-structure/accounts.ts` を作ります。テストスコープのフィクスチャを追加しないため `base.extend` の第 1 型引数は `{}` にしており、`import type` と第 3 型引数 `typeof config` は下の小見出しで説明します。
 
-```ts
-// tests/04-test-structure/accounts.ts
+```ts title="tests/04-test-structure/accounts.ts"
 import { test as base } from '@e2e-dev/web';
 import type config from '../../e2e.config.ts';
 
@@ -450,8 +445,7 @@ export const adminTest = memberTest.extend({
 
 使う側は `tests/04-test-structure/accounts.e2e.ts` です。
 
-```ts
-// tests/04-test-structure/accounts.e2e.ts
+```ts title="tests/04-test-structure/accounts.e2e.ts"
 import { expect } from 'e2e';
 import { adminTest, memberTest } from './accounts';
 

@@ -39,8 +39,7 @@ solutionFiles:
 
 `tests/05-app-and-browser/app.e2e.ts` を作ります。
 
-```ts
-// tests/05-app-and-browser/app.e2e.ts
+```ts title="tests/05-app-and-browser/app.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
@@ -108,8 +107,7 @@ test('screenshot returns a path', async ({ app }) => {
 
 `tests/05-app-and-browser/browser.e2e.ts` を作ります。
 
-```ts
-// tests/05-app-and-browser/browser.e2e.ts
+```ts title="tests/05-app-and-browser/browser.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
@@ -270,8 +268,7 @@ await expect(screen.getByRole('status', 'Iframe status')).toHaveText(
 
 `tests/05-app-and-browser/clock.e2e.ts` を作ります。
 
-```ts
-// tests/05-app-and-browser/clock.e2e.ts
+```ts title="tests/05-app-and-browser/clock.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
