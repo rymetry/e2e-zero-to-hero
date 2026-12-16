@@ -1,15 +1,15 @@
 // 付録 A「自分でやってみる」の解答例: reset_session ツール（e2e.config.ts）で、agent にセッションを初期化させる。
-import { test } from '@e2e-dev/web';
+import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test(
-  'the agent resets the session through a project tool',
-  { tags: ['agent'], agent: 'tooled' },
-  async ({ app, screen, browser, agent }) => {
+describe('reset_session tool', { tags: ['agent'], agent: 'tooled' }, () => {
+  test('the agent resets the session through a project tool', async ({ app, screen, browser, agent }) => {
+    const status = screen.getByRole('status');
+
     await app.open('/todos');
     await screen.getByLabel('New todo').fill('Leftover');
     await screen.getByRole('button', 'Add').tap();
-    await expect(screen.getByRole('status')).toHaveText('1 remaining');
+    await status.filter({ hasText: /^1 remaining$/ }).waitFor();
     const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
     if (!sid) throw new Error('sid cookie is missing');
 
@@ -20,7 +20,8 @@ test(
     );
 
     await app.open('/todos');
+
     await expect(screen.getByRole('list', 'Todos').getByRole('listitem')).toHaveCount(0);
-    await expect(screen.getByRole('status')).toHaveText('0 remaining');
-  },
-);
+    await expect(status).toHaveText('0 remaining');
+  });
+});

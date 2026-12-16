@@ -195,7 +195,7 @@ export default defineConfig({
 `services` フィクスチャに型を付けるため、`tests-services/fixtures.ts` を作ります。
 
 ```ts title="tests-services/fixtures.ts"
-import { test as base } from '@e2e-dev/web';
+import { test as base } from 'e2e';
 import type config from '../e2e.services.config.ts';
 
 export const test = base.extend<{}, {}, typeof config>({});
@@ -221,23 +221,26 @@ export const test = base.extend<{ inbox: { address: string } }, {}, typeof confi
 import { expect } from 'e2e';
 import { test } from './fixtures';
 
-test('verifies the code the backend sent to a unique inbox', async ({ app, screen, services }) => {
-  const inbox = await services.email.createInbox();
+test.describe('email verification', () => {
+  test('verifies the code the backend sent to a unique inbox', async ({ app, screen, services }) => {
+    const inbox = await services.email.createInbox();
+    const sendForm = screen.getByRole('form', 'Send code');
+    const verifyForm = screen.getByRole('form', 'Verify code');
+    const status = screen.getByRole('status');
 
-  await app.open('/practice/email');
-  const sendForm = screen.getByRole('form', 'Send code');
-  await sendForm.getByRole('textbox', 'Email').fill(inbox.address);
-  await sendForm.getByRole('button', 'Send verification code').tap();
-  await expect(screen.getByRole('status')).toHaveText(`Verification code sent to ${inbox.address}`);
+    await app.open('/practice/email');
+    await sendForm.getByRole('textbox', 'Email').fill(inbox.address);
+    await sendForm.getByRole('button', 'Send verification code').tap();
+    await status.filter({ hasText: `Verification code sent to ${inbox.address}` }).waitFor();
 
-  const delivered = await services.email.waitForEmail(inbox.address);
-  expect(delivered.subject).toBe('Your verification code');
-  expect(delivered.code).toMatch(/^\d{6}$/);
+    const delivered = await services.email.waitForEmail(inbox.address);
+    await verifyForm.getByRole('textbox', 'Verification code').fill(delivered.code);
+    await verifyForm.getByRole('button', 'Verify code').tap();
 
-  const verifyForm = screen.getByRole('form', 'Verify code');
-  await verifyForm.getByRole('textbox', 'Verification code').fill(delivered.code);
-  await verifyForm.getByRole('button', 'Verify code').tap();
-  await expect(screen.getByRole('status')).toHaveText(`Verified ${inbox.address}`);
+    expect(delivered.subject).toBe('Your verification code');
+    expect(delivered.code).toMatch(/^\d{6}$/);
+    await expect(status).toHaveText(`Verified ${inbox.address}`);
+  });
 });
 ```
 
@@ -250,7 +253,7 @@ npx e2e run --config e2e.services.config.ts
 ```text
  ✓ service "email" ready 3ms
  ✓ target "web" command at http://127.0.0.1:56741/ ready 5.04s
-   ✓ |web| tests-services/email-verification.e2e.ts > verifies the code the backend sent to a unique inbox 2.27s
+   ✓ |web| tests-services/email-verification.e2e.ts > email verification > verifies the code the backend sent to a unique inbox 2.27s
  ✓ |web| tests-services/email-verification.e2e.ts (1 test) 2.27s
 
  Test Files  1 passed (1)
@@ -377,19 +380,17 @@ export const resend = defineService({
 
 ## 自分でやってみる
 
-`tests-services/single-use-code.e2e.ts` を作り、次を確かめるテストを書いてください。検証フォームは、その時点の Email 欄の値と Verification code 欄の値を組にして送ります。
+`tests-services/single-use-code.e2e.ts` を作り、次の 3 つの振る舞いをそれぞれ独立したテストとして書いてください（検証フォームは、その時点の Email 欄の値と Verification code 欄の値を組にして送ります）。
 
-1. `createInbox()` で宛先を 2 つ払い出し、1 つ目の宛先へコードを送ります。
-2. Email 欄を 2 つ目の宛先に変え、届いたコードで検証すると `Invalid verification code` になることを確かめます（失敗時のメッセージは `alert` ロール、`role="alert"` で表示されます）。
-3. Email 欄を 1 つ目の宛先に戻して検証すると、`Verified <1 つ目の宛先>` になることを確かめます。
-4. 1 回目の検証に成功すると Verification code 欄が空になるため、同じ確認コードを入力し直してからもう一度検証し、また `Invalid verification code` になることを確かめます（空欄のまま押しても同じエラーになり、1 回しか使えないことの検証になりません）。
-5. `received` で数え、1 つ目の宛先には 1 通だけ届き、2 つ目の宛先には 1 通も届いていないことを確かめます。
+1. `createInbox()` で宛先を 2 つ払い出して 1 つ目へコードを送り、Email 欄を 2 つ目の宛先に変えて検証すると `Invalid verification code` になること（失敗時のメッセージは `alert` ロール、`role="alert"` で表示されます）と、`received` が 1 つ目は 1 通・2 つ目は 0 通であることを確かめます。
+2. 宛先へ送ったコードを同じ宛先で検証すると、`Verified <宛先>` になり、`received` が 1 通であることを確かめます。
+3. 1 回目の検証が完了した状態（`status` に `Verified <宛先>` が出るまで `.waitFor()` で待ちます）から、空になった Verification code 欄へ同じ確認コードを入力し直してもう一度検証すると、再び `Invalid verification code` になり、`received` が 1 通のままであることを確かめます（空欄のまま押しても同じエラーになり、1 回しか使えないことの検証になりません）。
 
-書けたら `npx e2e run --config e2e.services.config.ts` で 2 本とも通します。
+書けたら `npx e2e run --config e2e.services.config.ts` で 2 ファイル（合計 4 テスト）を通します。
 
 ```text
  Test Files  2 passed (2)
-      Tests  2 passed (2)
+      Tests  4 passed (4)
 ```
 
 詰まったらページ下部の「解答例を見る」を確認してください。解答例には、この章で作った config、service、フィクスチャ、本文のテストも入っています。
@@ -399,7 +400,7 @@ export const resend = defineService({
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
 | `Cannot read properties of undefined (reading 'createInbox')` | テストを `tests/` に置き、`services` のない既定の config で走らせた | テストを `tests-services/` に置き、`--config e2e.services.config.ts` を付けて走らせる |
-| 送信後の `toHaveText` が `ASSERTION_FAILED`。実行結果に `POST /api/practice/email/send 503`、trace の画面に `Email service is not configured` | アプリに `EMAIL_API_URL` が届いていない（`env` の関数で返していない、`reuseExisting` で 3000 番の開発サーバーを再利用した。後者では実行結果に `didn't get the variables from the target's env function` とも出る） | `env` の関数で `EMAIL_API_URL: services.email.url` を返し、ポート `0` の `app.url` で専用の preview を起動する |
+| 送信後の `.waitFor()` がタイムアウト。実行結果に `POST /api/practice/email/send 503`、trace の画面に `Email service is not configured` | アプリに `EMAIL_API_URL` が届いていない（`env` の関数で返していない、`reuseExisting` で 3000 番の開発サーバーを再利用した。後者では実行結果に `didn't get the variables from the target's env function` とも出る） | `env` の関数で `EMAIL_API_URL: services.email.url` を返し、ポート `0` の `app.url` で専用の preview を起動する |
 | `APP_UNREACHABLE`。実行結果に `ENOENT … .wrangler/deploy/config.json`（ビルドした後に `dist/` だけ消した場合は `Could not read file: …/dist/worker/wrangler.json`） | Testing Sandbox をビルドしていない | `npm --prefix ../testing-sandbox run build` を実行する |
 | `INVALID_CONFIG`（`reuseExisting cannot find an app already running on a free port`） | ポート `0` の `app.url` に `reuseExisting` を足した | `reuseExisting` を外す |
 | `APP_ALREADY_RUNNING` | `app.url` のポートを、開発サーバーが動いている 3000 番に固定した | ポート `0` の `app.url` に戻す |

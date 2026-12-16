@@ -124,16 +124,16 @@ export default defineConfig({
 テストは `agent: 'tooled'` でこの agent を選び、`params` で cookie の値を渡します。`tests/a1-appendix-tools-and-settings/tools.e2e.ts` を作ります。
 
 ```ts title="tests/a1-appendix-tools-and-settings/tools.e2e.ts"
-import { test } from '@e2e-dev/web';
+import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test(
-  'the agent seeds todos through a project tool',
-  { tags: ['agent'], agent: 'tooled' },
-  async ({ app, screen, browser, agent }) => {
+describe('project tools', { tags: ['agent'], agent: 'tooled' }, () => {
+  test('the agent seeds todos through a project tool', async ({ app, screen, browser, agent }) => {
+    const status = screen.getByRole('status');
+
     await app.open('/todos');
     // sid cookie はページが最初に API を呼んだ後に付く。status が出るまで待ってから読む（第 11 章と同じ）。
-    await expect(screen.getByRole('status')).toHaveText('0 remaining');
+    await status.filter({ hasText: /^0 remaining$/ }).waitFor();
     const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
     if (!sid) throw new Error('sid cookie is missing');
 
@@ -144,10 +144,11 @@ test(
 
     // ツールは API に書いただけなので、画面は開き直して確かめる。
     await app.open('/todos');
+
     await expect(screen.getByRole('list', 'Todos').getByRole('listitem')).toHaveCount(3);
-    await expect(screen.getByRole('status')).toHaveText('3 remaining');
-  },
-);
+    await expect(status).toHaveText('3 remaining');
+  });
+});
 ```
 
 ```bash
@@ -155,7 +156,7 @@ npx e2e run tests/a1-appendix-tools-and-settings
 ```
 
 ```text
-   ✓ the agent seeds todos through a project tool [tooled] > agent.act "Using the seed_todos tool, …" 6.35s · 3 model calls
+   ✓ project tools > the agent seeds todos through a project tool [tooled] > agent.act "Using the seed_todos tool, …" 6.35s · 3 model calls
  ✓ |web| tests/a1-appendix-tools-and-settings/tools.e2e.ts (1 test) 8.21s ai 15.6k tokens
          AI  15.6k tokens · 3 model calls · chatgpt.responses/gpt-6-luna
       Cache  1 missed · 1 not saved

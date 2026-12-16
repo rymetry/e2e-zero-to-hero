@@ -102,19 +102,22 @@ finding の `title` は "Submitting whitespace adds an empty todo"（空白を�
 `tests/13-explore/repro-whitespace.e2e.ts` を作ります。
 
 ```ts title="tests/13-explore/repro-whitespace.e2e.ts"
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+import { describe, expect, test } from 'e2e';
 
 // e2e explore が報告した「空白だけの todo を送信すると何も起きず、フィードバックも無い」の再現テスト。
 // 期待する振る舞い（空白だけは追加されない）を書く。通れば「追加されない」は正しく、報告の残りは UX の指摘として扱う。
-test('a whitespace-only title is not added', async ({ app, screen }) => {
-  await app.open('/todos');
-  const input = screen.getByLabel('New todo');
-  await input.fill('   ');
-  await screen.getByRole('button', 'Add').tap();
-  await expect(screen.getByRole('list', 'Todos').getByRole('listitem')).toHaveCount(0);
-  await expect(screen.getByRole('status')).toHaveText('0 remaining');
-  await expect(input).toBeFocused(); // 入力欄にフォーカスが戻る。これが唯一のフィードバック
+describe('todo whitespace validation', () => {
+  test('a whitespace-only title is not added', async ({ app, screen }) => {
+    const input = screen.getByLabel('New todo');
+
+    await app.open('/todos');
+    await input.fill('   ');
+    await screen.getByRole('button', 'Add').tap();
+
+    await expect(screen.getByRole('list', 'Todos').getByRole('listitem')).toHaveCount(0);
+    await expect(screen.getByRole('status')).toHaveText('0 remaining');
+    await expect(input).toBeFocused(); // 入力欄にフォーカスが戻る。これが唯一のフィードバック
+  });
 });
 ```
 

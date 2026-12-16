@@ -26,15 +26,16 @@ interface StageMode {
 
 const runHeaderVersion = ` e2e v${PINNED_VERSIONS.e2e}`;
 
-const todoAgentCode = `import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+const todoAgentCode = `import { expect, test } from 'e2e';
 
 test('adds a todo with agent', { tags: ['agent'] }, async ({ app, screen, agent }) => {
   await app.open('/todos');
-  await agent.act('Add a todo named "Buy milk"');
+  await agent.act('Add a todo named {title}', {
+    params: { title: 'Buy milk' },
+  });
 
   await expect(
-    screen.getByRole('checkbox', { name: 'Buy milk' }),
+    screen.getByRole('checkbox', 'Buy milk'),
   ).toBeVisible();
 });`;
 
@@ -45,16 +46,15 @@ const modes: StageMode[] = [
     filename: 'tests/02-locators/todo.e2e.ts',
     metric: '0 tokens',
     mobileMetric: '0 tokens',
-    code: `import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+    code: `import { expect, test } from 'e2e';
 
 test('adds a todo item', async ({ app, screen }) => {
   await app.open('/todos');
   await screen.getByLabel('New todo').fill('Buy milk');
-  await screen.getByRole('button', { name: 'Add' }).tap();
+  await screen.getByRole('button', 'Add').tap();
 
   await expect(
-    screen.getByRole('checkbox', { name: 'Buy milk' }),
+    screen.getByRole('checkbox', 'Buy milk'),
   ).toBeVisible();
 });`,
     terminalTitle: '実行結果（出力例）',
@@ -100,7 +100,7 @@ test('adds a todo item', async ({ app, screen }) => {
       ],
       [
         { text: 'step 3', kind: 'muted' },
-        { text: '  getByRole(\'button\', { name: \'Add\' }).tap()', kind: 'primary' },
+        { text: '  getByRole(\'button\', \'Add\').tap()', kind: 'primary' },
         { text: ' -> ', kind: 'muted' },
         { text: '24ms', kind: 'accent' },
       ],
