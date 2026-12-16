@@ -277,12 +277,11 @@ await off();
 await expect(screen.getByRole('status')).toHaveText('Entered: e2e');
 
 // 2b. /overlays/browser: waitForPopup で別タブの遷移を確かめる
-// （元のタブへ戻って操作を続けたいときは、操作の途中で await popup.close() を呼ぶ）
+// （元のタブへ戻って操作を続けたいときは、戻り値の BrowserTab を受け取って途中で await popup.close() を呼ぶ）
 await app.open('/overlays/browser');
-const popup = await browser.waitForPopup(() =>
+await browser.waitForPopup(() =>
   screen.getByRole('link', 'Open in new tab').tap(),
 );
-void popup;
 
 await expect(browser).toHaveURL('/new-tab');
 await expect(screen.getByRole('heading', 'New tab page')).toBeVisible();
@@ -430,7 +429,7 @@ describe('browser.clock', () => {
 
 - `install({ time })` は `app.open` の**前**に呼びます。ページは最初から偽の時計で読み込まれ、`Date`・`performance`・タイマーがその時計に従います。`install` だけでは時計が実時間で進み続けるので、`install` の時刻より後の時刻で `pauseAt` を呼んで止めます。止めた時計のタイマーは、テストが `runFor` か `fastForward` で進めたときだけ動きます。
 - 時刻は epoch ミリ秒、`Date`、文字列のいずれかで渡します。文字列はランナー側の `new Date()` で解釈されるので、末尾に `Z` を付けて UTC で書くと、手元のタイムゾーンに左右されません。`runFor` と `fastForward` の引数はミリ秒の数値か、`'ss'`・`'mm:ss'`・`'hh:mm:ss'` の文字列です。`'00:30'` は 30 秒です。
-- 営業時間の境界確認は `test.each` で境界値ごとに 1 テストずつ分けています（1 テストに複数境界を直列で詰め込まないため、どの時刻の判定が壊れたかタイトルからすぐ分かります）。`pauseAt` でページを開いた時点の時刻とタイマーを止めたうえで、`setFixedTime` で境界時刻を差し替えて **Check time** を押します。08:59:59 は Closed、09:00:00 は Open、17:59:59 は Open、18:00:00 は Closed です。
+- 営業時間の境界確認は `test.each` で境界値ごとに 1 テストずつ分けています（1 テストに複数境界を直列で詰め込まないため、どの時刻の判定が壊れたかタイトルからすぐ分かります）。e2e の `test.each` では、コールバックの第 1 引数にデータ行、第 2 引数にフィクスチャが渡されます。`pauseAt` でページを開いた時点の時刻とタイマーを止めたうえで、`setFixedTime` で境界時刻を差し替えて **Check time** を押します。08:59:59 は Closed、09:00:00 は Open、17:59:59 は Open、18:00:00 は Closed です。
 
 タイマーを進める 4 つのテストでは、止めた時計の進め方ごとの違いがそのまま表れます。
 
@@ -556,6 +555,7 @@ npx e2e run tests/05-app-and-browser
 - [clock](https://e2e.com/docs/reference/web#clock): メソッドの表と、ページの時刻だけが動くことの説明。
 - [name と version](https://e2e.com/docs/reference/web#name-version): ブラウザの名前と版の読み方。
 - [defineConfig](https://e2e.com/docs/reference/config#defineconfig): `satisfies E2EConfig` との関係と、`typeof config` が使える理由。
+- [test.each](https://e2e.com/docs/reference/test#test-each): データ行とフィクスチャを受け取る 2 引数のシグネチャ。
 - [Engine fixtures across targets](https://e2e.com/docs/reference/test#engine-fixtures-across-targets): `typeof config` を `test.extend` の第 3 型引数に渡すときの注意。
 - オフライン参照・CLI 補足: `node_modules/e2e/docs/reference/app.mdx`、`node_modules/e2e/docs/reference/web.mdx`、`node_modules/e2e/docs/reference/config.mdx`、`node_modules/e2e/docs/reference/test.mdx`、`npx e2e guide setup` も参照できます。
 

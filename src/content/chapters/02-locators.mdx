@@ -19,7 +19,7 @@ solutionFiles:
 - 画面の部品を「ロール（役割）と名前」で指す考え方（`body` のような雑な指定からの卒業）。
 - `getByRole` → `getByLabel` → `getByText` → `getByTestId` という優先順と、それぞれの使いどころ。
 - テストの途中で要素の表示を待つ `locator.waitFor()` と、テスト末尾の結果確認に使う `expect` の使い分け。
-- 一致が多すぎる（`LOCATOR_AMBIGUOUS`）、広すぎる、構文や引数が誤っている（`INVALID_LOCATOR`）といった失敗と、`filter` / `first` / `nth` / スコープで直す方法。
+- 一致が多すぎる（`LOCATOR_AMBIGUOUS`）、広すぎる、構文や引数が誤っている（`INVALID_LOCATOR`）といった失敗と、スコープや `filter` で直す方法（および `first` / `nth` の位置指定と注意点）。
 - `blur()`、`tap({ count })`、インメモリ `setInputFiles({ name, mimeType, buffer })` など実践的なロケータ操作。
 - ページ全体を動かす `screen.scrollTo(edge)` と、ページの中の一覧を動かす `locator.scrollTo(edge)` の使い分け。
 
@@ -312,6 +312,7 @@ test('first, last and nth pick one of many', async ({ app, screen }) => {
   }
   await items.filter({ hasText: 'three' }).waitFor();
 
+  // 位置指定の構文例（実務では下の注意事項どおり filter を優先）
   await items.first().getByRole('checkbox').check();
   await items.nth(1).getByRole('checkbox').check();
 

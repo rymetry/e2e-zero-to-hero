@@ -255,20 +255,19 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 
 ### 5. 語彙を教える: `agentContext`
 
-モデルが迷いそうな言葉は、先に説明しておきます。
+モデルが迷いそうな言葉は、先に説明しておきます。`tests/06-agent-steps/agent.e2e.ts` の親 `describe('agent steps', ...)` 内にネストして足します（`tags: ['agent']` は親から引き継がれます）。
 
 ```ts
-describe('vocabulary for the agent', {
-  tags: ['agent'],
-  agentContext: 'On the Ambiguous page, "the draft" is the item under the Drafts heading and "the post" is the item under Published.',
-}, () => {
-  test('agentContext explains what the screen calls things', async ({ app, agent, screen }) => {
-    await app.open('/ambiguous');
-    await agent.act('delete the post, not the draft');
+  describe('vocabulary for the agent', {
+    agentContext: 'On the Ambiguous page, "the draft" is the item under the Drafts heading and "the post" is the item under Published.',
+  }, () => {
+    test('agentContext explains what the screen calls things', async ({ app, agent, screen }) => {
+      await app.open('/ambiguous');
+      await agent.act('delete the post, not the draft');
 
-    await expect(screen.getByRole('status')).toHaveText('Deleted the published post');
+      await expect(screen.getByRole('status')).toHaveText('Deleted the published post');
+    });
   });
-});
 ```
 
 | 置き場所 | 内容 | 誰が読むか |
