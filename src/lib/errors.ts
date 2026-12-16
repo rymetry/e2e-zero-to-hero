@@ -323,8 +323,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     symptom:
       '保存済みセッションまたは `@e2e-dev/core` の `SessionState` を復元するタイミングで不一致エラーになり、例外または終了コード 2 で失敗します。',
     cause:
-      '保存時とは異なる実行・ターゲット・エンジン・プラットフォーム・アプリ（`app.identity`）で復元しようとした、または `@e2e-dev/core` で別のエンジン・プラットフォーム・アプリのホストへ `SessionState` を渡しました。',
-    fix: '保存時と同じ実行・ターゲット・エンジン・プラットフォーム・アプリ（単体実行では同じ条件のホスト）で復元します。`localhost` と `127.0.0.1` のように URL 表記が変わる場合は、保存側と復元側の双方で同じ `app.identity` を指定します。',
+      '保存時とは異なる実行・ターゲット・エンジン・プラットフォーム・アプリ（`app.identity` と環境区分）で復元しようとした、または `@e2e-dev/core` で別のエンジン・プラットフォーム・アプリ（あるいはローカルの `test` と公開 URL の `production` をまたいだホスト）へ `SessionState` を渡しました。',
+    fix: '保存時と同じ実行・ターゲット・エンジン・プラットフォーム・アプリ（単体実行では同じ条件のホスト）で復元します。ローカル同士（`localhost` と `127.0.0.1` など）や公開 URL 同士で URL 表記やベースパスが変わる場合は、保存側と復元側の双方で同じ `app.identity` を指定します。ローカルと公開 URL の間では環境区分が異なり `app.identity` を揃えても復元できないため、状態を引き継がず復元先でサインインし直します。',
     chapterSlug: '16-core-and-multi-session',
     chapterLabel: '第 16 章 マルチセッションと単体自動化（@e2e-dev/core）',
   },
@@ -419,10 +419,10 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'MODEL_UNAVAILABLE',
     category: 'agent',
     symptom:
-      'ビルトイン agent の `model` 未設定（`agent` フィクスチャ初回取得時）、GitHub Copilot の未提供モデル（初回のモデル呼び出し時）、および `e2e explore` でのモデル・判定手段不足（探索開始前）では、実行全体が終了コード 2 で止まります。一方、`model` も判定手段も持たないカスタム executor では、`act` と `assert` は動き、`waitFor` / `extract` の初回呼び出しでそのテストが失敗して終了コード 2 で終わります。',
+      'ビルトイン agent の `ai` パッケージ未導入・`model` 未設定（`agent` フィクスチャ初回取得時）、GitHub Copilot の未提供モデル（初回のモデル呼び出し時）、および `e2e explore` でのモデル・判定手段不足（探索開始前）では、実行全体が終了コード 2 で止まります。一方、`model` も判定手段も持たないカスタム executor では、`act` と `assert` は動き、`waitFor` / `extract` の初回呼び出しでそのテストが失敗して終了コード 2 で終わります。',
     cause:
-      '`agents.<name>.model` が未設定（`executor` の無いエントリ、または `e2e explore` で executor の `extend` メソッドが無いときに代わりに動くビルトイン agent）、GitHub Copilot が指定したモデルをこのアカウントに提供していない、またはカスタム executor に `answer` が無く、エントリにも executor にも `judge` と `model` が無い、のいずれかです。`@e2e-dev/acp` の `claudeCode()` / `codex()` は自分で答える機能（`answer`）と探索用の拡張（`extend`）を持つため、`executor` だけの設定では起きません。',
-    fix: 'ビルトイン agent なら `agents.<name>.model` を設定し、GitHub Copilot ならプランが提供するモデル ID に替えます。カスタム executor なら、同じエントリに `judge` か `model` を足すか、executor に `answer` を実装します。',
+      'ビルトイン agent を使うのに `ai` パッケージが入っていない、`agents.<name>.model` が未設定（`executor` の無いエントリ、または `e2e explore` で executor の `extend` メソッドが無いときに代わりに動くビルトイン agent）、GitHub Copilot が指定したモデルをこのアカウントに提供していない、またはカスタム executor に `answer` が無く、エントリにも executor にも `judge` と `model` が無い、のいずれかです。`@e2e-dev/acp` の `claudeCode()` / `codex()` は自分で答える機能（`answer`）と探索用の拡張（`extend`）を持つため、`executor` だけの設定では起きません。',
+    fix: 'ビルトイン agent なら `ai` パッケージ（プロバイダを問わず必須）を導入して `agents.<name>.model` を設定し、GitHub Copilot ならプランが提供するモデル ID に替えます。カスタム executor なら、同じエントリに `judge` か `model` を足すか、executor に `answer` を実装します。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
   },
@@ -602,7 +602,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
       'テスト中のステップ、MCP セッション、ランナー操作が、シグナル以外の理由で途中で打ち切られます。テストの中では、そのステップの状態が `cancelled` になります。',
     cause:
       'テストが制限時間を超え、そのとき実行中だったステップ（`expect` の待機、`test.step()`、`request` の呼び出しなど）が打ち切られました。この場合、テスト自体は `TEST_TIMEOUT` で失敗します。MCP では、クライアント側のキャンセル、接続切断、サーバー停止で `open_session` が中断されました。`@e2e-dev/core` では、`AbortSignal` で中断されたか、閉じたセッションを操作しました。',
-    fix: 'テストの中で出たときは、テスト自体のエラー（`TEST_TIMEOUT` など）を先に直します。`CANCELLED` のステップは、どこで待っていたかの手がかりです。MCP では、クライアントの接続状態やタイムアウト設定を確認し、必要に応じてセッションを開き直します。',
+    fix: 'テストの中で出たときは、テスト自体のエラー（`TEST_TIMEOUT` など）を先に直します。`CANCELLED` のステップは、どこで待っていたかの手がかりです。MCP では、クライアントの接続状態やタイムアウト設定を確認し、必要に応じてセッションを開き直します。`@e2e-dev/core` で中断を想定する操作では `isE2EError` で `CANCELLED` を分岐し、`AbortSignal.timeout()` の上限や `session.close()` の順序を見直します。処理を続ける場合は、`newSession` の中断なら `await session.close()` の後に同じホストで開き直し、`launch` の中断ならホストごと閉じて `launch()` し直します。',
     chapterSlug: '08-debugging',
     chapterLabel: '第 08 章 デバッグ',
   },

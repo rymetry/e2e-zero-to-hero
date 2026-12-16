@@ -68,7 +68,7 @@ Codex なら、アダプタに `@agentclientprotocol/codex-acp` を入れ、`cla
 npx e2e login openai
 ```
 
-`chatgpt()` は内部で `@ai-sdk/openai` を、後の config の `gateway()` は `ai` を読み込みます。環境セットアップでモデル設定に **Skip for now** を選んでいると、どちらも入っていません。まだなら次を実行します。
+ビルトイン agent は利用するプロバイダによらず `ai` パッケージを必要とし（無いと `MODEL_UNAVAILABLE` になります）、`chatgpt()` はさらに内部で `@ai-sdk/openai` を読み込みます。環境セットアップでモデル設定に **Skip for now** を選んでいると、どちらも入っていません。まだなら次を実行します。
 
 ```bash
 npm install -D ai @ai-sdk/openai
@@ -314,7 +314,7 @@ npx e2e run tests/06-agent-steps
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
 | `MODEL_PROVIDER_FAILED` | サブスクリプション未ログイン、または API キー未設定 | `npx e2e login openai`（利用プロバイダに合わせて `github-copilot` / `opencode-console` / `spacexsi`）または環境変数を確認 |
-| `MODEL_UNAVAILABLE` | ビルトイン agent に `model` が無い、GitHub Copilot がそのモデルをアカウントに提供していない、またはカスタム executor に `waitFor` / `extract` の判定手段や `e2e explore` の探索・計画用モデルが無い | `model` を設定する。GitHub Copilot はプランが提供するモデルに替える。カスタム executor には `judge` か `model` を足す（`claudeCode()` / `codex()` は `executor` だけで動く。詳細は[エラーコード逆引き](/errors/)） |
+| `MODEL_UNAVAILABLE` | ビルトイン agent に `ai` パッケージまたは `model` が無い、GitHub Copilot がそのモデルをアカウントに提供していない、またはカスタム executor に `waitFor` / `extract` の判定手段や `e2e explore` の探索・計画用モデルが無い | `ai` パッケージの導入と `model` の設定を確認する。GitHub Copilot はプランが提供するモデルに替える。カスタム executor には `judge` か `model` を足す（`claudeCode()` / `codex()` は `executor` だけで動く。詳細は[エラーコード逆引き](/errors/)） |
 | `ACTION_FAILED` で `act` | モデルがゴールに達せなかった | ゴールの言葉を画面の言葉に直す。`--debug` で何を見て何を試したか確認（[第 08 章](/chapters/08-debugging/)） |
 | `ASSERTION_INCONCLUSIVE` | 画面に判断材料が無い | 先に `expect` で画面を整える。画像が要るなら `vision: true`（`claudeCode()` / `codex()` の `agent.assert` では使えない） |
 | `STEP_BUDGET_EXHAUSTED` / `STEP_TIMEOUT` | ゴールが大きすぎる | ゴールを分ける |

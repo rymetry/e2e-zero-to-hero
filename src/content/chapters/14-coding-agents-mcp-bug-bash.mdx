@@ -25,7 +25,7 @@ solutionFiles:
 
 - [第 13 章](/chapters/13-explore/)までを終えていること。
 - Claude Code（または Codex / Cursor / OpenCode）が使えること。この章の手順は Claude Code を例にします。
-- モデル: `e2e mcp` 自体にモデルは不要です。エージェントにテストを書かせる部分では、エージェント側のモデルを使います。e2e 側のモデル（第 06 章）が要るのは、agent ステップを含むテストを走らせるときと、bug bash で探索を走らせるときだけです。決定論のテストを書かせるだけなら要りません。
+- モデル: `e2e mcp` 自体にモデルは不要です。エージェントにテストを書かせる部分では、エージェント側のモデルを使います。e2e 側のモデル、または[第 06 章](/chapters/06-agent-steps/)の `@e2e-dev/acp` による `executor`（`claudeCode()` / `codex()`）が要るのは、agent ステップを含むテストを走らせるときと、bug bash で探索を走らせるときだけです。決定論のテストを書かせるだけならどちらも要りません。
 
 ## 一緒にやってみる
 
@@ -37,10 +37,12 @@ solutionFiles:
 .agents/skills/e2e/SKILL.md            ← 入口。「何をするときにどの reference を読むか」の表
 .agents/skills/e2e/references/
   setup.md  writing-tests.md  agent.md  running.md  debugging.md  mcp.md  explore.md  bug-bash.md
-.claude/skills/e2e                     ← Claude Code 用。.agents/skills/e2e へのシンボリックリンク
+.claude/skills/e2e                     ← Claude Code 用（両方を選んだときは .agents/skills/e2e へのシンボリックリンク）
 .mcp.json                              ← Claude Code に e2e mcp サーバーを登録する設定
 AGENTS.md / CLAUDE.md                  ← skill を読むよう誘導する 1 行が自動で追記される
 ```
+
+対話の既定どおり `.agents/skills` と `.claude/skills` の両方を選んだときは、`.claude/skills/e2e` が `.agents/skills/e2e` への相対シンボリックリンクになります。`.claude/skills` だけを選んだ場合はそこに実体がコピーされ、`--skills .agents/skills` だけを渡した場合は `.claude/skills/e2e` は作られないため、Claude Code からは `AGENTS.md` の案内どおり `.agents/skills/e2e/SKILL.md` を直接読ませます。
 
 `e2e init` は、`.agents/skills` を選ぶと `AGENTS.md` に、`.claude/skills` を選ぶと `CLAUDE.md` に、skill を読むよう促す 1 行を自動追記します（ファイルが無ければ新規作成、既存の本文は維持されます）。`AGENTS.md` に入るのは次の行です。
 

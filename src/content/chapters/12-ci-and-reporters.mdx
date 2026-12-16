@@ -202,8 +202,8 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -231,7 +231,7 @@ jobs:
 
       - name: Upload report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-report
           path: |
@@ -241,7 +241,7 @@ jobs:
 
       - name: Upload artifacts
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-artifacts
           path: .e2e/results
@@ -255,7 +255,8 @@ jobs:
 - **ブラウザのインストール**。`npx e2e-web install chromium --with-deps` が、エンジンが要求する版の Chromium と OS のライブラリを入れます。
 - **Secrets の有無によるタグ除外の切り替え**。`AI_GATEWAY_API_KEY` が無ければ `--exclude-tag agent` を足します。モデルなしでもテストがパスする構成を既定にしています。
 - **config の出力先からの JUnit アップロード**。`--reporter list,junit` で選んでも、第 3 節の config 例にある `junit({ outputFile: 'reports/junit.xml' })` は設定を保ったまま使われるので、`junit.xml` は `.e2e/` ではなく `reports/` に出ます。config で `outputFile` を指定していなければ `.e2e/junit.xml` です。
-- **失敗時も含めた成果物（artifact）のアップロード**。`if: ${{ !cancelled() }}` で、失敗したときも `.e2e/results`（`trace.md`、スクリーンショット）を GitHub Actions の artifact として残します。失敗の調査は第 08 章と同じ手順で、ダウンロードした `trace.md` を読みます。upload-artifact は、`.` で始まるファイルと、`.` で始まるフォルダの中のファイルを隠しファイルとして扱い、既定では上げません。`.e2e/report.json` のように 1 つずつ指定したファイルも、`.e2e` の中にあるので対象になります。そのため、2 つのアップロードの両方に `include-hidden-files: true` を付けています（`npx e2e init --ci github-actions` が作るワークフローも同じ指定です）。
+- **失敗時も含めた成果物（artifact）のアップロード**。`if: ${{ !cancelled() }}` で、失敗したときも `.e2e/results`（`trace.md`、スクリーンショット）を GitHub Actions の artifact として残します。失敗の調査は第 08 章と同じ手順で、ダウンロードした `trace.md` を読みます。upload-artifact は、`.` で始まるファイルと、`.` で始まるフォルダの中のファイルを隠しファイルとして扱い、既定では上げません。`.e2e/report.json` のように 1 つずつ指定したファイルも、`.e2e` の中にあるので対象になります。そのため、2 つのアップロードの両方に `include-hidden-files: true` を付けています（`npx e2e init --ci github-actions` が作るワークフローも同じ指定です）。なお、アップロードした artifact はリポジトリの読み取り権限を持つ人（公開リポジトリではだれでも）がダウンロードできるため、パスワード欄の伏せ字対象を除き、非公開にしたいデータをテスト画面に出さないようにします。
+- **アクションのコミット SHA 固定**。`actions/checkout` などのアクションを移動しうるタグ（`@v7`）ではなくコミット SHA で固定しているのは、タグの参照先が差し替わっても意図しないコードが実行されないようにするためです（バージョン番号はコメントで添え、更新は Dependabot などに任せます）。
 
 ### 6. GitHub で動かす・Vercel Previews 連携（任意）
 
@@ -327,8 +328,8 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -346,7 +347,7 @@ jobs:
 
       - name: Upload shard output
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: .e2e/shard-${{ matrix.shard }}
@@ -361,15 +362,15 @@ jobs:
       contents: read
       pull-requests: write # e2e.merge.config.ts の github() が PR にコメントするため
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
       - run: npm ci
 
       - name: Download shard outputs
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: shard-*-attempt-${{ github.run_attempt }}
           path: .e2e
@@ -382,7 +383,7 @@ jobs:
 
       - name: Upload merged report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: merged-attempt-${{ github.run_attempt }}
           path: .e2e/merged
@@ -398,7 +399,7 @@ jobs:
 - artifact 名の `github.run_attempt` は、ワークフローの実行を再実行するたびに 1 ずつ増える試行番号です。シャードのレポートには GitHub Actions のワークフローの実行や試行を表す共通の ID が入っていないので、`e2e merge-reports` は別の試行のシャードが混ざっても見分けられません。集約ジョブは `pattern` で今の試行の artifact だけを選び、`merge-multiple: false` で artifact ごとに `.e2e/shard-1-attempt-1` のような別のディレクトリへ展開します。
 - 集約ジョブは `needs: e2e` で全シャードの終了を待ち、`if: ${{ !cancelled() }}` によってシャードが失敗したときも動きます。この `if` が無いと、シャードが 1 つ失敗しただけで集約ジョブは実行されません。終わったレポートを読むだけなので、ブラウザは入れません。
 - `e2e merge-reports` は、統合した実行の終了コード（テストが失敗していれば 1）を返し、統合できなかったときは 2 を返します。シャードが 1 つでも欠けると 2 です。どちらの場合も集約ジョブは失敗します。
-- `Upload merged report` は `.e2e/merged` を丸ごと保存します。統合した `trace.md` は、シャードごとにコピーされたスクリーンショットを相対パスで指すので、ディレクトリごと上げないとリンクが切れます。
+- `Upload merged report` は `.e2e/merged` を丸ごと保存します。統合した `trace.md` は、シャードごとにコピーされたスクリーンショットを相対パスで指すので、ディレクトリごと上げないとリンクが切れます。なお、第 5 節と同じくシャード出力や統合レポートの artifact はリポジトリの読み取り権限を持つ人（公開リポジトリではだれでも）がダウンロードできるため、パスワード欄の伏せ字対象を除き、非公開にしたいデータをテスト画面に出さないようにします。
 - ワークフロー全体の権限は `contents: read` にし、`pull-requests: write` と `GITHUB_TOKEN` は集約ジョブにだけ渡します。ジョブの権限はそのジョブで動くすべてのコードに及ぶので、テストとブラウザを動かすシャードのジョブには書き込み権限を渡しません。集約ジョブも `npm ci` で入れた依存パッケージと config のコードを動かすため、渡す書き込み権限は PR へのコメントに要る `pull-requests: write` だけにします。
 
 #### テストが通るときを確かめる
