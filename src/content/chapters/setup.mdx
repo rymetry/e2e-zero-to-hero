@@ -45,6 +45,7 @@ npm install --save-dev --save-exact e2e@0.26.1 @e2e-dev/web@0.17.2 @e2e-dev/core
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "moduleDetection": "force",
     "types": ["node"],
     "strict": true,
     "skipLibCheck": true,
@@ -53,6 +54,7 @@ npm install --save-dev --save-exact e2e@0.26.1 @e2e-dev/web@0.17.2 @e2e-dev/core
   "include": [
     "e2e.config.ts",
     "e2e.*.config.ts",
+    "basics/**/*.ts",
     "tests/**/*.ts",
     "tests-api/**/*.ts",
     "tests-services/**/*.ts",
