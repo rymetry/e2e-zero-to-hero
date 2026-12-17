@@ -185,7 +185,7 @@ jobs:
 
 - `fetch-depth: 0` が無いと浅いクローンでマージベースが取れず `INVALID_CHANGED_SINCE` で失敗します。
 - PR コメントを投稿するには、探索時に読み込む config の `reporters` に `github()`（`@e2e-dev/github`、第 12 章）が入っている必要があります。第 12 章第 7 節でシャードの重複投稿を防ぐため `github()` を `e2e.merge.config.ts` へ移したままにしている場合は、通常の `e2e.config.ts` には `github()` が無いためコメントが投稿されません。探索で `e2e.merge.config.ts` を再利用するなら、端末・CI ログへ進行状況も出すために `--reporter list` を併記します（`npx e2e explore --config e2e.merge.config.ts --reporter list --changed-since origin/${{ github.base_ref }} --max-steps 4`）。あるいは `reporters: ['list', github()]` を持つ探索専用の設定ファイルを分けます。同じジョブでテスト実行と探索を続けて動かす場合は、成果物の上書きを防ぐため `--output .e2e-explore` で出力先も分けます。
-- 探索の実行自体と PR コメントの投稿は別です。`github()` が無い設定やローカル実行・トークン未設定でも探索は動き、結果と `report.json` は出力されます（このワークフローでは、同一リポジトリ内の `pull_request` 実行で `pull-requests: write` と `GITHUB_TOKEN` があるときに PR コメントが投稿されます。fork 由来の PR ではトークンが読み取り専用のため投稿に失敗します）。
+- 探索の実行自体と PR コメントの投稿は別です。`github()` が無い設定やローカル実行・トークン未設定でも探索は動き、結果と `report.json` は出力されます（このワークフローでは、同一リポジトリ内の `pull_request` 実行で `pull-requests: write` と `GITHUB_TOKEN` があるときに PR コメントが投稿されます。fork 由来の PR では既定ではトークンが読み取り専用のため投稿に失敗します）。
 - **セキュリティ注意**: `pull_request_target` では絶対に実行しないでください。Secrets を保持した状態で fork 側が書いた diff や PR 本文をモデルに読ませることになります。
 
 ### 6. そのほかのオプション

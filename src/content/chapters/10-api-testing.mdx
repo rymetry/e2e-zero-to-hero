@@ -228,7 +228,7 @@ test('poll a value that settles later', async ({ request }) => {
 **観察ポイント**
 
 - `expect.poll(読む関数, { timeout, intervals, message })` は、関数を繰り返し呼んでマッチャーが通るまで待ちます。
-- 配列の長さ（`.length === 1`）だけを見ていると、GET が HTTP 500 で `[{"error":"read failed"}]` を返した場合や別の Todo が 1 件ある場合でも成功してしまいます。各回のステータス確認、既出の `z.array(Todo).safeParse(...)` による形の検証、目的のタイトル `'Later'` の確認まで組み合わせることで、異常な応答を確実に落とせます。
+- 配列の長さ（`.length === 1`）だけを見ていると、GET が HTTP 500 で `[{"error":"read failed"}]` を返した場合や別の Todo が 1 件ある場合でも成功してしまいます。各回のステータス確認、第 1 節で定義した `Todo` スキーマの Zod `safeParse(...)`（例外を投げずに成否を返すメソッド）による形の検証、目的のタイトル `'Later'` の確認を組み合わせることで、異常な応答を成功に数えず、期限内に条件を満たす応答がなければ失敗します。
 - 未 `await` の `request` がテスト終了時に残っていると `STEP_NOT_AWAITED` で失敗するため、並走させた `createPending` も最後に `await` して完了を確かめます。
 - 実務で `202 Accepted` のような非同期反映 API をテストするときは、まず `const created = await request.post(...)` で受付成功（`expect(created).toBeOK()`）を確かめてから `expect.poll` で結果を読み直します。受付自体が 4xx / 5xx で失敗したときに、無意味なポーリング待ちを避けるためです。
 

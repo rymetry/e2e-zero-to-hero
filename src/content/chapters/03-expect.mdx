@@ -372,7 +372,7 @@ npx e2e run tests/03-expect
 
 手順 4 の `.not.toBeVisible()` は、部品が 1 つも無くても通ります。一方、`.not.toHaveText('...')` や `.not.toBeChecked()` のように 1 つの部品の文字や状態を読む `.not` は、部品が 1 つも無いと通らず、タイムアウトまで読み続けて失敗します。
 
-`npx e2e run tests/03-expect` で全部通れば合格です。通ったら `trace.md` を開き、`toHaveText` の行で "Waiting for response…" を何回か読んだ後に "Responded after 1500ms" に変わったことも確かめます。あわせて、第 3 節の完了テストで `toBeEnabled()` を外した場合に保存失敗を見逃さないかも考えてみてください。詰まったらページ下部の「解答例を見る」を開いて確認してください。
+`npx e2e run tests/03-expect` で全部通れば合格です。通ったら `trace.md` を開き、`toHaveText` の行で "Waiting for response…" を何回か読んだ後に "Responded after 1500ms" に変わったことも確かめます。あわせて、第 5 節の完了テストで `toBeEnabled()` を外した場合に保存失敗を見逃さないかも考えてみてください。詰まったらページ下部の「解答例を見る」を開いて確認してください。
 
 ## よくある失敗
 

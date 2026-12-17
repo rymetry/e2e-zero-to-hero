@@ -211,11 +211,24 @@ npx e2e run tests/07-replay-cache --no-cache
 
 テストを**直している最中**は `--no-cache` を付けないでください。通った `act` のリプレイが効かなくなり、1 回の修正ごとに全ゴールの費用がかかります。同じ理由で、直している最中にテスト名やゴールの文を変えないでください（鍵が変わって再記録になります）。
 
-複数の worktree やチェックアウト間、または CI とローカルの間でキャッシュを共有するには、同じ `projectId`（または `package.json` の `name`）が必要です（公式ドキュメント [Share the cache across checkouts](https://e2e.com/docs/cache#share-the-cache-across-checkouts)）。どちらも無いとプロジェクトの絶対パスから計算した環境依存の ID が使われ、別ディレクトリや CI ではキャッシュが一致しません（`--strict-cache` では `REPLAY_STALE` になります）。[環境セットアップ](/chapters/setup/)の `e2e.config.ts` で `projectId: 'my-e2e-hands-on'` を固定しているのはそのためです。複数の worktree やチェックアウト間でローカルの保存先を 1 か所にまとめたい場合は、`E2E_CACHE_DIR=~/.cache/my-app/e2e` や `--cache-dir` も使えます。
+キャッシュを別の場所と共有するには 2 つの方法があり、どちらも同じ `projectId`（または `package.json` の `name`）が必要です（公式ドキュメント [Share the cache across checkouts](https://e2e.com/docs/cache#share-the-cache-across-checkouts)）。どちらも無いとプロジェクトの絶対パスから計算した環境依存の ID が使われ、別ディレクトリや CI ではキャッシュが一致しません（`--strict-cache` では `REPLAY_STALE` になります）。[環境セットアップ](/chapters/setup/)の `e2e.config.ts` で `projectId: 'my-e2e-hands-on'` を固定しているのはそのためです。
+
+- **ローカルの複数 worktree / チェックアウト間で共有する**: `E2E_CACHE_DIR=~/.cache/my-app/e2e` や `--cache-dir` で共有ディレクトリを指定します。`E2E_CACHE_DIR` が設定されている間は、テスト実行も `e2e cache`（`ls` / `stats` / `clear`）もすべてその共有ディレクトリを対象とし、リポジトリ内の `.e2e/cache/` は読み書きされません。
 
 ### 6. `.e2e/cache/` をコミットする
 
-`e2e init` は `.gitignore` に `.e2e/cache/` を追加しますが、チームや CI とキャッシュの記録を共有したいときはその行を外してコミットします。`projectId`（または `package.json` の `name`）を後から追加・変更した場合は、古い鍵の記録は一致しないため、`npx e2e cache clear` で一度空にしてからローカル（`read-write`）で記録し直してコミットします。
+- **チームや CI と Git 経由で共有する**: `e2e init` は `.gitignore` に `.e2e/cache/` を追加しますが、チームや CI とキャッシュの記録を共有したいときはその行を外して `.e2e/cache/` をコミットします。
+
+`projectId`（または `package.json` の `name`）を後から追加・変更してコミット用の記録を作り直すときは、`E2E_CACHE_DIR` が付いたままだと共有先へ書き込まれ、`.e2e/cache/` に古い記録が残ります（また `e2e cache clear` を実行すると共有先を全消去してしまいます）。次のように保存先を `.e2e/cache` へ明示して再記録し、対象と Git の差分を確かめてからコミットします。
+
+```bash
+# E2E_CACHE_DIR を使っていた場合は解除するか、--cache-dir .e2e/cache を明示する
+npx e2e cache stats --cache-dir .e2e/cache
+npx e2e run tests/07-replay-cache --cache-dir .e2e/cache
+git status .e2e/cache
+```
+
+古い鍵のファイルが `.e2e/cache/` に不要なまま残っている場合は、`npx e2e cache stats --cache-dir .e2e/cache` の `directory` がリポジトリ内の `.e2e/cache` であることを確かめたうえで、古いファイルだけを削除するか、`--cache-dir .e2e/cache` を付けて空にしてから記録し直します。
 
 - CI は既定で `read-only` かつ `retries: 1` です。初回試行で記録がリプレイできる限りモデルを呼びませんが、テストが失敗して再試行に入ると、`--strict-cache` を付けていない限りリプレイを使わずライブ実行（`missed retry`）になるためモデル費用が発生し得ます（`--strict-cache` 下でも、未記録のステップや `gap` / `truncated` な記録はライブ実行されます）。
 - リプレイで通ったテストは記録を書き換えません。ファイルが変わるのは、初めて記録したとき、hand-off で修復された後、記録が削除されたときです。e2e の更新で記録の照合方法が変わると、全件が新しい鍵になり、次の実行で記録し直されます。
@@ -237,7 +250,7 @@ npx e2e run tests/07-replay-cache --no-cache
 npx e2e run tests/07-replay-cache
 ```
 
-2 回目以降は `Cache 2 replayed · 1 missed · 1 not saved` で、3 つとも通ります。キャッシュを空にして最初から試したいときは `npx e2e cache clear` を使います。
+2 回目以降は `Cache 2 replayed · 1 missed · 1 not saved` で、3 つとも通ります。キャッシュを空にして最初から試したいときは、先に `npx e2e cache stats` で対象ディレクトリを確認してから（`E2E_CACHE_DIR` 設定時は共有先が対象になるため）、`npx e2e cache clear --cache-dir .e2e/cache` を使います。
 
 ## 参考ドキュメント
 
