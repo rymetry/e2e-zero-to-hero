@@ -168,6 +168,8 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 
 ### 3. 準備と本操作の `act` を分け、途中は `.waitFor()` で待つ
 
+第 2 節で作った `describe('todos with agent', { tags: ['agent'] }, ...)` の中に次のテストを追加します。
+
 ```ts
   test('marks the second todo as done', async ({ app, agent, screen }) => {
     const firstTitle = 'Buy milk';
@@ -199,6 +201,8 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 逆に、「入力欄までスクロールする」「バナーを閉じる」のような**途中の手順**はゴールではありません。モデルが自分で見つけます。書くのは結果だけです。
 
 ### 4. `assert`、`waitFor`、`extract`: 画面について質問する
+
+同じく `describe('todos with agent', { tags: ['agent'] }, ...)` の中に、確認・待機・抽出の 3 つのテストを追加します。
 
 ```ts
   test('assert: one question about the screen', async ({ app, agent, screen }) => {

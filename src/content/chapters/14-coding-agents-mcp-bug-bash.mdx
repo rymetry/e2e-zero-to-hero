@@ -19,7 +19,7 @@ solutionFiles:
 - `e2e init` が配置する**同梱 skill**（`.agents/skills/e2e/`）と `AGENTS.md` / `CLAUDE.md` への自動追記。
 - **`e2e mcp`**: 生きたアプリを見てロケータを試し、`run_code` で任意の JavaScript を実行し、`open_session` の `path` / `test` / `attach` を使い分ける仕組み。npm・pnpm・Yarn・Bun での登録のしかた。
 - **bug bash**: 複数の `e2e explore` を並列に走らせ、finding ごとに再現テストで証明させる運用。
-- エージェントが書いたテストを、第 02〜11 章で学んだ基準で**レビューして直す**こと。これがエージェントと協力してテストを回す運用の到達点です。
+- エージェントが書いたテストを、第 02〜11 章で学んだ基準で**レビューして直す**運用。
 
 ## 前提
 
@@ -237,7 +237,7 @@ call {tool: "tap_at", args: {x: 668, y: 109}}
 | オプション | 例 | 用途 |
 | --- | --- | --- |
 | `path` | `open_session { path: "/settings/billing" }` | ルートではなく指定パスを直接開いて開始する（`test` とは併用不可） |
-| `test` | `open_session { test: "tests/09-authentication/billing.e2e.ts:24" }` | 1 テストを実行し、失敗した画面（または終了時点）でセッションを引き継ぐ。`session` 付き・serial グループ・複数 agent のテストは `SESSION_TEST_UNSUPPORTED` になる |
+| `test` | `open_session { test: "tests/09-authentication/billing.e2e.ts:29" }` | 1 テストを実行し、失敗した画面（または終了時点）でセッションを引き継ぐ。`session` 付き・serial グループ・複数 agent のテストは `SESSION_TEST_UNSUPPORTED` になる |
 | `attach` | `open_session { attach: "k3f9" }` | 第 08 章の `screen.pause()` や `e2e run --step` で停止中のテストにアタッチする（`attach` だけを渡す。`close_session` でテストを停止したままデタッチ） |
 | `engine` + `app` | `open_session { engine: "@e2e-dev/web", app: { url: "http://localhost:3000" } }` | config がまだ無いディレクトリで画面だけ確認する |
 

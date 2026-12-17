@@ -400,7 +400,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
       'クリック・入力・状態取得、または `request` 呼び出しが実行できず失敗します。',
     cause:
       '要素が無効化・重なりで操作不能、`inputValue()` / `isChecked()` を非対応要素へ呼んだ、または API リクエストがネットワーク失敗しました。',
-    fix: '操作前に要素の表示・有効状態を検証し、API テストでは対象サーバーの稼働状況と URL を確認します。',
+    fix: '操作前の前提状態が整っているか `locator.waitFor()` や `trace.md` で確認し、API テストでは対象サーバーの稼働状況と URL を確認します。',
     chapterSlug: '02-locators',
     chapterLabel: '第 02 章 ロケータ',
   },
@@ -475,7 +475,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
       '`agent.assert` または `agent.extract` が判定不能として失敗します。',
     cause:
       '対象領域が画面外・読み込み中・情報不足で、モデルが真偽や値を断定できませんでした。',
-    fix: '先に `expect(locator).toBeVisible()` 等で描画完了を待ってから呼び出し、視覚確認が必要なら `vision` 設定を見直します。',
+    fix: '先に `locator.waitFor()` などで描画完了を待ってから呼び出し、視覚確認が必要なら `vision` 設定を見直します。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
   },
@@ -497,7 +497,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
       'エージェントステップが結論に至る前に回数上限へ到達して失敗します。',
     cause:
       '指示範囲が広すぎる、画面遷移がループしている、または `maxModelCalls`（モデル呼び出し回数）や `maxSteps`（操作ステップ数）の上限が小さすぎます。',
-    fix: 'トレースでループ箇所を確認し、決定論的な手順を `screen` で先に済ませてエージェントの担当範囲を絞ります。',
+    fix: 'トレースでループ箇所を確認し、指示を小さな 1 ゴールへ分けるか、前提の画面遷移・データ準備を先に済ませてエージェントの担当範囲を絞ります。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
   },

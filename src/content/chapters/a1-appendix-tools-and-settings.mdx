@@ -299,7 +299,7 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 | トピック / パッケージ | 公式ドキュメント | いつ読むか |
 | --- | --- | --- |
 | **`@e2e-dev/core`** | [Core ガイド](https://e2e.com/docs/core) / [Reference](https://e2e.com/docs/reference/core) | テスト内で 2 つ目のセッションを開く方法やランナーなしの単体自動化スクリプトは[第 16 章](/chapters/16-core-and-multi-session/)で扱う。`mobile()` / `desktop()` / `electron()` エンジンでの単体操作や全オプションを調べたいとき |
-| **`@e2e-dev/desktop`** | [Desktop ガイド](https://e2e.com/docs/desktop) | macOS ネイティブデスクトップアプリを OS アクセシビリティツリー経由でテストしたいとき（プロトタイプ・macOS 専用） |
+| **`@e2e-dev/desktop`** | [Desktop ガイド](https://e2e.com/docs/desktop) | macOS ネイティブデスクトップアプリを OS アクセシビリティツリー経由でテストしたいとき（実験的な機能・macOS 専用） |
 | **`@e2e-dev/electron`** | [Electron ガイド](https://e2e.com/docs/electron) / [Reference](https://e2e.com/docs/reference/electron) | Electron アプリをテストしたいとき。`screen`・`expect`・`agent` はほかのプラットフォームと同じで、複数のウィンドウ、メインプロセスでのコード実行、ダイアログ、ダウンロードは `electron` フィクスチャで扱う。実験的な機能なので、`@e2e-dev/electron` の版を完全一致（`^` なし）で固定する |
 | **Next.js 連携** | [Next.js ガイド](https://e2e.com/docs/frameworks/nextjs) | `next dev` / `next start` の自動切替、`allowedDevOrigins`、App Router の `role="alert"` 対策を知りたいとき |
 | **Self-healing** | [Self-healing ガイド](https://e2e.com/docs/self-healing) | UI 変更時にリプレイからライブエージェントへハンドオフし、記録を自動修復する詳細を知りたいとき |
@@ -313,7 +313,7 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 
 ## 参考ドキュメント
 
-- [Project tools](https://e2e.com/docs/tools)（公式ドキュメント）: 全部。`context.read` による計算済みスタイル読み取りも確認してください。
+- [Project tools](https://e2e.com/docs/tools)（公式ドキュメント）: 全部（`context.read` による計算済みスタイル読み取りを含む）。
 - [Environment リファレンス](https://e2e.com/docs/reference/environment): 「Credentials and secrets」「Run mode」「What app processes inherit」。
 - [Telemetry](https://e2e.com/docs/telemetry): 「Opt out」「What is never sent」。
 - [Decision models](https://e2e.com/docs/decision-models): 冒頭と「Limits」。

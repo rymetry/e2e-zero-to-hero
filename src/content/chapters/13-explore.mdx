@@ -89,7 +89,7 @@ npx e2e explore --max-steps 3 --timeout 180000 'Explore the todo list like a car
 
 3 ステップで 247,000 トークンを使っています。探索は高価です。予算を小さく始め、必要なら広げてください。
 
-機械で読むなら `report.json` の `run.explore` に、`goal`、`budgets`、`ended`、`summary`、`steps`、`findings` が入っています。
+機械で読むなら `report.json` の `run.explore` に、`goal`、`budgets`、`ended`、`summary`、`steps`、`findings` が入っています（端末では `high` / `medium` などのラベルで表示されますが、`report.json` の `f.severity` は `1`〜`5` の整数です）。
 
 ```bash
 node -e "const e=require('./.e2e/report.json').run.explore; console.log(e.findings.map(f => [f.kind, f.severity, f.title]))"
@@ -202,7 +202,7 @@ jobs:
 
 ## 参考ドキュメント
 
-- [Exploring without a test](https://e2e.com/docs/explore)（公式ドキュメント）: 全部。「Explore a pull request's change」も確認してください。
+- [Exploring without a test](https://e2e.com/docs/explore)（公式ドキュメント）: 全部（「Explore a pull request's change」を含む）。
 - [CLI リファレンス](https://e2e.com/docs/reference/cli#e2e-explore): `e2e explore` の節（終了コード、`report.json` の形）。
 - オフライン補足: `npx e2e guide explore`。
 
