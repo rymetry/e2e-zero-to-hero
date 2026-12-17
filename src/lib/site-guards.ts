@@ -132,7 +132,7 @@ function stripMdxCommentsOnLine(
   return { text: out, inComment: active };
 }
 
-function linesOutsideFences(mdx: string): string[] {
+export function linesOutsideFences(mdx: string): string[] {
   const body = stripFrontmatterPreservingLines(mdx);
   const result: string[] = [];
   let fence: { readonly ch: string; readonly len: number } | undefined;

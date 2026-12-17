@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { maskAstroIgnoredBlocks } from './astro-ts-snippets';
 import {
   type ChapterPart,
   filterChapters,
@@ -7,6 +8,7 @@ import {
   PART_2_PREVIEW,
   sortChapters,
 } from './chapter-utils';
+import { linesOutsideFences } from './site-guards';
 
 const CHAPTERS_DIR = new URL('../content/chapters/', import.meta.url);
 
@@ -109,29 +111,14 @@ describe('no-model learning path and filter consistency', () => {
   ] as const;
 
   function extractSection(source: string, heading: string): string | undefined {
-    const lines = source.split(/\r?\n/);
+    const lines = linesOutsideFences(source);
     const headingLine = `## ${heading}`;
-    let inFence = false;
-    let start = -1;
-    for (let i = 0; i < lines.length; i += 1) {
-      if (/^```/.test(lines[i])) {
-        inFence = !inFence;
-        continue;
-      }
-      if (!inFence && lines[i] === headingLine) {
-        start = i;
-        break;
-      }
-    }
+    const start = lines.findIndex((line) => line.trimEnd() === headingLine);
     if (start === -1) return undefined;
 
     const body: string[] = [];
     for (let i = start + 1; i < lines.length; i += 1) {
-      if (/^```/.test(lines[i])) {
-        inFence = !inFence;
-      } else if (!inFence && /^## /.test(lines[i])) {
-        break;
-      }
+      if (/^##\s/.test(lines[i])) break;
       body.push(lines[i]);
     }
     return body.join('\n').trim();
@@ -143,26 +130,62 @@ describe('no-model learning path and filter consistency', () => {
     );
   }
 
-  // ## 前提 の箇条書き項目のみを対象とし、箇条書き外の補足段落（任意のスキップ案内など）は必須前提とみなさない。
+  function extractNoModelGuideSlugs(astroSource: string): string[] | undefined {
+    const guideSection = maskAstroIgnoredBlocks(astroSource).match(
+      /<section\b[^>]*\bdata-no-model-path\b[^>]*>([\s\S]*?)<\/section>/,
+    )?.[1];
+    if (guideSection === undefined) return undefined;
+    return extractChapterSlugs(guideSection);
+  }
+
+  // ## 前提 の箇条書き項目（折り返し継続行を含む）のみを対象とし、箇条書き外の補足段落（任意のスキップ案内など）は必須前提とみなさない。
   function extractPrerequisiteBulletSlugs(section: string): string[] {
-    const bulletLines = section
-      .split(/\r?\n/)
-      .filter((line) => /^\s*-\s+/.test(line));
+    const bulletLines: string[] = [];
+    let inBullet = false;
+    let seenBullet = false;
+
+    for (const line of section.split(/\r?\n/)) {
+      if (/^\s*[-*+]\s+/.test(line)) {
+        inBullet = true;
+        seenBullet = true;
+        bulletLines.push(line);
+      } else if (line.trim() === '') {
+        inBullet = false;
+      } else if (
+        (inBullet || (seenBullet && /^(?: {2,}|\t)/.test(line))) &&
+        !/^(?:#|>|\|)/.test(line.trim())
+      ) {
+        inBullet = true;
+        bulletLines.push(line);
+      } else {
+        inBullet = false;
+        seenBullet = false;
+      }
+    }
+
     return extractChapterSlugs(bulletLines.join('\n'));
   }
 
-  it('extracts multi-line prerequisite sections across blank lines and through EOF', () => {
+  it('extracts multi-line prerequisite sections across blank lines, wrapped continuations, trailing heading spaces, and EOF while ignoring fenced code blocks and MDX comments', () => {
     const withNextHeading = [
-      '## 前提',
+      '## 前提   ',
       '',
-      '- [第 04 章](/chapters/04-test-structure/)を終えていること。',
-      '- [第 06 章](/chapters/06-agent-steps/)の修了が必須です。',
+      '- [第 04 章](/chapters/04-test-structure/)を終えており、',
+      '  [第 06 章](/chapters/06-agent-steps/)の修了が必須です。',
+      '- 別の前提項目',
+      '[第 07 章](/chapters/07-replay-cache/)も前提です。',
+      '',
+      '```md',
+      '- [第 13 章](/chapters/13-explore/)のコード例内箇条書きは無視されます。',
+      '```',
+      '',
+      '{/* - [第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)のコメント内箇条書きも無視されます。 */}',
       '',
       '補足として[第 13 章](/chapters/13-explore/)も参照できます。',
       '',
       '## 一緒にやってみる',
       '',
-      '- [第 07 章](/chapters/07-replay-cache/)への本文リンク。',
+      '- [第 12 章](/chapters/12-ci-and-reporters/)への本文リンク。',
     ].join('\n');
 
     const extracted = extractSection(withNextHeading, '前提');
@@ -170,6 +193,7 @@ describe('no-model learning path and filter consistency', () => {
     expect(extractPrerequisiteBulletSlugs(extracted ?? '')).toEqual([
       '04-test-structure',
       '06-agent-steps',
+      '07-replay-cache',
     ]);
 
     const atEof = [
@@ -190,6 +214,25 @@ describe('no-model learning path and filter consistency', () => {
       '09-authentication',
     ]);
     expect(extractSection(atEof, '存在しない見出し')).toBeUndefined();
+  });
+
+  it('ignores HTML and JSX comments when extracting links from the curriculum no-model guide', () => {
+    const astroSource = [
+      '<section data-no-model-path>',
+      '  <a href="/chapters/01-setup-and-first-run/">第 01 章</a>',
+      '  <!-- <a href="/chapters/08-debugging/">第 08 章</a> -->',
+      '  {/* <a href="/chapters/11-page-objects-and-visual/">第 11 章</a> */}',
+      '</section>',
+    ].join('\n');
+
+    expect(extractNoModelGuideSlugs(astroSource)).toEqual([
+      '01-setup-and-first-run',
+    ]);
+    expect(
+      extractNoModelGuideSlugs(
+        '<!-- <section data-no-model-path><a href="/chapters/01-setup-and-first-run/">第 01 章</a></section> -->',
+      ),
+    ).toBeUndefined();
   });
 
   it('classifies real chapters consistently across no-model and uses-model filters', () => {
@@ -228,15 +271,12 @@ describe('no-model learning path and filter consistency', () => {
       new URL('../pages/curriculum.astro', import.meta.url),
       'utf8',
     );
-    const guideSection = curriculumSource.match(
-      /<section\b[^>]*\bdata-no-model-path\b[^>]*>([\s\S]*?)<\/section>/,
-    )?.[1];
+    const linkedSlugs = extractNoModelGuideSlugs(curriculumSource);
 
-    expect(guideSection).toBeDefined();
-    const linkedSlugs = extractChapterSlugs(guideSection ?? '');
-    expect(linkedSlugs.length).toBeGreaterThan(0);
+    expect(linkedSlugs).toBeDefined();
+    expect((linkedSlugs ?? []).length).toBeGreaterThan(0);
 
-    for (const slug of linkedSlugs) {
+    for (const slug of linkedSlugs ?? []) {
       const chapter = CHAPTERS_BY_SLUG.get(slug);
       expect(
         chapter,
