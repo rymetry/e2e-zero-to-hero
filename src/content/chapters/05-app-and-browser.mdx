@@ -147,7 +147,7 @@ describe('browser fixture', () => {
     const url = await browser.url();
     const title = await browser.title();
     const lang = await browser.evaluate(() => document.documentElement.lang);
-    // 引数なしは全 cookie、URL を渡すとそのエンドポイントへ送信される cookie だけ返る
+    // 引数なしは全 cookie、URL を渡すとそのエンドポイントへ送信対象になる cookie だけ返る
     const allCookies = await browser.cookies();
     const apiCookies = await browser.cookies('/api/todos');
 
@@ -164,7 +164,7 @@ describe('browser fixture', () => {
 
 - `browser.title()` や `browser.cookies()` を `app.open` の直後に読むと、まだ古いタイトルが返ったり、初期 API 応答で付与される `sid` cookie が未発行だったりすることがあります。[第 03 章](/chapters/03-expect/)の「読み取りは待たない」と同じ仕組みのため、`status` に `0 remaining` が表示されるのを `.waitFor()` で待ってから読んでいます。タイトル自体を検証したいだけなら、読み取りではなく末尾で `await expect(browser).toHaveTitle(...)` を使います。
 - `browser.evaluate(関数)` はページの中でその関数を動かし、戻り値を返します。関数はページ側に送られるので、テストの変数は使えません（第 2 引数で JSON 値を渡します）。
-- `browser.cookies(urls?)` は、相対パス（`'/api/todos'`）や URL 配列（`['/api/todos', 'https://auth.example.com']`）を受け取り、domain・path・`Secure` 属性に一致してそのリクエストへ実際に送られる cookie だけを絞り込めます。[第 10 章](/chapters/10-api-testing/)でブラウザのセッション cookie を API リクエストへ引き継ぐときにも役立ちます。
+- `browser.cookies(urls?)` は、相対パス（`'/api/todos'`）や URL 配列（`['/api/todos', 'https://auth.example.com']`）を受け取り、domain・path・`Secure` 属性に一致してその URL へ送信対象になる cookie だけを絞り込めます。個別の通信でブラウザが自動付与した `cookie` ヘッダーを確認したい場合は、`browser.route()` でリクエストを捕捉して `route.request.headers.cookie` を読みます（通常の `waitForRequest` 単独では、ブラウザが自動付与する `cookie` ヘッダーは含まれません）。[第 10 章](/chapters/10-api-testing/)でブラウザのセッション cookie を API リクエストへ引き継ぐときにも役立ちます。
 
 ### 4. `browser`: ビューポートとメディア、オフライン切り替え
 
@@ -482,7 +482,7 @@ targets: [{ engine: web(), app }],
 
 `browser.name` は `web({ browser })` の値（`'chromium'`・`'firefox'`・`'webkit'`）、`browser.version` は起動したブラウザが報告する版です。このテストは 2 つを `stdout` に出します。どちらもステップではなくプロパティなので、`await` は要らず、最初のページを開く前にも読めます。特定のブラウザにしかない機能のテストは、[第 04 章](/chapters/04-test-structure/)の `test.skip(条件, 理由)` と組み合わせて、`test.skip(browser.name !== 'chromium', 'PDF export is Chromium only')` のように飛ばします。
 
-ターゲットは複数並べられます。`{ name: 'phone', engine: web({ viewport: { width: 390, height: 844 } }), app }` を足せば、同じテストがスマホ幅でも走ります。`--target phone` で片方だけ実行できます。
+ターゲットは複数並べられます。`{ name: 'phone', engine: web({ viewport: { width: 390, height: 844 } }), app }` のようにスマホ幅のターゲットを足し、`--target phone` で片方だけ実行できます。なお、画面幅が変わるとレスポンシブ設計によって表示や操作手順が変わることがあります（たとえば Testing Sandbox では 390px 幅で左サイドバーが折り畳まれるため、通常幅のサイドバーリンクを直接押すテストはモバイルメニューを開く手順に合わせるか、対象テストを絞って実行します）。
 
 `app` の方は「テスト対象がどこにいるか」です。通常の `http(s):` URL に加え、ローカル起動ブラウザで静的 HTML ファイルを直接テストしたい場合は `app.url` に `file:` URL（例: `file:///path/to/index.html`、ディレクトリ指定は不可）も指定できます。[環境セットアップ](/chapters/setup/)で用意した設定テンプレートでは次のように環境変数で 3 通りに切り替えられます。
 
@@ -514,7 +514,7 @@ git clone https://github.com/rymetry/testing-sandbox.git ../testing-sandbox
 npm --prefix ../testing-sandbox install
 ```
 
-`APP_DIR` で動かすと、出力の最初に `✓ target "web" command at http://localhost:3000/ ready 1.96s` のような行が出ます（秒数は環境で変わります）。アプリのログは `.e2e/logs/app.log` に残ります。`reuseExisting: true` は「既に 3000 番で動いていればそれを使う」という意味です（CI では無視されます）。
+`APP_DIR` で動かすと、出力の最初に `✓ target "web" command at http://localhost:3000/ ready 1.96s` のような行が出ます（秒数は環境で変わります）。アプリのログは `.e2e/logs/app.log` に残ります。`reuseExisting: true` は「確認 URL がすでに HTTP 200〜499 で応答していれば、そのサーバーをそのまま使う」という意味です（5xx 応答や接続不可のときは新しく起動し、CI では無視されます）。
 
 実務では「アプリと同じリポジトリにテストがあり、ランナーが起動する」形が一番多く、ステージングやプレビュー環境に向けるときは `APP_URL` を使います。
 
@@ -590,6 +590,8 @@ npx e2e run tests/05-app-and-browser
 npx e2e run --config e2e.phone.config.ts tests/05-app-and-browser/browser.e2e.ts
 ```
 
+ここでは対象を `browser.e2e.ts` に絞っています。Testing Sandbox は 390px のスマホ幅で左サイドバーを折り畳むため、通常幅のサイドバーにあるリンクを直接押す `app.e2e.ts` をそのままスマホ幅で走らせると `LOCATOR_NOT_FOUND` になります。通常幅のテストは既定の `e2e.config.ts` で、スマホ幅専用の確認は `e2e.phone.config.ts` で対象を分けて実行します。
+
 ファイル行のターゲット表示が `phone`（色なしの環境では `|phone|`）になり、全部通れば合格です。
 
 詰まったらページ下部の「解答例を見る」（`mock-me.e2e.ts`、`add-request.e2e.ts`、`e2e.phone.config.ts`）を開いて確認してください。
@@ -615,4 +617,4 @@ npx e2e run --config e2e.phone.config.ts tests/05-app-and-browser/browser.e2e.ts
 - `web()` でブラウザを設定し、`app` でテスト対象の場所を決めます。接続先は `APP_URL` / `APP_DIR` で切り替えられます。動いているブラウザは `browser.name` と `browser.version` で読めます。
 - `e2e.config.ts` は `defineConfig({ ... })` のまま使い、ほかのオプションに依存するオプションにも型を付けます。`as const satisfies E2EConfig` でも推論された型は残ります。型注釈を付けると `typeof config` を `test.extend` に渡せません。
 
-ここまでがモデルなしで書ける範囲です。次の[第 06 章: agent ステップ](/chapters/06-agent-steps/)から、自然言語でゴールを渡す `agent.act` を使います。使うプロバイダに合わせてモデル設定とサインインを準備しておきましょう。
+ここまでが、モデルを使わずに進める基礎ステージの範囲です。AI モデルを使う場合は、次の[第 06 章: agent ステップ](/chapters/06-agent-steps/)で自然言語のゴールを渡す `agent.act` を学びます。AI モデルを設定せずに進める場合は、第 06〜07 章を飛ばして[第 08 章: デバッグ](/chapters/08-debugging/)（5 番を除く）や[第 09 章: 認証と秘密情報](/chapters/09-authentication/)へ進み、第 10〜12 章・第 15〜16 章まで実習できます（全体の順番はカリキュラム一覧の[モデル不要の学習経路](/curriculum/#no-model-path)にまとめています）。

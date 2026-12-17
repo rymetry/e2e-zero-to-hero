@@ -176,7 +176,7 @@ describe('billing upgrade with its own session', () => {
 });
 ```
 
-**方法 2: 別の名前のセッションを保存する setup を足す。** setup ごとにサインインし直すので、`sid` が分かれます。セッション名は `/^[A-Za-z0-9_.-]{1,128}$/` に合えば自由に付けられます（[test リファレンス](https://e2e.com/docs/reference/test)の `sessions`）。1 つの名前を宣言できる setup は 1 つだけなので、`alice` の setup とは別に作ります。[第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)の解答例はこの形を使います。
+**方法 2: 別の名前のセッションを保存する setup を足す。** setup ごとにサインインし直すので、`sid` が分かれます。セッション名は `/^[A-Za-z0-9_.-]{1,128}$/` に合えば自由に付けられます（[test リファレンス](https://e2e.com/docs/reference/test)の `sessions`）。1 つの名前を宣言できる setup は 1 つだけなので、`alice` の setup とは別に作ります。この章の時点では作成任意ですが、[第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)の解答例はこの setup ファイルを使います。
 
 ```ts title="tests/09-authentication/billing.setup.e2e.ts"
 import { test } from '@e2e-dev/web';

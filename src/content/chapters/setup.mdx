@@ -37,6 +37,31 @@ npm install
 npm install --save-dev --save-exact e2e@0.26.1 @e2e-dev/web@0.17.2 @e2e-dev/core@0.26.1
 ```
 
+`e2e init` 直後は `tsconfig.json` を自動生成しません（テスト実行には不要ですが、初期化時に `No tsconfig.json; add one for editor completions on e2e.config.ts and tests/` と案内が出ます）。VS Code などのエディタで型補完や型チェックを有効にしたい場合は、任意で `@types/node`（CLI で `npx tsc --noEmit` も実行するなら `typescript` も合わせて `npm install -D typescript @types/node`）を導入し、最小限の `tsconfig.json` をプロジェクト直下へ置いておきます。
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": [
+    "e2e.config.ts",
+    "e2e.*.config.ts",
+    "tests/**/*.ts",
+    "tests-api/**/*.ts",
+    "tests-services/**/*.ts",
+    "services/**/*.ts",
+    "scripts/**/*.ts"
+  ]
+}
+```
+
 ## ステップ 2: e2e.config.ts を 3 接続モード対応テンプレートに整える
 
 生成された `e2e.config.ts` を以下の内容へ置き換えます。既定では公開練習用アプリ [Testing Sandbox](https://testing-sandbox.rymetry.workers.dev/) へ接続し、環境変数 `APP_URL` または `APP_DIR` を渡すだけで接続先を切り替えられます。手元でアプリを動かしたい場合は [Testing Sandbox リポジトリ（github.com/rymetry/testing-sandbox）](https://github.com/rymetry/testing-sandbox) を clone して `APP_DIR` で指定できます。
@@ -72,7 +97,7 @@ export default defineConfig({
 
 | 接続モード | 実行時の指定例 | 用途 |
 | --- | --- | --- |
-| 公開練習用アプリ（既定） | `npx e2e run` | 第 15 章を除く各章を準備ゼロで実行したいとき |
+| 公開練習用アプリ（既定） | `npx e2e run` | 第 15 章を除く各章をローカルアプリの準備なしで実行したいとき |
 | 任意の URL へ接続 | `APP_URL=http://localhost:3000 npx e2e run` | 起動済みローカルサーバーや検証環境へ向けたいとき |
 | ローカルアプリを自動起動 | `APP_DIR=../testing-sandbox npx e2e run` | e2e からローカルの Testing Sandbox 起動と終了をまとめて管理したいとき |
 

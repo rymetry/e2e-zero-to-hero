@@ -91,9 +91,10 @@ describe('filterChapters', () => {
     expect(result).not.toBe(chapters);
   });
 
-  it('returns only chapters with none requirement when filter is no-model', () => {
+  it('returns none and optional chapters when filter is no-model', () => {
     expect(filterChapters(chapters, 'no-model', completed)).toEqual([
       { slug: '01-setup', modelRequirement: 'none' },
+      { slug: '12-ci', modelRequirement: 'optional' },
     ]);
   });
 
@@ -103,6 +104,22 @@ describe('filterChapters', () => {
       { slug: '07-cache', modelRequirement: 'partial' },
       { slug: '12-ci', modelRequirement: 'optional' },
     ]);
+  });
+
+  it('includes optional chapters in both no-model and uses-model filters', () => {
+    const noModelSlugs = filterChapters(chapters, 'no-model', completed).map(
+      (chapter) => chapter.slug,
+    );
+    const usesModelSlugs = filterChapters(
+      chapters,
+      'uses-model',
+      completed,
+    ).map((chapter) => chapter.slug);
+
+    expect(noModelSlugs).toContain('12-ci');
+    expect(usesModelSlugs).toContain('12-ci');
+    expect(noModelSlugs).not.toContain('06-agent');
+    expect(noModelSlugs).not.toContain('07-cache');
   });
 
   it('returns only uncompleted chapters when filter is incomplete', () => {

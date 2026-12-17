@@ -7,9 +7,9 @@ summary: "アプリのバックエンドが呼ぶメール API の代わりを d
 modelRequirement: "none"
 estimatedMinutes: 35
 prerequisites:
-  - "第 14 章までを終えていること"
+  - "第 04・05・10 章を終えていること（第 06〜07 章・第 13〜14 章などモデルを使う章を飛ばしていても進められます）"
   - "Node.js 24.8 以上（ローカルの Testing Sandbox を起動するため）"
-  - "隣のディレクトリに clone した Testing Sandbox（npm ci と npm run build を実行済み）"
+  - "隣のディレクトリへ clone するローカルの Testing Sandbox（準備手順は第 1 節に記載）"
 solutionFiles:
   - filename: "e2e.services.config.ts"
     lang: "ts"
@@ -37,9 +37,9 @@ solutionFiles:
 
 ## 前提
 
-- [第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)までを終えていること。
+- [第 04 章](/chapters/04-test-structure/)（`test.extend` と worker フィクスチャ）、[第 05 章](/chapters/05-app-and-browser/)（`defineConfig`、`app.command`、`browser.route`）、[第 10 章](/chapters/10-api-testing/)（専用 config とディレクトリの分離）を終えていること。第 06〜07 章や第 13〜14 章などモデルを使う章を飛ばしていても、このまま実習できます。
 - **Node.js 24.8 以上**。この章ではローカルの Testing Sandbox を起動するためです（Node.js 22 では起動できません）。
-- `my-e2e-hands-on/` の隣のディレクトリに clone した Testing Sandbox。準備は第 1 節で行います。
+- `my-e2e-hands-on/` の隣のディレクトリへ clone するローカルの Testing Sandbox。clone とビルドの準備は第 1 節で行います。
 - モデルは不要です。
 
 公開練習用アプリはメール API につながっていないため、この章だけはローカルの Testing Sandbox で実習します。Node.js 22 の環境などでローカルの Testing Sandbox を用意しない場合は、この章を読むだけにして[第 16 章](/chapters/16-core-and-multi-session/)へ進むこともできます。

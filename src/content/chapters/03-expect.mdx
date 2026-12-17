@@ -282,7 +282,7 @@ observed: no node (match count 0)
 
 **観察ポイント**: 失敗ブロックには `expected`（期待）と `observed`（最後に見た状態）が並びます。`observed: no node` は「最後まで見つからなかった」という意味です。
 
-`{ timeout }` は個々の `expect` に付けます。全体を変えるなら config の `assertionTimeout` か、`npx e2e run --assertion-timeout 10000` です。遅い画面に合わせて伸ばすのは構いませんが、「なぜ遅いか」を先に疑ってください。
+`{ timeout }` は個々の `expect` に付けます。全体を変えるなら config の `assertionTimeout` か、`npx e2e run --assertion-timeout 10000` です。遅い画面に合わせて伸ばすのは構いませんが、「なぜ遅いか」を先に疑ってください。失敗を確認したら、このテストは `test.skip` へ戻しておきます。
 
 ### 8. 失敗を溜めて最後に報告する: `expect.soft`
 
@@ -310,13 +310,14 @@ ASSERTION_FAILED: 2 soft assertions failed
    observed: text "Todos" (match count 1)
 ```
 
-**観察ポイント**: 2 つとも失敗していますが、3 つ目の `expect` まで実行されています。画面の項目を一通り検査するテストで使います。ただし、最初の失敗で後続が意味を失うような流れ（ログインに失敗したのに次へ進む等）には向きません。
+**観察ポイント**: 2 つとも失敗していますが、3 つ目の `expect` まで実行されています。画面の項目を一通り検査するテストで使います。ただし、最初の失敗で後続が意味を失うような流れ（ログインに失敗したのに次へ進む等）には向きません。確認したら、このテストも `test.skip` へ戻しておきます。
 
 ### 9. 値やブロックの再試行: `expect.poll` と `expect(fn).toPass()`
 
 ロケータではなく「API の返り値」や「複数の確認をまとめた処理」が条件を満たすまで待ちたいときは、次の 2 つを使います（[第 10 章](/chapters/10-api-testing/)でも活用します）。
 
 ```ts
+// 抜粋（@e2e-dev/web の test から { app, browser, screen } を受け取り、await app.open('/todos') した後の例）
 // 単一の値が変わるのを待つ: expect.poll（intervals でリトライ間隔の配列を指定できる）
 await expect
   .poll(async () => (await browser.cookies()).map((c) => c.name), {
@@ -334,10 +335,12 @@ await expect(async () => {
 ```
 
 - `expect.poll` の従来の `interval` オプションは非推奨になり、`intervals`（ミリ秒配列）が推奨です。
-- `expect(fn).toPass()` の中では、個々のロケータマッチャーに短めの `timeout` を渡すと、制限時間内に複数回リトライできます。また `expect.poll` も `toPass` も必ず `await` してください（付け忘れると `STEP_NOT_AWAITED` で失敗します）。
+- `expect(fn).toPass()` の中では、個々のロケータマッチャーに短めの `timeout` を渡すと、制限時間内に複数回リトライできます。また `expect.poll` も `toPass` も必ず `await` してください。付け忘れると、テスト本体が終わった時点でまだ動いていれば `STEP_NOT_AWAITED` で失敗します（テスト終了前に完了していた場合は検出されないため、実行順や失敗の見逃しを防ぐうえでも `await` は必須です）。
 - なお、API レスポンスが 2xx かを確認する `expect(response).toBeOK()` もあります（[第 10 章](/chapters/10-api-testing/)で詳しく扱います）。
 
 ### 完成形
+
+第 7・8 節で意図的な失敗例の `test.skip` を外した場合は、元に戻してから実行します。
 
 ```bash
 npx e2e run tests/03-expect
@@ -377,7 +380,7 @@ npx e2e run tests/03-expect
 | 操作やページを開いた直後の `.not` がすぐ通り、確かめたい変化を見逃す | `.not` は否定の条件を満たす最初の読み取りで通る。操作の結果やスピナーが描画される前の画面でも通る | その後に来る状態（スピナーと入れ替わりに出る内容など）を肯定のマッチャーで確かめる |
 | `LOCATOR_AMBIGUOUS` が `expect` で出る | 複数に一致した | `toHaveCount` とリスト形式の `toHaveText([...])`・`toContainText([...])` 以外は 1 つに絞る |
 | `expect(await ...)` と `await expect(...)` の違いが分からない | 前者は値（待たない）、後者はロケータ（待つ） | 画面の確認は後者 |
-| `STEP_NOT_AWAITED` | `expect.poll` や `toPass()` の `await` を忘れた | 先頭に `await` を付ける |
+| `STEP_NOT_AWAITED` | `expect.poll` や `toPass()` に `await` を付け忘れ、テスト終了時点でも処理が残っていた | 先頭に `await` を付ける |
 
 ## まとめ
 

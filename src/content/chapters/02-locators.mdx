@@ -106,7 +106,7 @@ stdout | |web| tests/02-locators/locators.e2e.ts > prints the screen tree
 - `status "0 remaining"`: 状態を知らせる領域（`role="status"`）です。
 - `testid="…"` は、アプリが `data-testid` 属性で付けた ID です。
 
-ロケータとは、このツリーの中の 1 行を指す書き方です。**`getBy*` には、このツリーに出てくる言葉だけが使える**、と覚えてください。HTML のクラス名や構造は出てきません（CSS セレクタで指すなら `browser.locator()` を使います）。
+ロケータとは、このツリーの中の 1 行や画面上の要素を指す書き方です。**`getByRole` はこのツリーのロールと名前だけを見て**、HTML のクラス名や構造には頼りません（CSS セレクタで指すなら `browser.locator()` を使います）。なお、第 4 節の `getByText` や `getByPlaceholder` は DOM のテキストや属性を直接調べるため、`aria-hidden="true"` の付いた可視テキストや非表示 DOM も一致の対象になります。
 
 ただし、`listitem "Home"` や `status "0 remaining"` の行は例外です。引用符の中はその部品に表示されている文字で、名前ではありません。Web の `listitem` と `status` は中の文字を名前にしないので、`getByRole('listitem', 'Home')` や `getByRole('status', '0 remaining')` では見つかりません。名前の付いていない `listitem` や `status` は、`getByRole('listitem').filter({ hasText: 'Home' })` のように文字で絞ります（第 6 節）。項目の中のリンクなら `getByRole('link', 'Home')` で指せます。
 
@@ -154,7 +154,7 @@ test.skip('listitem without a scope also counts the navigation', async ({ app, s
 });
 ```
 
-`test.skip` を `test` に変えて実行すると、こう失敗します。
+`test.skip` を `test` に変えて実行すると、こう失敗します（確認したら、後続章の全体実行を妨げないよう `test.skip` へ戻しておきます）。
 
 ```text
 ASSERTION_FAILED: expect.toHaveCount failed
@@ -232,7 +232,8 @@ LOCATOR_AMBIGUOUS: locator matched 2 nodes, expected exactly one: getByRole("but
 **観察ポイント**
 
 - 操作（`tap`、`fill` など）は**ちょうど 1 つ**に一致しないと失敗します。0 件なら `LOCATOR_NOT_FOUND`、2 件以上なら `LOCATOR_AMBIGUOUS` になります。
-- 失敗ブロックの `❯ on screen` 行が、一致した部品を全部見せてくれます。ここを見れば、どう絞ればよいか分かります。
+- 失敗ブロックの `❯ on screen` 行が、観察ツリー上の近い候補（最大 5 件）を見せてくれます。ここを見れば、どう絞ればよいか分かります。
+- この失敗例も、エラーを確認したら `test.skip` の状態へ戻しておきます。
 
 絞り方は 3 つあります。
 
@@ -345,6 +346,7 @@ test('groups are named by their legend', async ({ app, screen }) => {
 フォーム検証やアップロードなど、実務で頻出するロケータ操作もここで押さえておきます。
 
 ```ts
+// 1 と 2 は一般的な構文例（Testing Sandbox にはこの名前の部品はありません）
 // 1. blur(): フォーカスを外してバリデーションを発火させる（Web 専用）
 const email = screen.getByLabel('Email');
 await email.fill('not-an-email');
@@ -413,7 +415,7 @@ test('locator.scrollTo scrolls the feed inside the page', async ({ app, screen }
 
 ### 完成形
 
-この章を終えると、`tests/02-locators/locators.e2e.ts` に 8 つ（うち 1 つは `test.skip`）、`tests/02-locators/ambiguous.e2e.ts` に 4 つ（うち 1 つは `test.skip`）、`tests/02-locators/scroll.e2e.ts` に 2 つのテストがあります。
+この章を終えると、`tests/02-locators/locators.e2e.ts` に 8 つ（うち 1 つは `test.skip`）、`tests/02-locators/ambiguous.e2e.ts` に 4 つ（うち 1 つは `test.skip`）、`tests/02-locators/scroll.e2e.ts` に 2 つのテストがあります。途中で意図的な失敗例のスキップを外した場合は、実行前に `test.skip` へ戻してから次を走らせます。
 
 ```bash
 npx e2e run tests/02-locators

@@ -45,7 +45,7 @@ const clientChaptersJson = JSON.stringify(
         は、決定論的なコードテストと自然言語の AI Agent ステップを 1 つのテストスイートに統合できるオープンソースの E2E テストフレームワークです。
       </p>
       <p class="workspace-roadmap">
-        まずは環境セットアップでテスト実行環境を整え、第 00〜05 章（AI モデル不要）でロケータ・アサーション・ネットワーク制御の基礎を固めます。第 06 章以降は AI Agent・リプレイキャッシュ・デバッグ・API テスト・CI/MCP・外部サービス連携・マルチセッションへと段階的に進みます（TypeScript 経験者は第 00 章をスキップできます）。
+        まずは環境セットアップでテスト実行環境を整え、第 00〜05 章（AI モデル不要）でロケータ・アサーション・ネットワーク制御の基礎を固めます。第 06 章以降は AI Agent・リプレイキャッシュ・デバッグ・API テスト・CI/MCP・外部サービス連携・マルチセッションへと段階的に進みます（TypeScript 経験者は第 00 章をスキップできます）。AI モデルを設定せずに進める場合は、<a href="#no-model-path" class="lab-link">モデル不要の学習経路</a>を参照してください。
       </p>
     </header>
 
@@ -89,7 +89,7 @@ const clientChaptersJson = JSON.stringify(
     <div class="filter-bar">
       <div class="segmented-control curriculum-filter" role="radiogroup" aria-label="章の絞り込み">
         <button type="button" role="radio" aria-checked="true" data-filter="all">すべて</button>
-        <button type="button" role="radio" aria-checked="false" data-filter="no-model">モデル不要</button>
+        <button type="button" role="radio" aria-checked="false" data-filter="no-model">モデル不要・任意</button>
         <button type="button" role="radio" aria-checked="false" data-filter="uses-model">AI モデル使用</button>
         <button type="button" role="radio" aria-checked="false" data-filter="incomplete">未完了</button>
       </div>
@@ -136,6 +136,72 @@ const clientChaptersJson = JSON.stringify(
       <p class="empty-message" data-empty-message hidden>
         条件に一致する章がありません。絞り込みを「すべて」に戻すとすべて表示されます。
       </p>
+    </section>
+
+    <!-- No-model learning path guide -->
+    <section id="no-model-path" class="path-section" aria-labelledby="no-model-path-heading" data-no-model-path>
+      <h2 id="no-model-path-heading" class="lab-heading">モデル不要の学習経路</h2>
+      <p class="path-note">
+        AI モデルの API キーやサブスクリプションを用意せずに進める場合は、次の順番で実務の基礎から CI・外部サービス連携・マルチセッションまで学べます。「モデル不要・任意」の絞り込みはモデルなしで完走できる章（<code>モデル不要</code> と <code>モデル任意</code> の第 12・16 章）を表示します。一部だけモデルを使う第 08・11 章はこの絞り込みには出ないため、下のリンクから移動してください（上段の進捗率と「続きから再開」は全章基準です）。
+      </p>
+
+      <div class="path-list">
+        <div class="path-row">
+          <span class="path-stage">環境構築・基礎</span>
+          <div class="path-chapters">
+            <a href="/chapters/setup/" class="lab-link">環境セットアップ</a>、<a href="/chapters/00-typescript-basics/" class="lab-link">第 00 章</a>、<a href="/chapters/01-setup-and-first-run/" class="lab-link">第 01 章</a>、<a href="/chapters/02-locators/" class="lab-link">第 02 章</a>、<a href="/chapters/03-expect/" class="lab-link">第 03 章</a>、<a href="/chapters/04-test-structure/" class="lab-link">第 04 章</a>、<a href="/chapters/05-app-and-browser/" class="lab-link">第 05 章</a>
+          </div>
+          <span class="path-topics">TypeScript（経験者は第 00 章を省略可）、ロケータ、アサーション、テスト構造、ブラウザ制御</span>
+        </div>
+
+        <div class="path-row">
+          <span class="path-stage">デバッグ</span>
+          <div class="path-chapters">
+            <a href="/chapters/08-debugging/" class="lab-link">第 08 章</a>（5 番を除く）
+          </div>
+          <span class="path-topics">失敗原因の特定、トレース解析、ステップ実行、再実行</span>
+        </div>
+
+        <div class="path-row">
+          <span class="path-stage">認証・API</span>
+          <div class="path-chapters">
+            <a href="/chapters/09-authentication/" class="lab-link">第 09 章</a>、<a href="/chapters/10-api-testing/" class="lab-link">第 10 章</a>
+          </div>
+          <span class="path-topics">セッション再利用、秘密情報、API テスト、テストデータ管理</span>
+        </div>
+
+        <div class="path-row">
+          <span class="path-stage">テスト設計</span>
+          <div class="path-chapters">
+            <a href="/chapters/11-page-objects-and-visual/" class="lab-link">第 11 章</a>（モデル不要部分）
+          </div>
+          <span class="path-topics">ページオブジェクト、フィクスチャ、ビジュアル比較</span>
+        </div>
+
+        <div class="path-row">
+          <span class="path-stage">CI・運用</span>
+          <div class="path-chapters">
+            <a href="/chapters/12-ci-and-reporters/" class="lab-link">第 12 章</a>（モデル任意）
+          </div>
+          <span class="path-topics">タグ、レポーター、シャード並列、レポート統合</span>
+        </div>
+
+        <div class="path-row">
+          <span class="path-stage">外部サービス連携</span>
+          <div class="path-chapters">
+            <a href="/chapters/15-services/" class="lab-link">第 15 章</a>
+          </div>
+          <span class="path-topics">外部通信の代替（ローカルの Testing Sandbox と Node.js 24.8 以上が必要。未準備なら第 16 章へ進めます）</span>
+        </div>
+
+        <div class="path-row">
+          <span class="path-stage">発展</span>
+          <div class="path-chapters">
+            <a href="/chapters/16-core-and-multi-session/" class="lab-link">第 16 章</a>（モデル任意）
+          </div>
+          <span class="path-topics">core、マルチセッション、協調テスト（第 6 節の createAgent のみ任意）</span>
+        </div>
+      </div>
     </section>
 
     <!-- Quiet Part 2 Preview (plain text, zero disabled buttons/badges) -->
@@ -303,6 +369,13 @@ const clientChaptersJson = JSON.stringify(
     border-color: var(--border-control);
   }
 
+  @media (max-width: 440px) {
+    .curriculum-filter [role="radio"] {
+      padding: 0.4375rem 0.45rem;
+      font-size: 0.8125rem;
+    }
+  }
+
   .filter-count {
     font-size: var(--text-sm);
     color: var(--text-muted);
@@ -390,6 +463,56 @@ const clientChaptersJson = JSON.stringify(
     color: var(--text-muted);
   }
 
+  /* No-model learning path guide */
+  .path-section {
+    margin-top: 3rem;
+    padding-top: 2.25rem;
+    border-top: 1px solid var(--border-hairline);
+    scroll-margin-top: 4.5rem;
+  }
+
+  .path-section h2 {
+    margin: 0 0 0.5rem;
+  }
+
+  .path-note {
+    margin: 0 0 1.25rem;
+    max-width: 68ch;
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+  }
+
+  .path-list {
+    border-top: 1px solid var(--border-hairline);
+  }
+
+  .path-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.25rem 1rem;
+    padding-block: 0.875rem;
+    border-bottom: 1px solid var(--border-hairline);
+    font-size: var(--text-sm);
+    align-items: baseline;
+  }
+
+  .path-stage {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .path-chapters {
+    color: var(--text-primary);
+  }
+
+  .path-chapters a {
+    white-space: nowrap;
+  }
+
+  .path-topics {
+    color: var(--text-muted);
+  }
+
   /* Quiet Part 2 */
   .part2-section {
     margin-top: 3.5rem;
@@ -443,6 +566,10 @@ const clientChaptersJson = JSON.stringify(
       grid-column: auto;
       justify-content: flex-end;
       white-space: nowrap;
+    }
+
+    .path-row {
+      grid-template-columns: 8.5rem minmax(0, 14rem) minmax(0, 1fr);
     }
   }
 </style>
