@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { extractAstroTsSnippets } from './astro-ts-snippets';
 import { extractChapterTsSnippets } from './chapter-ts-snippets';
 import {
   AGENT_ACTION_METHODS,
@@ -15,6 +16,7 @@ import {
   WEB_RUNNER_IMPORT_NAMES,
 } from './e2e-idiom-checks';
 
+const SRC_DIR = fileURLToPath(new URL('../', import.meta.url));
 const CHAPTERS_DIR = fileURLToPath(
   new URL('../content/chapters/', import.meta.url),
 );
@@ -223,6 +225,49 @@ describe('e2e idiom checks on curriculum and solutions', () => {
       issues.push(...checkE2eIdioms(`solutions/${relative}`, code));
     }
 
+    expect(issues).toEqual([]);
+  });
+
+  it('passes all TypeScript snippets inside .astro pages and components', () => {
+    const astroFiles = readdirSync(SRC_DIR, {
+      recursive: true,
+      withFileTypes: true,
+    })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.astro'))
+      .map((entry) =>
+        relative(SRC_DIR, join(entry.parentPath, entry.name))
+          .split(sep)
+          .join('/'),
+      )
+      .sort();
+    expect(astroFiles.length).toBeGreaterThan(0);
+
+    const checkedFiles: string[] = [];
+    const issues: E2eIdiomIssue[] = [];
+
+    for (const relPath of astroFiles) {
+      const source = readFileSync(join(SRC_DIR, relPath), 'utf8');
+      const { snippets, issues: extractIssues } = extractAstroTsSnippets(
+        relPath,
+        source,
+      );
+      expect(extractIssues, relPath).toEqual([]);
+
+      for (const snippet of snippets) {
+        const label = `${relPath}:${snippet.normalizedPath}`;
+        checkedFiles.push(label);
+        issues.push(...checkE2eIdioms(label, snippet.code));
+      }
+    }
+
+    expect(checkedFiles).toContain('pages/reference.astro:tests/fixtures.ts');
+    expect(checkedFiles).toContain('pages/reference.astro:tests/todos.e2e.ts');
+    expect(checkedFiles).toContain(
+      'components/HeroStage.astro:tests/02-locators/todo.e2e.ts',
+    );
+    expect(checkedFiles).toContain(
+      'components/HeroStage.astro:tests/07-replay-cache/todo-agent.e2e.ts',
+    );
     expect(issues).toEqual([]);
   });
 });

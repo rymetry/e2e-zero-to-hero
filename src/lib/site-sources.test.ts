@@ -43,6 +43,143 @@ function forbiddenDashLines(source: string): number[] {
   );
 }
 
+const NODE_22_FLOOR_PATTERN = /22\.22\.3/g;
+
+function unqualifiedNode22Lines(source: string): number[] {
+  const failing: number[] = [];
+  for (const [index, line] of source.split(/\r?\n/).entries()) {
+    for (const match of line.matchAll(NODE_22_FLOOR_PATTERN)) {
+      const before = line.slice(0, match.index);
+      const isQualified =
+        before.endsWith('^') ||
+        before.includes('22 系') ||
+        /Node\.js\s+22\b/.test(before);
+      if (!isQualified) {
+        failing.push(index + 1);
+        break;
+      }
+    }
+  }
+  return failing;
+}
+
+interface InternalLinkRef {
+  readonly line: number;
+  readonly path: string;
+  readonly hash: string;
+}
+
+const MARKDOWN_INTERNAL_LINK = /\]\((\/[^)\s]*)\)/g;
+const HTML_INTERNAL_HREF = /<(?:a|link)\b[^>]*?\shref="(\/[^"]*)"/g;
+const HTML_ID_ATTR = /\bid="([^"]+)"/g;
+
+function stripMarkdownFencesAndInlineCode(mdx: string): string[] {
+  const result: string[] = [];
+  let fenceLen: number | undefined;
+  for (const line of mdx.split(/\r?\n/)) {
+    const marker = line.trim().match(/^(`{3,}|~{3,})/)?.[1];
+    if (fenceLen === undefined) {
+      if (marker !== undefined) {
+        fenceLen = marker.length;
+        result.push('');
+      } else {
+        result.push(line.replace(/`[^`]*`/g, ''));
+      }
+    } else if (marker !== undefined && marker.length >= fenceLen) {
+      fenceLen = undefined;
+      result.push('');
+    } else {
+      result.push('');
+    }
+  }
+  return result;
+}
+
+function splitPathAndHash(href: string): { path: string; hash: string } {
+  const hashIndex = href.indexOf('#');
+  if (hashIndex === -1) return { path: href, hash: '' };
+  return {
+    path: href.slice(0, hashIndex),
+    hash: decodeURIComponent(href.slice(hashIndex + 1)),
+  };
+}
+
+function extractInternalLinks(
+  kind: 'mdx' | 'astro',
+  source: string,
+): InternalLinkRef[] {
+  const refs: InternalLinkRef[] = [];
+  if (kind === 'mdx') {
+    const lines = stripMarkdownFencesAndInlineCode(source);
+    for (const [index, line] of lines.entries()) {
+      for (const match of line.matchAll(MARKDOWN_INTERNAL_LINK)) {
+        refs.push({ line: index + 1, ...splitPathAndHash(match[1]) });
+      }
+      for (const match of line.matchAll(HTML_INTERNAL_HREF)) {
+        refs.push({ line: index + 1, ...splitPathAndHash(match[1]) });
+      }
+    }
+    return refs;
+  }
+
+  const fmMatch = source.match(FRONTMATTER_BLOCK);
+  const templateStart = fmMatch ? fmMatch[0].length : 0;
+  const template = source.slice(templateStart);
+  for (const match of template.matchAll(HTML_INTERNAL_HREF)) {
+    const line = source
+      .slice(0, templateStart + match.index)
+      .split('\n').length;
+    refs.push({ line, ...splitPathAndHash(match[1]) });
+  }
+  return refs;
+}
+
+function astroHeadingSlug(heading: string): string {
+  return heading
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_\s-]/gu, '')
+    .replace(/\s+/g, '-');
+}
+
+function markdownHeadingIds(mdx: string): Set<string> {
+  const ids = new Set<string>();
+  const counts = new Map<string, number>();
+  let fenceLen: number | undefined;
+  for (const line of mdx.split(/\r?\n/)) {
+    const marker = line.trim().match(/^(`{3,}|~{3,})/)?.[1];
+    if (fenceLen === undefined) {
+      if (marker !== undefined) {
+        fenceLen = marker.length;
+        continue;
+      }
+    } else {
+      if (marker !== undefined && marker.length >= fenceLen) {
+        fenceLen = undefined;
+      }
+      continue;
+    }
+
+    const heading = line.match(/^#{1,6}\s+(.+)/)?.[1];
+    if (heading !== undefined) {
+      const base = astroHeadingSlug(heading);
+      const count = counts.get(base) ?? 0;
+      counts.set(base, count + 1);
+      ids.add(count === 0 ? base : `${base}-${count}`);
+    }
+    for (const match of line.matchAll(HTML_ID_ATTR)) {
+      ids.add(match[1]);
+    }
+  }
+  return ids;
+}
+
+function astroElementIds(astroSource: string): Set<string> {
+  const fmMatch = astroSource.match(FRONTMATTER_BLOCK);
+  const template = fmMatch ? astroSource.slice(fmMatch[0].length) : astroSource;
+  return new Set([...template.matchAll(HTML_ID_ATTR)].map((m) => m[1]));
+}
+
 // .svg は XML テキストとして検査対象に残し、ラスター画像とフォント等のバイナリだけを除く。
 const BINARY_ASSET_EXTENSION =
   /\.(?:png|jpe?g|webp|avif|gif|ico|bmp|woff2?|ttf|otf)$/i;
@@ -277,6 +414,131 @@ describe('site sources', () => {
         forbiddenDashLines(read(path)).map((line) => `${path}:${line}`),
       ),
     ).toEqual([]);
+  });
+
+  it('qualifies every 22.22.3 version mention with Node.js 22 line or caret range', () => {
+    expect(
+      unqualifiedNode22Lines(
+        [
+          'Node.js 24.8 以上（または Node.js 22 系の 22.22.3 以上）',
+          'Node.js 22 なら 22.22.3 以上',
+          'Node.js が ^22.22.3',
+          'Node.js 24.8 以上（または 22.22.3 以上）',
+          'Node.js 22.22.3 以上で動作します',
+        ].join('\n'),
+      ),
+    ).toEqual([4, 5]);
+
+    const hits = SITE_SOURCES.flatMap((path) =>
+      unqualifiedNode22Lines(read(path)).map((line) => `${path}:${line}`),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it('resolves every internal site link and hash anchor in chapters and Astro files', () => {
+    const mdxLinks = extractInternalLinks(
+      'mdx',
+      [
+        '[ok](/chapters/01-setup-and-first-run/#まとめ)',
+        'inline `[ignored](/not-a-route)`',
+        '```text',
+        '<a href="/todos">ignored in fence</a>',
+        '```',
+      ].join('\n'),
+    );
+    expect(mdxLinks).toEqual([
+      { line: 1, path: '/chapters/01-setup-and-first-run/', hash: 'まとめ' },
+    ]);
+    expect(
+      markdownHeadingIds(
+        [
+          '## まとめ',
+          '### 8. 失敗を溜めて最後に報告する: `expect.soft`',
+          '## まとめ',
+          '```md',
+          '## ignored',
+          '```',
+        ].join('\n'),
+      ),
+    ).toEqual(
+      new Set([
+        'まとめ',
+        '8-失敗を溜めて最後に報告する-expectsoft',
+        'まとめ-1',
+      ]),
+    );
+    expect(
+      astroElementIds(
+        '---\nconst x = `id="ignored"`;\n---\n<section id="expect" />',
+      ),
+    ).toEqual(new Set(['expect']));
+
+    const chapterFiles = filesUnder('src/content/chapters').filter((file) =>
+      file.endsWith('.mdx'),
+    );
+    const astroPageFiles = filesUnder('src/pages').filter(
+      (file) =>
+        !file.includes('/') && file.endsWith('.astro') && file !== '404.astro',
+    );
+    const publicFiles = filesUnder('public').filter(
+      (file) => !file.startsWith('_'),
+    );
+
+    const routeAnchors = new Map<string, Set<string>>();
+    for (const file of astroPageFiles) {
+      const route =
+        file === 'index.astro' ? '/' : `/${file.replace(/\.astro$/, '')}/`;
+      routeAnchors.set(route, astroElementIds(read(`src/pages/${file}`)));
+    }
+    for (const file of chapterFiles) {
+      const slug = file.replace(/\.mdx$/, '');
+      routeAnchors.set(
+        `/chapters/${slug}/`,
+        markdownHeadingIds(read(`src/content/chapters/${file}`)),
+      );
+    }
+    for (const file of publicFiles) {
+      routeAnchors.set(`/${file}`, new Set());
+    }
+
+    const broken: string[] = [];
+    let checkedLinks = 0;
+
+    for (const file of chapterFiles) {
+      const rel = `src/content/chapters/${file}`;
+      for (const link of extractInternalLinks('mdx', read(rel))) {
+        checkedLinks += 1;
+        const anchors = routeAnchors.get(link.path);
+        if (!anchors) {
+          broken.push(`${rel}:${link.line} -> unknown route ${link.path}`);
+        } else if (link.hash !== '' && !anchors.has(link.hash)) {
+          broken.push(
+            `${rel}:${link.line} -> missing anchor #${link.hash} on ${link.path}`,
+          );
+        }
+      }
+    }
+
+    const astroFiles = filesUnder('src').filter((file) =>
+      file.endsWith('.astro'),
+    );
+    for (const file of astroFiles) {
+      const rel = `src/${file}`;
+      for (const link of extractInternalLinks('astro', read(rel))) {
+        checkedLinks += 1;
+        const anchors = routeAnchors.get(link.path);
+        if (!anchors) {
+          broken.push(`${rel}:${link.line} -> unknown route ${link.path}`);
+        } else if (link.hash !== '' && !anchors.has(link.hash)) {
+          broken.push(
+            `${rel}:${link.line} -> missing anchor #${link.hash} on ${link.path}`,
+          );
+        }
+      }
+    }
+
+    expect(checkedLinks).toBeGreaterThan(100);
+    expect(broken).toEqual([]);
   });
 });
 
