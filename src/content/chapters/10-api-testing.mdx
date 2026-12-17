@@ -204,18 +204,23 @@ API が「受け付けました」と答えた後に、非同期で書き込み�
 test('poll a value that settles later', async ({ request }) => {
   const headers = await startSession(request);
 
-  // 書き込みの完了を待たずに読む側を始め、値が揃うまで expect.poll で読み直す
+  // 書き込みの完了を待たずに読む側を始め、200 かつ正しい形の応答に目的の todo が現れるまで読み直す
   const createPending = request.post('/api/todos', { headers, json: { title: 'Later' } });
 
   await expect
     .poll(
-      async () => ((await (await request.get('/api/todos', { headers })).json()) as unknown[]).length,
+      async () => {
+        const res = await request.get('/api/todos', { headers });
+        if (res.status !== 200) return null;
+        const parsed = z.array(Todo).safeParse(await res.json());
+        return parsed.success ? parsed.data.map((todo) => todo.title) : null;
+      },
       {
         timeout: 10_000,
-        message: 'the todo never appeared',
+        message: 'the "Later" todo never appeared from a valid 200 response',
       },
     )
-    .toBe(1);
+    .toEqual(['Later']);
   expect(await createPending).toBeOK();
 });
 ```
@@ -223,6 +228,7 @@ test('poll a value that settles later', async ({ request }) => {
 **観察ポイント**
 
 - `expect.poll(読む関数, { timeout, intervals, message })` は、関数を繰り返し呼んでマッチャーが通るまで待ちます。
+- 配列の長さ（`.length === 1`）だけを見ていると、GET が HTTP 500 で `[{"error":"read failed"}]` を返した場合や別の Todo が 1 件ある場合でも成功してしまいます。各回のステータス確認、既出の `z.array(Todo).safeParse(...)` による形の検証、目的のタイトル `'Later'` の確認まで組み合わせることで、異常な応答を確実に落とせます。
 - 未 `await` の `request` がテスト終了時に残っていると `STEP_NOT_AWAITED` で失敗するため、並走させた `createPending` も最後に `await` して完了を確かめます。
 - 実務で `202 Accepted` のような非同期反映 API をテストするときは、まず `const created = await request.post(...)` で受付成功（`expect(created).toBeOK()`）を確かめてから `expect.poll` で結果を読み直します。受付自体が 4xx / 5xx で失敗したときに、無意味なポーリング待ちを避けるためです。
 
@@ -489,6 +495,7 @@ npx e2e run --config e2e.api.config.ts
 
 1. todo を 2 件作り、`PATCH /api/todos/:id` で 2 件目を `done: true` にします（ステータス確認には `expect(...).toBeOK()` も使います）。`GET /api/todos` の結果を `toMatchSchema(z.array(Todo))` で検査し、`done` が `true` の件数が 1 であることと、1 件目が `done: false` のままであることを確認します。
 2. todo を 2 件作った状態で `POST /api/reset` を呼び、`204` が返ることと、その後の `GET /api/todos` が空配列であることを確認します。
+3. 書き終えたら、API が 500 や想定外の JSON（例: `[{"error":"..."}]`）を返したときに自分のテストが確実に失敗するかも見直してください。
 
 詰まったらページ下部の「解答例を見る」（`reset.e2e.ts`）を確認してください。
 

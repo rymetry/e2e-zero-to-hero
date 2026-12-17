@@ -169,6 +169,7 @@ describe('a flow across tests', { serial: true }, () => {
     await todo.waitFor();
     await todo.check();
 
+    await expect(todo).toBeEnabled();
     await expect(todo).toBeChecked();
     await expect(screen.getByRole('status')).toHaveText('0 remaining');
   });
@@ -269,6 +270,11 @@ npx e2e run tests/04-test-structure/steps.e2e.ts
 
 「todo が 3 件ある状態から始めたい」テストが何本もあるとします。毎回 `beforeEach` に書く代わりに、**フィクスチャ**として定義します。`tests/04-test-structure/fixtures.ts` を作ります（`.e2e.ts` ではないので、テストとしては拾われません）。
 
+ここで初めて TypeScript の**型引数（ジェネリクス）**と `use()` による制御の受け渡しが出てきます。読むときのポイントは 2 つだけです。
+
+- `base.extend<TodoFixtures, WorkerShared>({ ... })` の `<...>` には、自作するフィクスチャの名前と型を「1 つ目: テストごと」「2 つ目: ワーカーごと」の順で渡します。これでテスト本体の `async ({ seeded })` に自動で `string[]` の型が付きます。
+- 各フィクスチャ関数は `async ({ 既存フィクスチャ }, use) => { 準備; await use(渡す値); 後片付け; }` の形で動き、`await use(...)` でテスト本体へ制御を渡し、テストが終わると `use` の次の行（後片付け）へ戻ります。
+
 ```ts title="tests/04-test-structure/fixtures.ts"
 import { test as base } from 'e2e';
 
@@ -352,6 +358,7 @@ test.describe('seeded todos', () => {
     const target = screen.getByRole('checkbox', seeded[1]);
     await target.check();
 
+    await expect(target).toBeEnabled();
     await expect(target).toBeChecked();
     await expect(screen.getByRole('checkbox', seeded[0])).not.toBeChecked();
     await expect(screen.getByRole('status')).toHaveText('2 remaining');

@@ -584,7 +584,7 @@ npx e2e run tests/05-app-and-browser
 
 1. 設定オブジェクトに `as const satisfies E2EConfig` を付けて書きます。`E2EConfig` は型だけを使うので、`import type` で読み込みます。
 2. ターゲットは Web の 1 つだけにして、`name` を `'phone'`、ビューポートを `{ width: 390, height: 844 }` にします。
-3. 接続先は `e2e.config.ts` と同じく `process.env.APP_URL ?? PUBLIC_APP_URL` にします。
+3. 接続先は `process.env.APP_URL ?? PUBLIC_APP_URL` にします（通常の `e2e.config.ts` と違い `APP_DIR` による自動起動は扱わないため、ローカルの Testing Sandbox へ向けたい場合は先に起動したうえで `APP_URL=http://localhost:3000` を渡します）。
 
 ```bash
 npx e2e run --config e2e.phone.config.ts tests/05-app-and-browser/browser.e2e.ts

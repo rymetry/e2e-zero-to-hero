@@ -92,6 +92,7 @@ const model = process.env.AI_GATEWAY_API_KEY
   : chatgpt('gpt-6-luna');
 
 export default defineConfig({
+  projectId: 'my-e2e-hands-on',
   tests: ['tests/**/*.e2e.ts'],
   trace: 'on',
   targets: [{ engine: web(), app }],
@@ -164,7 +165,7 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 
 モデルが見ているのは[第 02 章](/chapters/02-locators/)の「ロールと名前のツリー」です。HTML も cookie も見ていません。だからモデルも `textbox "New todo"`、`button "Add"` という言葉で操作しています。
 
-**なぜ `act` の後に確認を書くのか**。`act` が「できた」と言っても、それはモデルの判断です。`expect(locator)` や `locator.waitFor()` は画面の事実です。`act` の後に続く確認（テスト末尾の `expect(locator)`・`expect(browser)`・`agent.assert`、途中の `locator.waitFor()` や `browser.waitForURL()`）が通ると、attempt の終わりに `act` の操作が**記録**されます（[第 07 章](/chapters/07-replay-cache/)）。後に確認が 1 つも無い `act` は毎回モデルを呼びます。
+**なぜ `act` の後に確認を書くのか**。`act` が「できた」と言っても、それはモデルの判断です。`expect(locator)` や `locator.waitFor()` は画面の事実です。`act` の後に続く確認（テスト末尾の `expect(locator)`・`expect(browser)`・`agent.assert`、途中の `locator.waitFor()` や `browser.waitForURL()`）が通ると、attempt の終わりに `act` の操作が**記録**されます（[第 07 章](/chapters/07-replay-cache/)）。後に確認が 1 つも無い `act` は新しい記録が保存されないため、記録が無い状態では毎回モデルを呼びます（既存の記録がある場合でも、`read-write` モードでは未確認のまま試行が終わると削除されます）。
 
 ### 3. 準備と本操作の `act` を分け、途中は `.waitFor()` で待つ
 

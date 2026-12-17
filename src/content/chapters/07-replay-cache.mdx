@@ -181,7 +181,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 | --- | --- |
 | `act` の後にロケータやブラウザで確認 | リプレイ成功時は 0 回 |
 | `act` の後に `agent.assert` / `agent.waitFor` で確認 | リプレイ成功時は確認分のみ |
-| `act` の後に確認なし | 毎回ライブ実行 |
+| `act` の後に確認なし | 新規記録が保存されないため、未記録なら毎回ライブ実行（既存記録があれば再生されるが、`read-write` では試行後に削除） |
 | `assert` / `extract` | 既定で 1〜2 回 |
 | `waitFor` | 判定ごとに通常 1 回（応答形式の修正分は追加） |
 | `expect` / `screen` の操作 | 0 回 |
@@ -211,13 +211,13 @@ npx e2e run tests/07-replay-cache --no-cache
 
 テストを**直している最中**は `--no-cache` を付けないでください。通った `act` のリプレイが効かなくなり、1 回の修正ごとに全ゴールの費用がかかります。同じ理由で、直している最中にテスト名やゴールの文を変えないでください（鍵が変わって再記録になります）。
 
-複数の worktree やチェックアウト間でキャッシュを共有したい場合は、`E2E_CACHE_DIR=~/.cache/my-app/e2e` や `--cache-dir` で保存先を 1 か所にまとめられます。
+複数の worktree やチェックアウト間、または CI とローカルの間でキャッシュを共有するには、同じ `projectId`（または `package.json` の `name`）が必要です（公式ドキュメント [Share the cache across checkouts](https://e2e.com/docs/cache#share-the-cache-across-checkouts)）。どちらも無いとプロジェクトの絶対パスから計算した環境依存の ID が使われ、別ディレクトリや CI ではキャッシュが一致しません（`--strict-cache` では `REPLAY_STALE` になります）。[環境セットアップ](/chapters/setup/)の `e2e.config.ts` で `projectId: 'my-e2e-hands-on'` を固定しているのはそのためです。複数の worktree やチェックアウト間でローカルの保存先を 1 か所にまとめたい場合は、`E2E_CACHE_DIR=~/.cache/my-app/e2e` や `--cache-dir` も使えます。
 
 ### 6. `.e2e/cache/` をコミットする
 
-`e2e init` は `.gitignore` に `.e2e/cache/` を追加しますが、チームや CI とキャッシュの記録を共有したいときはその行を外してコミットします。
+`e2e init` は `.gitignore` に `.e2e/cache/` を追加しますが、チームや CI とキャッシュの記録を共有したいときはその行を外してコミットします。`projectId`（または `package.json` の `name`）を後から追加・変更した場合は、古い鍵の記録は一致しないため、`npx e2e cache clear` で一度空にしてからローカル（`read-write`）で記録し直してコミットします。
 
-- CI は既定で `read-only` なので、記録がリプレイできる限りモデルを呼びません。
+- CI は既定で `read-only` かつ `retries: 1` です。初回試行で記録がリプレイできる限りモデルを呼びませんが、テストが失敗して再試行に入ると、`--strict-cache` を付けていない限りリプレイを使わずライブ実行（`missed retry`）になるためモデル費用が発生し得ます（`--strict-cache` 下でも、未記録のステップや `gap` / `truncated` な記録はライブ実行されます）。
 - リプレイで通ったテストは記録を書き換えません。ファイルが変わるのは、初めて記録したとき、hand-off で修復された後、記録が削除されたときです。e2e の更新で記録の照合方法が変わると、全件が新しい鍵になり、次の実行で記録し直されます。
 - 記録は**テストデータ**として扱い、記録し直した PR で差分をレビューします（シークレット以外の入力文字列はそのまま保存されるため、機密値を直書きしていないかも確認します）。
 
@@ -241,7 +241,7 @@ npx e2e run tests/07-replay-cache
 
 ## 参考ドキュメント
 
-- [Caching ガイド](https://e2e.com/docs/cache): 「When a recording is written」「What must match」「Why a step was not replayed」「Limits and gaps」「Commit the replay cache」「Fail on a stale recording」。
+- [Caching ガイド](https://e2e.com/docs/cache): 「When a recording is written」「What must match」「Why a step was not replayed」「Limits and gaps」「Share the cache across checkouts」「Commit the replay cache」「Fail on a stale recording」。
 - [Subscriptions ガイド](https://e2e.com/docs/subscriptions): サブスクリプション（`openai`、`github-copilot`、`opencode-console`、`spacexsi`）と CI の制約。
 - [CLI リファレンス（e2e cache）](https://e2e.com/docs/reference/cli#e2e-cache): `ls`、`stats`、`clear` の使い方。
 - オフライン参照・CLI 補足: `node_modules/e2e/docs/cache.mdx` や `npx e2e guide agent` の「The replay cache」も参照できます。
