@@ -408,7 +408,7 @@ npx e2e run tests/04-test-structure/fixtures.e2e.ts
 
 #### フィクスチャや `beforeAll` で `test.step` を使うときの注意
 
-上の `trace.md` の Steps では、`fixtures.e2e.ts` に `beforeEach` や `afterEach` を書いていないのに、`seeded` の準備に `in beforeEach`、片付けに `in afterEach` が付いています。テストスコープのフィクスチャの準備は `beforeEach` 段階、片付けは `afterEach` 段階として記録されるため、テスト本体の操作と検証（10〜13）の前後に "Seed three todos" と "Tear down the seeded todos" が並びます。
+上の `trace.md` の Steps では、`fixtures.e2e.ts` に `beforeEach` や `afterEach` を書いていないのに、`seeded` の準備に `in beforeEach`、片付けに `in afterEach` が付いています。テストスコープのフィクスチャの準備は `beforeEach` 段階、片付けは `afterEach` 段階として記録されるため、テスト本体の操作と検証（10〜14）の前後に "Seed three todos" と "Tear down the seeded todos" が並びます。
 
 フィクスチャの中でステップを使うときは、準備と片付けを別々のステップにし、`use()` はステップの外で呼びます。`use()` をステップの中に入れると、テスト本体へ処理が移ったあともそのステップが終わらず、テスト本体の終了時点で未完了のまま残るため `STEP_NOT_AWAITED` で失敗します。
 

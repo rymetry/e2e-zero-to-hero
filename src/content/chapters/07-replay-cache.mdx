@@ -213,7 +213,7 @@ npx e2e run tests/07-replay-cache --no-cache
 
 キャッシュを別の場所と共有するには 2 つの方法があり、どちらも同じ `projectId`（または `package.json` の `name`）が必要です（公式ドキュメント [Share the cache across checkouts](https://e2e.com/docs/cache#share-the-cache-across-checkouts)）。どちらも無いとプロジェクトの絶対パスから計算した環境依存の ID が使われ、別ディレクトリや CI ではキャッシュが一致しません（`--strict-cache` では `REPLAY_STALE` になります）。[環境セットアップ](/chapters/setup/)の `e2e.config.ts` で `projectId: 'my-e2e-hands-on'` を固定しているのはそのためです。
 
-- **ローカルの複数 worktree / チェックアウト間で共有する**: `E2E_CACHE_DIR=~/.cache/my-app/e2e` や `--cache-dir` で共有ディレクトリを指定します。`E2E_CACHE_DIR` が設定されている間は、テスト実行も `e2e cache`（`ls` / `stats` / `clear`）もすべてその共有ディレクトリを対象とし、リポジトリ内の `.e2e/cache/` は読み書きされません。
+- **ローカルの複数 worktree / チェックアウト間で共有する**: `E2E_CACHE_DIR=~/.cache/my-app/e2e` や `--cache-dir` で共有ディレクトリを指定します。`E2E_CACHE_DIR` が設定されている間は、テスト実行も `e2e cache`（`ls` / `stats` / `clear`）もすべてその共有ディレクトリを対象とし、リポジトリ内の `.e2e/cache/` は読み書きされません。`--cache-dir` を明示した場合は `E2E_CACHE_DIR` より優先されます。
 
 ### 6. `.e2e/cache/` をコミットする
 
@@ -250,7 +250,15 @@ git status .e2e/cache
 npx e2e run tests/07-replay-cache
 ```
 
-2 回目以降は `Cache 2 replayed · 1 missed · 1 not saved` で、3 つとも通ります。キャッシュを空にして最初から試したいときは、先に `npx e2e cache stats` で対象ディレクトリを確認してから（`E2E_CACHE_DIR` 設定時は共有先が対象になるため）、`npx e2e cache clear --cache-dir .e2e/cache` を使います。
+2 回目以降は `Cache 2 replayed · 1 missed · 1 not saved` で、3 つとも通ります。既存のキャッシュ（共有先・ローカルとも）を消さずに初回と 2 回目の差を比べたいときは、空の一時ディレクトリを作って同じ保存先で 2 回実行します。
+
+```bash
+CACHE_DIR=$(mktemp -d)
+npx e2e run tests/07-replay-cache --cache-dir "$CACHE_DIR"
+npx e2e run tests/07-replay-cache --cache-dir "$CACHE_DIR"
+```
+
+ローカルの `.e2e/cache` 自体を初期化して最初から試したい場合は、確認・消去・再実行のすべてに `--cache-dir .e2e/cache` をそろえて実行します（`npx e2e cache stats --cache-dir .e2e/cache` → `npx e2e cache clear --cache-dir .e2e/cache` → `npx e2e run tests/07-replay-cache --cache-dir .e2e/cache`）。
 
 ## 参考ドキュメント
 

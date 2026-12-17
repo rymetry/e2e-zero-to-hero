@@ -423,11 +423,11 @@ npx e2e run --exclude-tag agent --exclude-tag visual
 
 3. `tests/`（これまでの章で作ったテストファイル、フィクスチャ、ページオブジェクトを含む）と、`.gitignore`、`package.json`、`package-lock.json`、`e2e.config.ts`、`e2e.merge.config.ts`、`.github/workflows/e2e.yml` をコミットして push します。同一リポジトリ内のブランチから PR を作ると、集約ジョブが PR にコメントを 1 件付けます（fork 由来の PR では既定ではトークンが読み取り専用になりコメント投稿できないため、演習は同一リポジトリ内の PR で確認します）。PR の無い実行では、集約ジョブのジョブサマリーに同じ内容が出ます。
 4. `Actions` タブで、`e2e (1)`、`e2e (2)`、`e2e (3)`、`merge` がすべて成功したことを確かめます。実行ページの Artifacts には `shard-1-attempt-1`、`shard-2-attempt-1`、`shard-3-attempt-1`、`merged-attempt-1` が並びます。
-5. 実行の ID を調べ、対象の試行の artifact だけを実行 ID と試行番号ごとのディレクトリへダウンロードします（初回は `ATTEMPT=1`。ワークフローを再実行したランを確認するときは、全シャードの試行番号をそろえるため GitHub 上で **Re-run all jobs** を使い、`ATTEMPT=2` のように番号を合わせます）。`--pattern` を省くと再実行ランで別試行の artifact が混ざり、出力先ディレクトリを分けずに再統合すると既存ディレクトリとの衝突で止まります。`gh run download` は artifact ごとに、その名前のディレクトリへ展開します。
+5. 実行の ID を調べ、対象の試行の artifact だけを実行 ID と試行番号ごとのディレクトリへダウンロードします（下の `RUN_ID=1234567890` は記入例なので、`gh run list` で調べた自分の実行 ID に置き換えてください。初回は `ATTEMPT=1`。ワークフローを再実行したランを確認するときは、全シャードの試行番号をそろえるため GitHub 上で **Re-run all jobs** を使い、`ATTEMPT=2` のように番号を合わせます）。`--pattern` を省くと再実行ランで別試行の artifact が混ざり、出力先ディレクトリを分けずに再統合すると既存ディレクトリとの衝突で止まります。`gh run download` は artifact ごとに、その名前のディレクトリへ展開します。
 
 ```bash
 gh run list --workflow e2e.yml --limit 3
-RUN_ID=<実行の ID>
+RUN_ID=1234567890
 ATTEMPT=1
 OUT=".e2e/ci-pass-${RUN_ID}-attempt-${ATTEMPT}"
 gh run download "$RUN_ID" --pattern "*-attempt-${ATTEMPT}" --dir "$OUT"
@@ -476,10 +476,10 @@ gh workflow run e2e.yml -f break_sign_in=true
 
 1. サインインに関わるテストを含むシャードのジョブが失敗し、ほかのシャードは最後まで走って成功します。
 2. `merge` も動き、統合したレポートでテストの失敗を報告して、終了コード 1 で失敗します。Artifacts は成功時と同じ 4 つです。
-3. 新しい実行の ID でダウンロードし、統合先を確かめます。
+3. 新しい実行の ID でダウンロードし、統合先を確かめます（`FAIL_RUN_ID=1234567891` は記入例なので、失敗した自分の実行 ID に置き換えてください）。
 
 ```bash
-FAIL_RUN_ID=<失敗した実行の ID>
+FAIL_RUN_ID=1234567891
 FAIL_ATTEMPT=1
 OUT_FAIL=".e2e/ci-fail-${FAIL_RUN_ID}-attempt-${FAIL_ATTEMPT}"
 gh run download "$FAIL_RUN_ID" --pattern "*-attempt-${FAIL_ATTEMPT}" --dir "$OUT_FAIL"
@@ -493,8 +493,8 @@ find "$OUT_FAIL/merged-attempt-${FAIL_ATTEMPT}/results" -name '*.png'
 {"index":2,"status":"failed","exitCode":1}
 {"index":3,"status":"passed","exitCode":0}
 <testsuites name="e2e" tests="7" failures="1" errors="0" skipped="1" time="…">
-.e2e/ci-fail-<失敗した実行の ID>-attempt-1/merged-attempt-1/results/shard-2/auth-setup-sign-in-as-alice-…/attempt-1/screenshots/001-failure.png
-.e2e/ci-fail-<失敗した実行の ID>-attempt-1/merged-attempt-1/results/shard-2/auth-setup-sign-in-as-alice-…/attempt-2/screenshots/001-failure.png
+.e2e/ci-fail-1234567891-attempt-1/merged-attempt-1/results/shard-2/auth-setup-sign-in-as-alice-…/attempt-1/screenshots/001-failure.png
+.e2e/ci-fail-1234567891-attempt-1/merged-attempt-1/results/shard-2/auth-setup-sign-in-as-alice-…/attempt-2/screenshots/001-failure.png
 ```
 
 **観察ポイント**
