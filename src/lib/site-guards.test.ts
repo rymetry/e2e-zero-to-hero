@@ -3,6 +3,7 @@ import {
   astroElementIds,
   astroHeadingSlug,
   astroPageRoute,
+  collectTransitiveAstroFiles,
   collectTransitiveAstroIds,
   extractInternalLinks,
   findNode22Issues,
@@ -49,7 +50,7 @@ describe('parseNode22FloorVersion and findNode22Issues', () => {
 });
 
 describe('astroHeadingSlug and markdownHeadingIds', () => {
-  it('matches github-slugger rules for spaces around removed punctuation, inline links, trailing hashes, frontmatter, fences, and collisions', () => {
+  it('matches github-slugger rules while ignoring frontmatter, fences, MDX comments, inline code id=, and prose id=', () => {
     expect(
       astroHeadingSlug('  4. `async` / `await`: 時間のかかる処理を待つ  '),
     ).toBe('4-async--await-時間のかかる処理を待つ');
@@ -70,6 +71,11 @@ describe('astroHeadingSlug and markdownHeadingIds', () => {
       '## foo',
       '##not-a-heading',
       'inline # not-a-heading',
+      '{/* ## single-line-comment-heading */}',
+      '{/*',
+      '## multi-line-comment-heading',
+      '```md',
+      '*/}',
       '## 7. ステップ実行と一時停止（`--step` / `screen.pause()` / MCP アタッチ）',
       '  ````md',
       '## ignored inside 4-backtick fence',
@@ -85,7 +91,9 @@ describe('astroHeadingSlug and markdownHeadingIds', () => {
       '~~~~',
       'text ``` inline triple backticks ``` end',
       '## kept-after-inline-ticks',
-      '<div id="custom-id"></div>',
+      'prose `a` `<div id="inline-code-id">` and id="prose-only-id"',
+      '<div id="custom&amp;id&amp;2"></div>',
+      "<span id='single-id'></span>",
     ].join('\n');
 
     expect(markdownHeadingIds(mdx)).toStrictEqual(
@@ -95,7 +103,8 @@ describe('astroHeadingSlug and markdownHeadingIds', () => {
         'foo-2',
         '7-ステップ実行と一時停止--step--screenpause--mcp-アタッチ',
         'kept-after-inline-ticks',
-        'custom-id',
+        'custom&id&2',
+        'single-id',
       ]),
     );
     expect(
@@ -112,16 +121,25 @@ describe('astroHeadingSlug and markdownHeadingIds', () => {
 });
 
 describe('extractInternalLinks', () => {
-  it('extracts both root-relative and same-page hash links with accurate line numbers while ignoring frontmatter, inline code spans, and fences', () => {
+  it('extracts root-relative, same-page, relative-path, and malformed-hash links from mdx while ignoring frontmatter, comments, code spans, fences, images, and external schemes', () => {
     const mdx = [
       '---',
       'note: "[ignored](/in-frontmatter/)"',
       '---',
       '[chapter](/chapters/01-setup-and-first-run/#%E3%81%BE%E3%81%A8%E3%82%81)',
       '[local](#agentact-を使う場合)',
-      '<a href="/reference/#expect">ref</a>',
-      '<a href="#local-html">html</a>',
-      'inline `[ignored](/a)` and `[also-ignored](/b)` then [real](/real/)',
+      '[relative](chapters/setup/) and [bad-hash](#100%) and [colon](/reference/#step:1)',
+      '![image](/img/a.png) [![badge](/img/b.png)](/linked-img/) [ext](https://example.com) [proto](//cdn.example.com)',
+      '<a href="/reference/#a&amp;b&amp;c">ref</a>',
+      "<A HREF='#local-html'>html</A>",
+      'inline `a` `[ignored](/a)` and `x {/*` [mid](/mid/) `y` {/* [hidden](/ignored-c/) */}',
+      'a`{/*` [kept-idx1](/kept-idx1/)',
+      '{/* [c1](/ignored-c1/) */}{/* [c2](/ignored-c2/) */} `code` [after-comment](/after-comment/)',
+      '{/* `*/} [after-tick](/after-tick/) `z`',
+      'unclosed ` {/* [after-unclosed](/ignored-c3/) */} [kept-unclosed](/kept-unclosed/)',
+      '{/*',
+      '[multi-comment](/ignored/)',
+      '*/}',
       '  ````text',
       '<a href="/todos">ignored in fence</a>',
       '```',
@@ -138,10 +156,18 @@ describe('extractInternalLinks', () => {
     expect(extractInternalLinks('mdx', mdx)).toStrictEqual([
       { line: 4, path: '/chapters/01-setup-and-first-run/', hash: 'まとめ' },
       { line: 5, path: '', hash: 'agentact-を使う場合' },
-      { line: 6, path: '/reference/', hash: 'expect' },
-      { line: 7, path: '', hash: 'local-html' },
-      { line: 8, path: '/real/', hash: '' },
-      { line: 19, path: '/after/', hash: '' },
+      { line: 6, path: 'chapters/setup/', hash: '' },
+      { line: 6, path: '', hash: '100%', invalidHash: true },
+      { line: 6, path: '/reference/', hash: 'step:1' },
+      { line: 7, path: '/linked-img/', hash: '' },
+      { line: 8, path: '/reference/', hash: 'a&b&c' },
+      { line: 9, path: '', hash: 'local-html' },
+      { line: 10, path: '/mid/', hash: '' },
+      { line: 11, path: '/kept-idx1/', hash: '' },
+      { line: 12, path: '/after-comment/', hash: '' },
+      { line: 13, path: '/after-tick/', hash: '' },
+      { line: 14, path: '/kept-unclosed/', hash: '' },
+      { line: 28, path: '/after/', hash: '' },
     ]);
 
     expect(
@@ -159,30 +185,36 @@ describe('extractInternalLinks', () => {
     ).toStrictEqual([{ line: 3, path: '/kept/', hash: '' }]);
   });
 
-  it('extracts root-relative and hash href links from astro templates while ignoring frontmatter and comments', () => {
+  it('extracts internal and relative links from astro templates while ignoring frontmatter with --- in templates, comments, script/style blocks, and external or protocol-relative URLs', () => {
     const astro = [
       '---',
-      'const ignored = `<a href="/in-fm/">x</a>`;',
+      'const dashes = `a\n---\n<a href="/in-fm/">x</a>`;',
       '---',
       '{/*',
       '  <a href="/in-jsx-comment/">x</a>',
       '*/}',
       '<!-- <a href="/in-html-comment/">x</a> -->',
+      '<SCRIPT>const fake = `<a href="/in-script/">x</a>`;</SCRIPT>',
+      '<style>/* <a href="/in-style/">x</a> */</style>',
       '<a href="#main-content">skip</a>',
       '<a href="/reference/#cli">cli</a>',
+      '<a href="chapters/setup/">rel</a>',
+      '<a href="https://example.com">ext</a>',
+      '<a href="//cdn.example.com/lib.js">proto</a>',
       '<link rel="icon" href="/favicon.svg" />',
     ].join('\n');
 
     expect(extractInternalLinks('astro', astro)).toStrictEqual([
-      { line: 8, path: '', hash: 'main-content' },
-      { line: 9, path: '/reference/', hash: 'cli' },
-      { line: 10, path: '/favicon.svg', hash: '' },
+      { line: 12, path: '', hash: 'main-content' },
+      { line: 13, path: '/reference/', hash: 'cli' },
+      { line: 14, path: 'chapters/setup/', hash: '' },
+      { line: 17, path: '/favicon.svg', hash: '' },
     ]);
   });
 });
 
-describe('astroElementIds, collectTransitiveAstroIds, and astroPageRoute', () => {
-  it('collects static IDs across imported layouts and sibling components while ignoring comments and handling cycles and frontmatter-free files', () => {
+describe('astroElementIds, collectTransitiveAstroFiles, collectTransitiveAstroIds, and astroPageRoute', () => {
+  it('collects static start-tag IDs across imported layouts and sibling components while ignoring script/style/comments/prose and handling cycles', () => {
     const sources = new Map<string, string>([
       [
         'src/pages/index.astro',
@@ -190,11 +222,14 @@ describe('astroElementIds, collectTransitiveAstroIds, and astroPageRoute', () =>
           '---',
           "import BaseLayout from '../layouts/BaseLayout.astro';",
           "import Missing from '../components/Missing.astro';",
-          'const ignored = `id="in-fm"`;',
+          'const ignored = `---\n<div id="in-fm"></div>`;',
           '---',
           '{/* <div id="in-jsx-comment" /> */}',
           '<!-- <div id="in-html-comment" /> -->',
-          '<BaseLayout><section id="hero" /></BaseLayout>',
+          '<script>const x = `<div id="in-script" />`;</script>',
+          '<style>/* <div id="in-style" /> */</style>',
+          '<p>prose id="in-prose"</p>',
+          '<BaseLayout><section id="hero&amp;main" /></BaseLayout>',
         ].join('\n'),
       ],
       [
@@ -217,7 +252,7 @@ describe('astroElementIds, collectTransitiveAstroIds, and astroPageRoute', () =>
           '<nav id="mobile-nav-panel"><NavBadge /></nav>',
         ].join('\n'),
       ],
-      ['src/components/NavBadge.astro', '<span id="nav-badge" />'],
+      ['src/components/NavBadge.astro', "<span id='nav-badge' />"],
       ['src/components/Footer.astro', '<footer id="site-footer" />'],
     ]);
 
@@ -225,10 +260,21 @@ describe('astroElementIds, collectTransitiveAstroIds, and astroPageRoute', () =>
       new Set(['solo']),
     );
     expect(
+      collectTransitiveAstroFiles('src/pages/index.astro', sources),
+    ).toStrictEqual(
+      new Set([
+        'src/pages/index.astro',
+        'src/layouts/BaseLayout.astro',
+        'src/components/Header.astro',
+        'src/components/NavBadge.astro',
+        'src/components/Footer.astro',
+      ]),
+    );
+    expect(
       collectTransitiveAstroIds('src/pages/index.astro', sources),
     ).toStrictEqual(
       new Set([
-        'hero',
+        'hero&main',
         'main-content',
         'mobile-nav-panel',
         'nav-badge',

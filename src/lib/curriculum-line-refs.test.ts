@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { extractChapterTsSnippets } from './chapter-ts-snippets';
 import {
-  assembleChapterFiles,
+  assembleTitledTestFile,
   extractChapterLineRefs,
   type LineRefCorpus,
   verifyChapterLineRefs,
@@ -123,7 +124,7 @@ describe('extractChapterLineRefs', () => {
   });
 });
 
-describe('assembleChapterFiles', () => {
+describe('assembleTitledTestFile', () => {
   it('appends top-level untitled test blocks including commented or meta-tagged fences, and stops at another titled file or switched path', () => {
     const skippedFirst = `${'test'}.skip('1. first', async () => {});`;
     const skippedSecond = `${'test'}.skip('2. second', async () => {});`;
@@ -166,12 +167,9 @@ describe('assembleChapterFiles', () => {
       '```',
     ].join('\n');
 
-    const files = assembleChapterFiles(mdx);
-    expect([...files.keys()]).toStrictEqual([
-      'tests/08-debugging/broken.e2e.ts',
-      'tests/08-debugging/other.e2e.ts',
-    ]);
-    expect(files.get('tests/08-debugging/broken.e2e.ts')).toBe(
+    expect(
+      assembleTitledTestFile(mdx, 'tests/08-debugging/broken.e2e.ts'),
+    ).toBe(
       [
         "import { test } from 'e2e';",
         '',
@@ -183,9 +181,12 @@ describe('assembleChapterFiles', () => {
         "test('3. third', async () => {});",
       ].join('\n'),
     );
-    expect(files.get('tests/08-debugging/other.e2e.ts')).toBe(
+    expect(assembleTitledTestFile(mdx, 'tests/08-debugging/other.e2e.ts')).toBe(
       "test('other file', async () => {});",
     );
+    expect(
+      assembleTitledTestFile(mdx, 'tests/08-debugging/missing.e2e.ts'),
+    ).toBeUndefined();
   });
 
   it('stops appending untitled blocks as soon as another titled TS fence appears', () => {
@@ -203,9 +204,10 @@ describe('assembleChapterFiles', () => {
       '```',
     ].join('\n');
 
-    const files = assembleChapterFiles(mdx);
-    expect(files.get('tests/02/a.e2e.ts')).toBe("test('a1', async () => {});");
-    expect(files.get('tests/02/b.e2e.ts')).toBe(
+    expect(assembleTitledTestFile(mdx, 'tests/02/a.e2e.ts')).toBe(
+      "test('a1', async () => {});",
+    );
+    expect(assembleTitledTestFile(mdx, 'tests/02/b.e2e.ts')).toBe(
       ["test('b1', async () => {});", '', "test('b2', async () => {});"].join(
         '\n',
       ),
@@ -302,13 +304,28 @@ describe('verifyChapterLineRefs', () => {
     expect(verifyChapterLineRefs(refs, corpus)).toStrictEqual([]);
   });
 
-  it('keeps identically named files isolated per chapter and prefers tests/<chapter>/ over other chapter paths', () => {
+  it('keeps identically named files and bare solution filenames isolated per chapter', () => {
     expect(
       verifyChapterLineRefs(
         extractChapterLineRefs('01-setup', 'e2e.config.ts:2\ndup.e2e.ts:2'),
         corpus,
       ).map((i) => i.kind),
     ).toStrictEqual(['line-out-of-range', 'line-out-of-range']);
+    expect(
+      verifyChapterLineRefs(
+        extractChapterLineRefs(
+          '02-other',
+          'fixed.e2e.ts:2\n01-setup/fixed.e2e.ts:2',
+        ),
+        corpus,
+      ).map((i) => i.kind),
+    ).toStrictEqual(['missing-file', 'missing-file']);
+    expect(
+      verifyChapterLineRefs(
+        extractChapterLineRefs('02-other', 'tests/01-setup/fixed.e2e.ts:2'),
+        corpus,
+      ),
+    ).toStrictEqual([]);
   });
 
   it('reports every failure kind including ambiguous suffixes, bare cross-chapter refs, ambiguous cross-chapter refs, tab columns, mid-line test calls, and all 10 action mismatches', () => {
@@ -379,21 +396,45 @@ describe('verifyChapterLineRefs', () => {
   });
 });
 
+const INCREMENTAL_CHAPTER_FILES: ReadonlyArray<
+  readonly [chapterSlug: string, filePath: string]
+> = [['08-debugging', 'tests/08-debugging/broken.e2e.ts']];
+
 describe('curriculum chapter :line references', () => {
-  it('resolves every file:line reference across all chapters without inflating broken.e2e.ts', () => {
+  it('resolves every file:line reference across all chapters without inflating broken.e2e.ts or other chapters', () => {
     const chapterFiles = readdirSync(CHAPTERS_DIR)
       .filter((file) => file.endsWith('.mdx'))
       .sort();
     expect(chapterFiles.length).toBeGreaterThan(0);
 
     const byChapter = new Map<string, Map<string, string>>();
+    const sourcesBySlug = new Map<string, string>();
     const allRefs = [];
 
     for (const file of chapterFiles) {
       const slug = file.replace(/\.mdx$/, '');
       const source = readFileSync(join(CHAPTERS_DIR, file), 'utf8');
-      byChapter.set(slug, assembleChapterFiles(source));
+      sourcesBySlug.set(slug, source);
+      const { snippets } = extractChapterTsSnippets(slug, source);
+      byChapter.set(
+        slug,
+        new Map(
+          snippets.map((snippet) => [snippet.normalizedPath, snippet.code]),
+        ),
+      );
       allRefs.push(...extractChapterLineRefs(slug, source));
+    }
+
+    for (const [slug, filePath] of INCREMENTAL_CHAPTER_FILES) {
+      const source = sourcesBySlug.get(slug);
+      expect(source).toBeDefined();
+      const assembled = source
+        ? assembleTitledTestFile(source, filePath)
+        : undefined;
+      expect(assembled).toBeDefined();
+      if (assembled !== undefined) {
+        byChapter.get(slug)?.set(filePath, assembled);
+      }
     }
 
     const brokenCode = byChapter
@@ -401,6 +442,11 @@ describe('curriculum chapter :line references', () => {
       ?.get('tests/08-debugging/broken.e2e.ts');
     expect(brokenCode).toBeDefined();
     expect(brokenCode?.split('\n').length).toBe(52);
+
+    const browserMatchersCode = byChapter
+      .get('03-expect')
+      ?.get('tests/03-expect/browser-matchers.e2e.ts');
+    expect(browserMatchersCode?.split('\n').length).toBe(20);
 
     const solutions = new Map<string, string>();
     for (const entry of readdirSync(SOLUTIONS_DIR, {

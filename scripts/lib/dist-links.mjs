@@ -2,7 +2,7 @@
  * @typedef {{
  *   readonly sourceFile: string,
  *   readonly href: string,
- *   readonly kind: 'unknown-route' | 'missing-anchor' | 'hash-on-asset',
+ *   readonly kind: 'unknown-route' | 'missing-anchor' | 'hash-on-asset' | 'invalid-anchor' | 'relative-path',
  *   readonly detail: string,
  * }} DistLinkIssue
  *
@@ -16,8 +16,23 @@
 
 const NON_CONTENT_BLOCKS =
   /<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>|<!--[\s\S]*?-->/gi;
-const ELEMENT_ID_PATTERN = /\bid=(?:"([^"]+)"|'([^']+)')/g;
+const ELEMENT_ID_PATTERN = /<[a-zA-Z][^>]*?\sid=(?:"([^"]+)"|'([^']+)')/g;
 const LINK_HREF_PATTERN = /<(?:a|link)\b[^>]*?\shref=(?:"([^"]+)"|'([^']+)')/gi;
+const SCHEME_PREFIX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+/** @param {string} value */
+function decodeHtmlAmp(value) {
+  return value.replace(/&amp;/g, '&');
+}
+
+/** @param {string} rawHash */
+function decodeHash(rawHash) {
+  try {
+    return decodeURIComponent(rawHash);
+  } catch {
+    return null;
+  }
+}
 
 /** @param {string} relativeHtmlPath */
 export function distHtmlRoute(relativeHtmlPath) {
@@ -46,7 +61,7 @@ export function checkDistLinks(htmlByRelPath, assetRelPaths) {
     const stripped = stripNonContentHtml(rawHtml);
     const ids = new Set();
     for (const match of stripped.matchAll(ELEMENT_ID_PATTERN)) {
-      ids.add(match[1] ?? match[2]);
+      ids.add(decodeHtmlAmp(match[1] ?? match[2]));
     }
     pagesByRoute.set(distHtmlRoute(relPath), { relPath, stripped, ids });
   }
@@ -58,27 +73,42 @@ export function checkDistLinks(htmlByRelPath, assetRelPaths) {
 
   for (const page of pagesByRoute.values()) {
     for (const match of page.stripped.matchAll(LINK_HREF_PATTERN)) {
-      const rawHref = (match[1] ?? match[2]).replace(/&amp;/g, '&');
-      if (
-        (!rawHref.startsWith('/') && !rawHref.startsWith('#')) ||
-        rawHref.startsWith('//')
-      ) {
+      const rawHref = decodeHtmlAmp(match[1] ?? match[2]);
+      if (SCHEME_PREFIX.test(rawHref) || rawHref.startsWith('//')) {
+        continue;
+      }
+
+      if (!rawHref.startsWith('/') && !rawHref.startsWith('#')) {
+        internalLinks += 1;
+        issues.push({
+          sourceFile: page.relPath,
+          href: rawHref,
+          kind: 'relative-path',
+          detail: `relative href ${rawHref} must start with / or #`,
+        });
         continue;
       }
 
       const hashIndex = rawHref.indexOf('#');
       const rawPath = hashIndex === -1 ? rawHref : rawHref.slice(0, hashIndex);
       const rawHash = hashIndex === -1 ? '' : rawHref.slice(hashIndex + 1);
-      const hash = decodeURIComponent(rawHash);
+      const decoded = decodeHash(rawHash);
 
       if (rawPath === '') {
         samePageAnchors += 1;
-        if (!page.ids.has(hash)) {
+        if (decoded === null) {
+          issues.push({
+            sourceFile: page.relPath,
+            href: rawHref,
+            kind: 'invalid-anchor',
+            detail: `malformed percent-encoding in #${rawHash}`,
+          });
+        } else if (!page.ids.has(decoded)) {
           issues.push({
             sourceFile: page.relPath,
             href: rawHref,
             kind: 'missing-anchor',
-            detail: `same-page anchor #${hash} not found in ${page.relPath}`,
+            detail: `same-page anchor #${decoded} not found in ${page.relPath}`,
           });
         }
         continue;
@@ -91,12 +121,19 @@ export function checkDistLinks(htmlByRelPath, assetRelPaths) {
 
       const targetPage = pagesByRoute.get(targetPath);
       if (targetPage) {
-        if (hash !== '' && !targetPage.ids.has(hash)) {
+        if (decoded === null) {
+          issues.push({
+            sourceFile: page.relPath,
+            href: rawHref,
+            kind: 'invalid-anchor',
+            detail: `malformed percent-encoding in #${rawHash}`,
+          });
+        } else if (decoded !== '' && !targetPage.ids.has(decoded)) {
           issues.push({
             sourceFile: page.relPath,
             href: rawHref,
             kind: 'missing-anchor',
-            detail: `anchor #${hash} not found on ${targetPath}`,
+            detail: `anchor #${decoded} not found on ${targetPath}`,
           });
         }
         continue;
@@ -104,12 +141,12 @@ export function checkDistLinks(htmlByRelPath, assetRelPaths) {
 
       const assetRel = targetPath.slice(1);
       if (assetRelPaths.has(assetRel)) {
-        if (hash !== '') {
+        if (rawHash !== '') {
           issues.push({
             sourceFile: page.relPath,
             href: rawHref,
             kind: 'hash-on-asset',
-            detail: `unexpected hash #${hash} on static asset ${targetPath}`,
+            detail: `unexpected hash #${rawHash} on static asset ${targetPath}`,
           });
         }
         continue;

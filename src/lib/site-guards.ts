@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { splitAstroFrontmatter } from './astro-ts-snippets';
 
 export interface Node22Issue {
   readonly line: number;
@@ -10,6 +11,7 @@ export interface InternalLinkRef {
   readonly line: number;
   readonly path: string;
   readonly hash: string;
+  readonly invalidHash?: true;
 }
 
 const FRONTMATTER_BLOCK = /^---\r?\n((?:[\s\S]*?\r?\n)??)---(?=\r?\n|$)/;
@@ -19,14 +21,21 @@ const SENTENCE_BREAK_PATTERN =
   /。|\.\s|\r?\n[ \t]*\r?\n|\r?\n[ \t]*(?:[-*+|#]|\/\/)/g;
 const NODE_22_QUALIFIER = /22 系|Node\.js\s+22(?![.\d])/;
 
-const MARKDOWN_INTERNAL_LINK = /\]\(((?:\/|#)[^)\s]*)\)/g;
-const HTML_INTERNAL_HREF = /<(?:a|link)\b[^>]*?\shref="((?:\/|#)[^"]*)"/g;
-const HTML_ID_ATTR = /\bid="([^"]+)"/g;
-const ASTRO_COMMENTS = /\{\/\*[\s\S]*?\*\/\}|<!--[\s\S]*?-->/g;
+const MARKDOWN_IMAGE = /!\[[^\]]*\]\([^)]*\)/g;
+const MARKDOWN_LINK = /\[[^\]]*\]\(([^)\s]+)\)/g;
+const HTML_HREF = /<(?:a|link)\b[^>]*?\shref=(?:"([^"]+)"|'([^']+)')/gi;
+const HTML_ID_ATTR = /<[a-zA-Z][^>]*?\sid=(?:"([^"]+)"|'([^']+)')/g;
+const SCHEME_PREFIX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const ASTRO_IGNORED_BLOCKS =
+  /\{\/\*[\s\S]*?\*\/\}|<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi;
 const ASTRO_RELATIVE_IMPORT = /\bfrom\s+['"](\.\.?\/[^'"]+\.astro)['"]/g;
 
 function lineNumberAt(source: string, index: number): number {
   return source.slice(0, index).split('\n').length;
+}
+
+function decodeHtmlAmp(value: string): string {
+  return value.replace(/&amp;/g, '&');
 }
 
 export function parseNode22FloorVersion(
@@ -78,26 +87,73 @@ function stripFrontmatterPreservingLines(source: string): string {
   );
 }
 
-function maskAstroComments(template: string): string {
-  return template.replace(ASTRO_COMMENTS, (match) =>
+function maskAstroIgnoredBlocks(template: string): string {
+  return template.replace(ASTRO_IGNORED_BLOCKS, (match) =>
     '\n'.repeat(match.split('\n').length - 1),
   );
+}
+
+function stripMdxCommentsOnLine(
+  line: string,
+  inComment: boolean,
+): { readonly text: string; readonly inComment: boolean } {
+  let active = inComment;
+  let cursor = 0;
+  let out = '';
+
+  while (cursor < line.length) {
+    if (active) {
+      const closeIndex = line.indexOf('*/}', cursor);
+      if (closeIndex === -1) {
+        return { text: out, inComment: true };
+      }
+      cursor = closeIndex + 3;
+      active = false;
+      continue;
+    }
+
+    const openIndex = line.indexOf('{/*', cursor);
+    if (openIndex === -1) {
+      out += line.slice(cursor);
+      break;
+    }
+
+    const backtickIndex = line.slice(cursor, openIndex).indexOf('`');
+    if (backtickIndex !== -1) {
+      const codeStart = cursor + backtickIndex;
+      const codeEnd = line.indexOf('`', codeStart + 1);
+      if (codeEnd !== -1) {
+        out += line.slice(cursor, codeEnd + 1);
+        cursor = codeEnd + 1;
+        continue;
+      }
+    }
+
+    out += line.slice(cursor, openIndex);
+    cursor = openIndex + 3;
+    active = true;
+  }
+
+  return { text: out, inComment: active };
 }
 
 function linesOutsideFences(mdx: string): string[] {
   const body = stripFrontmatterPreservingLines(mdx);
   const result: string[] = [];
   let fence: { readonly ch: string; readonly len: number } | undefined;
+  let inComment = false;
 
   for (const line of body.split(/\r?\n/)) {
     const trimmed = line.trim();
     const marker = trimmed.match(/^(`{3,}|~{3,})/)?.[1];
     if (!fence) {
-      if (marker !== undefined) {
+      if (!inComment && marker !== undefined) {
         fence = { ch: marker[0], len: marker.length };
         result.push('');
       } else {
-        result.push(line);
+        const cleaned = stripMdxCommentsOnLine(line, inComment);
+        inComment = cleaned.inComment;
+        result.push(cleaned.text);
       }
     } else {
       if (
@@ -115,13 +171,28 @@ function linesOutsideFences(mdx: string): string[] {
   return result;
 }
 
-function splitPathAndHash(href: string): { path: string; hash: string } {
+function splitPathAndHash(
+  rawHref: string,
+): { path: string; hash: string; invalidHash?: true } | undefined {
+  const href = decodeHtmlAmp(rawHref);
+  if (SCHEME_PREFIX.test(href) || href.startsWith('//')) {
+    return undefined;
+  }
   const hashIndex = href.indexOf('#');
   if (hashIndex === -1) return { path: href, hash: '' };
-  return {
-    path: href.slice(0, hashIndex),
-    hash: decodeURIComponent(href.slice(hashIndex + 1)),
-  };
+  const rawHash = href.slice(hashIndex + 1);
+  try {
+    return {
+      path: href.slice(0, hashIndex),
+      hash: decodeURIComponent(rawHash),
+    };
+  } catch {
+    return {
+      path: href.slice(0, hashIndex),
+      hash: rawHash,
+      invalidHash: true,
+    };
+  }
 }
 
 export function extractInternalLinks(
@@ -132,23 +203,29 @@ export function extractInternalLinks(
   if (kind === 'mdx') {
     for (const [index, rawLine] of linesOutsideFences(source).entries()) {
       const line = rawLine.replace(/`[^`]*`/g, '');
-      for (const match of line.matchAll(MARKDOWN_INTERNAL_LINK)) {
-        refs.push({ line: index + 1, ...splitPathAndHash(match[1]) });
+      const lineWithoutImages = line.replace(MARKDOWN_IMAGE, '');
+      for (const match of lineWithoutImages.matchAll(MARKDOWN_LINK)) {
+        const parsed = splitPathAndHash(match[1]);
+        if (parsed) refs.push({ line: index + 1, ...parsed });
       }
-      for (const match of line.matchAll(HTML_INTERNAL_HREF)) {
-        refs.push({ line: index + 1, ...splitPathAndHash(match[1]) });
+      for (const match of line.matchAll(HTML_HREF)) {
+        const parsed = splitPathAndHash(match[1] ?? match[2]);
+        if (parsed) refs.push({ line: index + 1, ...parsed });
       }
     }
     return refs;
   }
 
-  const fmMatch = source.match(FRONTMATTER_BLOCK);
-  const templateStart = fmMatch ? fmMatch[0].length : 0;
+  const split = splitAstroFrontmatter(source);
+  const templateStart = split ? split.templateStart : 0;
   const bodyStartLine = lineNumberAt(source, templateStart);
-  const template = maskAstroComments(source.slice(templateStart));
-  for (const match of template.matchAll(HTML_INTERNAL_HREF)) {
-    const line = bodyStartLine + lineNumberAt(template, match.index) - 1;
-    refs.push({ line, ...splitPathAndHash(match[1]) });
+  const template = maskAstroIgnoredBlocks(source.slice(templateStart));
+  for (const match of template.matchAll(HTML_HREF)) {
+    const parsed = splitPathAndHash(match[1] ?? match[2]);
+    if (parsed) {
+      const line = bodyStartLine + lineNumberAt(template, match.index) - 1;
+      refs.push({ line, ...parsed });
+    }
   }
   return refs;
 }
@@ -181,8 +258,9 @@ export function markdownHeadingIds(mdx: string): Set<string> {
       ids.add(result);
     }
 
-    for (const match of line.matchAll(HTML_ID_ATTR)) {
-      ids.add(match[1]);
+    const withoutCode = line.replace(/`[^`]*`/g, '');
+    for (const match of withoutCode.matchAll(HTML_ID_ATTR)) {
+      ids.add(decodeHtmlAmp(match[1] ?? match[2]));
     }
   }
 
@@ -190,34 +268,34 @@ export function markdownHeadingIds(mdx: string): Set<string> {
 }
 
 export function astroElementIds(astroSource: string): Set<string> {
-  const fmMatch = astroSource.match(FRONTMATTER_BLOCK);
-  const template = maskAstroComments(
-    fmMatch ? astroSource.slice(fmMatch[0].length) : astroSource,
+  const split = splitAstroFrontmatter(astroSource);
+  const template = maskAstroIgnoredBlocks(
+    split ? astroSource.slice(split.templateStart) : astroSource,
   );
-  return new Set([...template.matchAll(HTML_ID_ATTR)].map((match) => match[1]));
+  return new Set(
+    [...template.matchAll(HTML_ID_ATTR)].map((match) =>
+      decodeHtmlAmp(match[1] ?? match[2]),
+    ),
+  );
 }
 
-export function collectTransitiveAstroIds(
+export function collectTransitiveAstroFiles(
   entryPath: string,
   astroSources: ReadonlyMap<string, string>,
 ): Set<string> {
-  const ids = new Set<string>();
   const visited = new Set<string>();
   const queue = [entryPath];
 
   while (queue.length > 0) {
     const current = queue.pop();
     if (!current || visited.has(current)) continue;
+    if (!astroSources.has(current)) continue;
     visited.add(current);
 
     const source = astroSources.get(current);
-    if (source === undefined) continue;
-
-    for (const id of astroElementIds(source)) {
-      ids.add(id);
-    }
-
-    const frontmatter = source.match(FRONTMATTER_BLOCK)?.[1];
+    const frontmatter = source
+      ? splitAstroFrontmatter(source)?.frontmatter
+      : undefined;
     if (!frontmatter) continue;
 
     for (const match of frontmatter.matchAll(ASTRO_RELATIVE_IMPORT)) {
@@ -228,6 +306,21 @@ export function collectTransitiveAstroIds(
     }
   }
 
+  return visited;
+}
+
+export function collectTransitiveAstroIds(
+  entryPath: string,
+  astroSources: ReadonlyMap<string, string>,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const filePath of collectTransitiveAstroFiles(entryPath, astroSources)) {
+    const source = astroSources.get(filePath);
+    if (source === undefined) continue;
+    for (const id of astroElementIds(source)) {
+      ids.add(id);
+    }
+  }
   return ids;
 }
 

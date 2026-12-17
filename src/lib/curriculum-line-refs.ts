@@ -149,46 +149,38 @@ function mentionsOtherTestFile(
   return false;
 }
 
-export function assembleChapterFiles(mdxSource: string): Map<string, string> {
+export function assembleTitledTestFile(
+  mdxSource: string,
+  titledFilePath: string,
+): string | undefined {
   const fences = scanChapterTsFences(mdxSource);
   const lines = mdxSource.split(/\r?\n/);
-  const files = new Map<string, string>();
+  const startIndex = fences.findIndex(
+    (fence) => fence.normalizedPath === titledFilePath,
+  );
+  if (startIndex === -1) return undefined;
 
-  for (let i = 0; i < fences.length; i += 1) {
-    const start = fences[i];
-    if (start.normalizedPath === undefined) continue;
+  const start = fences[startIndex];
+  const blocks = [start.code];
+  let prevEndLine = start.endLine;
 
-    const blocks = [start.code];
-    let prevEndLine = start.endLine;
-
-    for (let j = i + 1; j < fences.length; j += 1) {
-      const next = fences[j];
-      if (next.rawTitle !== undefined) break;
-      if (
-        mentionsOtherTestFile(
-          lines,
-          prevEndLine,
-          next.fenceLine,
-          start.normalizedPath,
-        )
-      ) {
-        break;
-      }
-
-      const first = firstCodeLine(next.code);
-      if (
-        first !== undefined &&
-        TOP_LEVEL_TEST_DECLARATION_PATTERN.test(first)
-      ) {
-        blocks.push(next.code);
-        prevEndLine = next.endLine;
-      }
+  for (let i = startIndex + 1; i < fences.length; i += 1) {
+    const next = fences[i];
+    if (next.rawTitle !== undefined) break;
+    if (
+      mentionsOtherTestFile(lines, prevEndLine, next.fenceLine, titledFilePath)
+    ) {
+      break;
     }
 
-    files.set(start.normalizedPath, blocks.join('\n\n'));
+    const first = firstCodeLine(next.code);
+    if (first !== undefined && TOP_LEVEL_TEST_DECLARATION_PATTERN.test(first)) {
+      blocks.push(next.code);
+      prevEndLine = next.endLine;
+    }
   }
 
-  return files;
+  return blocks.join('\n\n');
 }
 
 function resolveInMap(
@@ -210,6 +202,16 @@ function resolveInMap(
   return matches.length === 1 ? matches[0][1] : undefined;
 }
 
+function resolveInSolutions(
+  filePath: string,
+  chapterSlug: string,
+  solutions: ReadonlyMap<string, string>,
+): string | undefined {
+  return (
+    solutions.get(filePath) ?? solutions.get(`tests/${chapterSlug}/${filePath}`)
+  );
+}
+
 function resolveTargetCode(
   ref: ChapterLineRef,
   corpus: LineRefCorpus,
@@ -220,7 +222,7 @@ function resolveTargetCode(
     if (local !== undefined) return local;
   }
 
-  const fromSolution = resolveInMap(
+  const fromSolution = resolveInSolutions(
     ref.filePath,
     ref.chapterSlug,
     corpus.solutions,

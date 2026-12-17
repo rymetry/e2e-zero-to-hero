@@ -23,6 +23,11 @@ export interface ExtractAstroTsSnippetsResult {
   readonly issues: readonly AstroSnippetIssue[];
 }
 
+export interface AstroFrontmatterSplit {
+  readonly frontmatter: string;
+  readonly templateStart: number;
+}
+
 interface StringBinding {
   readonly value: string;
   readonly line: number;
@@ -52,10 +57,15 @@ type AttrValue =
   | { readonly kind: 'string'; readonly value: string }
   | { readonly kind: 'expr'; readonly expression: string };
 
+interface CodeTagMatch {
+  readonly index: number;
+  readonly attrs: ReadonlyMap<string, AttrValue>;
+}
+
 const FRONTMATTER_OPEN = /^---[ \t]*\r?\n/;
 const FRONTMATTER_CLOSE_AT_POS = /^---[ \t]*(?:\r?\n|$)/;
 const TEMPLATE_COMMENTS = /\{\/\*[\s\S]*?\*\/\}|<!--[\s\S]*?-->/g;
-const CODE_TAG_PATTERN = /<Code\b([\s\S]*?)\/>/g;
+const CODE_TAG_OPEN = /<Code(?=[\s/>])/g;
 const MAP_CALL_PATTERN =
   /([A-Za-z_$][\w$]*)\.map\(\s*(?:\(\s*([A-Za-z_$][\w$]*)(?:\s*,[^)]*)?\)|([A-Za-z_$][\w$]*))\s*=>/g;
 const TS_LANGUAGES = new Set(['ts', 'typescript', 'mts']);
@@ -63,16 +73,17 @@ const TS_EXTENSION_PATTERN = /\.m?ts$/;
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][\w$]*$/;
 const MEMBER_CODE_PATTERN = /^([A-Za-z_$][\w$]*)\.code$/;
 const STRING_LITERAL_EXPR = /^(?:"([^"]*)"|'([^']*)'|`([^`]*)`)$/;
+const JSX_TAG_START = /<(?:[A-Za-z_]|>)/y;
+const ATTR_NAME_PATTERN = /[A-Za-z_:@$][\w.:@-]*/y;
+const JS_VALUE_END_CHAR = /[A-Za-z0-9_)\]]/;
 
 function lineNumberAt(source: string, index: number): number {
   return source.slice(0, index).split('\n').length;
 }
 
-function splitAstroFrontmatter(
+export function splitAstroFrontmatter(
   source: string,
-):
-  | { readonly frontmatter: string; readonly templateStart: number }
-  | undefined {
+): AstroFrontmatterSplit | undefined {
   const openMatch = FRONTMATTER_OPEN.exec(source);
   if (!openMatch) return undefined;
 
@@ -183,7 +194,6 @@ function parseFrontmatterBindings(
   );
   const constStrings = new Map<string, StringBinding>();
   const arrayCodeEntries = new Map<string, ArrayCodeEntry[]>();
-
   const frontmatterLine = (node: ts.Node): number =>
     sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line +
     2;
@@ -278,26 +288,101 @@ function maskTemplateComments(template: string): string {
   );
 }
 
-function findMatchingParen(text: string, callStartIndex: number): number {
-  let depth = 0;
-  let quote: '"' | "'" | '`' | undefined;
-  for (let i = callStartIndex; text[i] !== undefined; i += 1) {
+function isJsxTagStart(text: string, index: number): boolean {
+  JSX_TAG_START.lastIndex = index;
+  return JSX_TAG_START.test(text);
+}
+
+function skipSpaces(text: string, index: number): number {
+  let i = index;
+  while (/\s/.test(text[i])) {
+    i += 1;
+  }
+  return i;
+}
+
+function skipJsString(text: string, quoteIndex: number): number {
+  const quote = text[quoteIndex];
+  for (let i = quoteIndex + 1; text[i] !== undefined; i += 1) {
     const ch = text[i];
-    if (quote !== undefined) {
-      if (ch === '\\') {
-        i += 1;
-      } else if (ch === quote) {
-        quote = undefined;
-      }
-      continue;
+    if (ch === '\\') {
+      i += 1;
+    } else if (quote === '`' && ch === '$' && text[i + 1] === '{') {
+      i = scanJsUntilClose(text, i + 1, '}');
+    } else if (ch === quote) {
+      return i;
     }
+  }
+  return text.length;
+}
+
+function skipJsxOpeningTag(text: string, ltIndex: number): number {
+  for (let i = ltIndex + 1; text[i] !== undefined; i += 1) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'") {
+      i = skipJsString(text, i);
+    } else if (ch === '{') {
+      i = scanJsUntilClose(text, i, '}');
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return text.length;
+}
+
+function skipJsxElement(text: string, ltIndex: number): number {
+  const openingEnd = skipJsxOpeningTag(text, ltIndex);
+  if (text[openingEnd - 1] === '/') return openingEnd;
+
+  let jsxDepth = 1;
+  for (let i = openingEnd + 1; text[i] !== undefined; i += 1) {
+    const ch = text[i];
+    if (ch === '{') {
+      i = scanJsUntilClose(text, i, '}');
+    } else if (text.startsWith('</', i)) {
+      const closeGt = text.indexOf('>', i + 2);
+      if (closeGt === -1) return text.length;
+      i = closeGt;
+      jsxDepth -= 1;
+      if (jsxDepth === 0) return i;
+    } else if (isJsxTagStart(text, i)) {
+      const nestedEnd = skipJsxOpeningTag(text, i);
+      i = nestedEnd;
+      if (text[nestedEnd - 1] !== '/') {
+        jsxDepth += 1;
+      }
+    }
+  }
+  return text.length;
+}
+
+function canStartJsxBefore(text: string, ltIndex: number): boolean {
+  let prev = ltIndex - 1;
+  while (/\s/.test(text[prev])) {
+    prev -= 1;
+  }
+  if (!JS_VALUE_END_CHAR.test(text[prev])) return true;
+  return /\breturn$/.test(text.slice(0, prev + 1));
+}
+
+function scanJsUntilClose(
+  text: string,
+  openIndex: number,
+  closeChar: ')' | '}',
+): number {
+  const openChar = closeChar === ')' ? '(' : '{';
+  let depth = 0;
+  for (let i = openIndex; text[i] !== undefined; i += 1) {
+    const ch = text[i];
     if (ch === '"' || ch === "'" || ch === '`') {
-      quote = ch;
-    } else if (ch === '(') {
+      i = skipJsString(text, i);
+    } else if (ch === openChar) {
       depth += 1;
-    } else if (ch === ')') {
+    } else if (ch === closeChar) {
       depth -= 1;
       if (depth === 0) return i;
+    } else if (isJsxTagStart(text, i) && canStartJsxBefore(text, i)) {
+      i = skipJsxElement(text, i);
     }
   }
   return text.length;
@@ -306,7 +391,7 @@ function findMatchingParen(text: string, callStartIndex: number): number {
 function findMapScopes(template: string): MapScope[] {
   const scopes: MapScope[] = [];
   for (const match of template.matchAll(MAP_CALL_PATTERN)) {
-    const end = findMatchingParen(template, match.index);
+    const end = scanJsUntilClose(template, match.index, ')');
     scopes.push({
       arrayName: match[1],
       paramName: match[2] ?? match[3],
@@ -335,16 +420,45 @@ function resolveMappedArray(
   return matched;
 }
 
-function readAttr(attrs: string, name: string): AttrValue | undefined {
-  const match = attrs.match(
-    new RegExp(
-      `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{([^}]*)\\})`,
-    ),
-  );
-  if (!match) return undefined;
-  if (match[1] !== undefined) return { kind: 'string', value: match[1] };
-  if (match[2] !== undefined) return { kind: 'string', value: match[2] };
-  return { kind: 'expr', expression: match[3].trim() };
+function findCodeTags(template: string): CodeTagMatch[] {
+  const tags: CodeTagMatch[] = [];
+  for (const match of template.matchAll(CODE_TAG_OPEN)) {
+    const attrs = new Map<string, AttrValue>();
+    let i = match.index + match[0].length;
+    for (;;) {
+      i = skipSpaces(template, i);
+      if (template.startsWith('/>', i)) {
+        tags.push({ index: match.index, attrs });
+        break;
+      }
+      ATTR_NAME_PATTERN.lastIndex = i;
+      const nameMatch = ATTR_NAME_PATTERN.exec(template);
+      if (!nameMatch) break;
+      const attrName = nameMatch[0];
+      i = skipSpaces(template, ATTR_NAME_PATTERN.lastIndex);
+      if (template[i] !== '=') continue;
+
+      i = skipSpaces(template, i + 1);
+      const valueStart = template[i];
+      if (valueStart === '"' || valueStart === "'") {
+        const valueEnd = template.indexOf(valueStart, i + 1);
+        if (valueEnd === -1) break;
+        attrs.set(attrName, {
+          kind: 'string',
+          value: template.slice(i + 1, valueEnd),
+        });
+        i = valueEnd + 1;
+      } else if (valueStart === '{') {
+        const valueEnd = scanJsUntilClose(template, i, '}');
+        attrs.set(attrName, {
+          kind: 'expr',
+          expression: template.slice(i + 1, valueEnd).trim(),
+        });
+        i = valueEnd + 1;
+      }
+    }
+  }
+  return tags;
 }
 
 function resolveInlineStringExpr(
@@ -405,18 +519,17 @@ export function extractAstroTsSnippets(
   const snippets: ChapterTsSnippet[] = [];
   const issues: AstroSnippetIssue[] = [];
 
-  for (const tagMatch of maskedTemplate.matchAll(CODE_TAG_PATTERN)) {
-    const attrs = tagMatch[1];
-    const lang = resolveAttrString(readAttr(attrs, 'lang'), constStrings)
+  for (const tag of findCodeTags(maskedTemplate)) {
+    const lang = resolveAttrString(tag.attrs.get('lang'), constStrings)
       ?.trim()
       .toLowerCase();
     if (!lang || !TS_LANGUAGES.has(lang)) continue;
 
-    const codeAttr = readAttr(attrs, 'code');
+    const codeAttr = tag.attrs.get('code');
     if (!codeAttr) continue;
 
-    const tagLine = lineNumberAt(source, split.templateStart + tagMatch.index);
-    const titleAttr = resolveAttrString(readAttr(attrs, 'title'), constStrings);
+    const tagLine = lineNumberAt(source, split.templateStart + tag.index);
+    const titleAttr = resolveAttrString(tag.attrs.get('title'), constStrings);
 
     const pushLiteralSnippet = (literalCode: string): void => {
       const fallbackPath = `astro/inline-${tagLine}.ts`;
@@ -491,7 +604,7 @@ export function extractAstroTsSnippets(
       const arrayName = resolveMappedArray(
         mapScopes,
         memberMatch[1],
-        tagMatch.index,
+        tag.index,
       );
       const entries = arrayName ? arrayCodeEntries.get(arrayName) : undefined;
       if (!entries) {

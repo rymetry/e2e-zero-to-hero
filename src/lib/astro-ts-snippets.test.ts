@@ -17,10 +17,11 @@ describe('extractAstroTsSnippets', () => {
       '<Code data-title="../ignored.ts" frame="none" other="ts" title=" tests/fixtures.ts " code={ fixturesCode } lang="TS" />',
       "<Code other={ignored} code={aliasedCode} lang={tsLang} title='not-a-file.ts.bak' />",
       '<Code code="export const inlineStr = 1;" lang={\'ts\'} title="tests/inline.ts" />',
-      '<Code code={`export const inlineExpr = 2;`} lang={"typescript"} />',
+      '<Code code={`export const obj = { a: 1, tag: "<div />" };`} lang={"typescript"} title="tests/obj.ts" />',
       '<Code code={"export const inlineDq = 3;"} lang="ts" />',
       '<Code code={\'export const inlineSq = 4;\'} lang="ts" />',
       '<Code code={bashCode} lang="bash" title="terminal" />',
+      '<Code flag code="export const withFlag = 5;" lang="ts" />',
     ].join('\n');
 
     const result = extractAstroTsSnippets('src/pages/reference.astro', astro);
@@ -53,10 +54,10 @@ describe('extractAstroTsSnippets', () => {
       {
         chapterSlug: 'src/pages/reference.astro',
         sourceFilePath: 'src/pages/reference.astro',
-        rawTitle: 'astro/inline-14.ts',
-        normalizedPath: 'astro/inline-14.ts',
+        rawTitle: 'tests/obj.ts',
+        normalizedPath: 'tests/obj.ts',
         bodyStartLine: 14,
-        code: 'export const inlineExpr = 2;',
+        code: 'export const obj = { a: 1, tag: "<div />" };',
       },
       {
         chapterSlug: 'src/pages/reference.astro',
@@ -73,6 +74,14 @@ describe('extractAstroTsSnippets', () => {
         normalizedPath: 'astro/inline-16.ts',
         bodyStartLine: 16,
         code: 'export const inlineSq = 4;',
+      },
+      {
+        chapterSlug: 'src/pages/reference.astro',
+        sourceFilePath: 'src/pages/reference.astro',
+        rawTitle: 'astro/inline-18.ts',
+        normalizedPath: 'astro/inline-18.ts',
+        bodyStartLine: 18,
+        code: 'export const withFlag = 5;',
       },
     ]);
   });
@@ -204,6 +213,106 @@ describe('extractAstroTsSnippets', () => {
         normalizedPath: 'astro/modes-4.ts',
         bodyStartLine: 20,
         code: 'export const noFilename = 4;',
+      },
+    ]);
+  });
+
+  it('handles JSX body apostrophes, parentheses, nested elements, template interpolations, comparisons, and spaced or malformed Code attributes', () => {
+    const astro = [
+      '---',
+      'const modes = [{ filename: "tests/m.ts", code: `export const m = 1;` }];',
+      'const other = [{ label: "x" }];',
+      '---',
+      "{other.map((m) => <p>Don't leak {m.label}</p>)}",
+      '<Code code={m.code} lang="ts" />',
+      `{modes.map((m) => { const r = () => { return 1; }; const a = "${'$'}{)"; const b = ')'; const c = \`price $1 a{" ${'$'}{fn({ s: "\`)" })}\`; const ok = a <b && myreturn<b && c>0 && r() > 0; return <section data-a="/>" data-c={\`/>\`}>{ok && "</section>"}1)<div data-b='/>'><span></span><br />It's fine</div>2)<Code code = {m.code} lang = "ts" /></section>; })}`,
+      '<Code code={m.code} lang="ts" />',
+      '{modes.map((m) => <>{ok && <Code code={m.code} lang="ts" />}</>)}',
+      '<Code code={m.code} lang="ts" />',
+      '<Code code="export const notSelfClosing = 1;" lang="ts">ignored</Code>',
+      '<Code bad=unquoted code="export const q = 1;" lang="ts" />',
+    ].join('\n');
+
+    const result = extractAstroTsSnippets('JsxText.astro', astro);
+    expect(result.snippets.map((s) => s.normalizedPath)).toStrictEqual([
+      'tests/m.ts',
+      'tests/m.ts',
+      'astro/inline-12.ts',
+    ]);
+    expect(result.issues).toStrictEqual([
+      {
+        kind: 'unresolved-code',
+        astroSlug: 'JsxText.astro',
+        expression: 'm.code',
+        line: 6,
+      },
+      {
+        kind: 'unresolved-code',
+        astroSlug: 'JsxText.astro',
+        expression: 'm.code',
+        line: 8,
+      },
+      {
+        kind: 'unresolved-code',
+        astroSlug: 'JsxText.astro',
+        expression: 'm.code',
+        line: 10,
+      },
+    ]);
+
+    expect(
+      extractAstroTsSnippets(
+        'UnclosedJsx.astro',
+        '---\nconst x = [{ filename: "tests/u.ts", code: `export const u = 1;` }];\n---\n{x.map((item) => <div>hi</div )}\n<Code code={item.code} lang="ts" />',
+      ),
+    ).toStrictEqual({
+      snippets: [
+        {
+          chapterSlug: 'UnclosedJsx.astro',
+          sourceFilePath: 'UnclosedJsx.astro',
+          rawTitle: 'tests/u.ts',
+          normalizedPath: 'tests/u.ts',
+          bodyStartLine: 2,
+          code: 'export const u = 1;',
+        },
+      ],
+      issues: [],
+    });
+
+    expect(
+      extractAstroTsSnippets(
+        'EofUnclosedCloseTag.astro',
+        '---\nconst x = [];\n---\n{x.map((item) => <div>hi</div',
+      ),
+    ).toStrictEqual({ snippets: [], issues: [] });
+
+    expect(
+      extractAstroTsSnippets(
+        'UnterminatedAttr.astro',
+        '---\n---\n/>\n<Code lang="ts" code="unterminated',
+      ),
+    ).toStrictEqual({ snippets: [], issues: [] });
+  });
+
+  it('does not leak frontmatter trailing comment openers into template comment masking', () => {
+    const astro = [
+      '---',
+      '// {/*',
+      '---',
+      '<Code code="export const ok = 1;" lang="ts" />',
+      '{/* */}',
+    ].join('\n');
+
+    const result = extractAstroTsSnippets('FmCommentBoundary.astro', astro);
+    expect(result.issues).toStrictEqual([]);
+    expect(result.snippets).toStrictEqual([
+      {
+        chapterSlug: 'FmCommentBoundary.astro',
+        sourceFilePath: 'FmCommentBoundary.astro',
+        rawTitle: 'astro/inline-4.ts',
+        normalizedPath: 'astro/inline-4.ts',
+        bodyStartLine: 4,
+        code: 'export const ok = 1;',
       },
     ]);
   });

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   astroPageRoute,
+  collectTransitiveAstroFiles,
   collectTransitiveAstroIds,
   extractInternalLinks,
   findNode22Issues,
@@ -16,8 +17,6 @@ const ROOT_DIR = fileURLToPath(new URL('../../', import.meta.url));
 const IGNORED_LOCAL_DIRS = new Set(['.vscode', '.idea']);
 const IGNORED_LOCAL_FILE = /^(?:\.DS_Store|Thumbs\.db)$|\.(?:swp|swo)$|~$/;
 
-// .gitignore にある OS・エディタの一時ファイルだけを除き、
-// .github/workflows/... や .env.example のようなドット始まりファイルは残す。
 function isIgnoredLocalPath(path: string): boolean {
   const parts = path.split('/');
   const fileName = parts.at(-1) ?? '';
@@ -27,7 +26,6 @@ function isIgnoredLocalPath(path: string): boolean {
   );
 }
 
-// Windows では区切りが `\` になるので、frontmatter の sourcePath と同じ `/` にそろえる。
 function filesUnder(dir: string): string[] {
   const base = join(ROOT_DIR, dir);
   return readdirSync(base, { recursive: true, withFileTypes: true })
@@ -51,12 +49,9 @@ function forbiddenDashLines(source: string): number[] {
   );
 }
 
-// .svg は XML テキストとして検査対象に残し、ラスター画像とフォント等のバイナリだけを除く。
 const BINARY_ASSET_EXTENSION =
   /\.(?:png|jpe?g|webp|avif|gif|ico|bmp|woff2?|ttf|otf)$/i;
 
-// 章本文はコードブロックも、解答例はファイル全体も、そのままサイトの HTML に出る。
-// src/ のうちテスト以外は、どこが HTML・<title>・UI コピーに届くかを区別せずに見る。
 function isSiteTextSource(path: string): boolean {
   return (
     !BINARY_ASSET_EXTENSION.test(path) &&
@@ -70,8 +65,6 @@ const SITE_SOURCES = [
 ].filter(isSiteTextSource);
 
 const FRONTMATTER_BLOCK = /^---\r?\n((?:[\s\S]*?\r?\n)??)---(?=\r?\n|$)/;
-// ブロック形式の単一行 sourcePath（クォート有無・行末コメント付き）のみ対象とする。
-// YAML の flow 形式（`{ sourcePath: ... }`）やクォート内エスケープは対象外。
 const SOURCE_PATH_LINE =
   /^[ \t]*(?:-[ \t]+)?sourcePath:[ \t]*(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^"'#\s][^\r\n]*?))(?:[ \t]+#[^\r\n]*|[ \t]*)\r?$/gm;
 
@@ -324,19 +317,27 @@ describe('site sources', () => {
     );
 
     const routeAnchors = new Map<string, Set<string>>();
+    const pageIdsByEntry = new Map<string, Set<string>>();
+    const importingPagesByFile = new Map<string, Set<string>>();
+
     for (const file of astroPageFiles) {
+      const entry = `src/pages/${file}`;
+      const ids = collectTransitiveAstroIds(entry, astroSources);
+      pageIdsByEntry.set(entry, ids);
+      for (const used of collectTransitiveAstroFiles(entry, astroSources)) {
+        const users = importingPagesByFile.get(used) ?? new Set<string>();
+        users.add(entry);
+        importingPagesByFile.set(used, users);
+      }
+
       const route = astroPageRoute(file);
-      if (!route) continue;
-      routeAnchors.set(
-        route,
-        collectTransitiveAstroIds(`src/pages/${file}`, astroSources),
-      );
+      if (route) {
+        routeAnchors.set(route, ids);
+      }
     }
 
-    const chapterLayoutIds = collectTransitiveAstroIds(
-      'src/pages/chapters/[slug].astro',
-      astroSources,
-    );
+    const chapterLayoutIds =
+      pageIdsByEntry.get('src/pages/chapters/[slug].astro') ?? new Set();
     for (const file of chapterFiles) {
       const slug = file.replace(/\.mdx$/, '');
       const ids = new Set([
@@ -359,6 +360,10 @@ describe('site sources', () => {
       const ownAnchors = routeAnchors.get(`/chapters/${slug}/`) ?? new Set();
       for (const link of extractInternalLinks('mdx', read(rel))) {
         checkedLinks += 1;
+        if (link.invalidHash) {
+          broken.push(`${rel}:${link.line} -> malformed hash #${link.hash}`);
+          continue;
+        }
         if (link.path === '') {
           checkedSamePageAnchors += 1;
           if (!ownAnchors.has(link.hash)) {
@@ -381,15 +386,28 @@ describe('site sources', () => {
 
     for (const file of astroFiles) {
       const rel = `src/${file}`;
-      const ownAnchors = collectTransitiveAstroIds(rel, astroSources);
+      const importingPages = importingPagesByFile.get(rel);
       for (const link of extractInternalLinks('astro', read(rel))) {
         checkedLinks += 1;
+        if (link.invalidHash) {
+          broken.push(`${rel}:${link.line} -> malformed hash #${link.hash}`);
+          continue;
+        }
         if (link.path === '') {
           checkedSamePageAnchors += 1;
-          if (!ownAnchors.has(link.hash)) {
-            broken.push(
-              `${rel}:${link.line} -> missing local anchor #${link.hash}`,
-            );
+          const pageEntries =
+            importingPages && importingPages.size > 0
+              ? [...importingPages]
+              : [rel];
+          for (const entry of pageEntries) {
+            const ids =
+              pageIdsByEntry.get(entry) ??
+              collectTransitiveAstroIds(entry, astroSources);
+            if (!ids.has(link.hash)) {
+              broken.push(
+                `${rel}:${link.line} -> missing local anchor #${link.hash} on ${entry}`,
+              );
+            }
           }
           continue;
         }
