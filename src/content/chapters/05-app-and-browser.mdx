@@ -256,6 +256,8 @@ Testing Sandbox には、ブラウザ固有の API を練習するための専�
 - **`/overlays/browser`**: ネイティブの `alert` / `confirm` / `prompt`（`browser.onDialog`）と、`target="_blank"` の別タブ遷移（`browser.waitForPopup`）を練習できます。
 - **`/practice/frames`**: 埋め込み iframe（`browser.frameLocator`）と Open Shadow DOM を操作できます。
 
+以下は各 API の書き方を並べた抜粋です。実際のテストに組み込むときは、1 つの振る舞いごとに個別の `test()` へ分けて書いてください。
+
 ```ts
 // 1. /practice/network: GET /api/practice/data をモックする
 await browser.route({ method: 'GET', url: '**/api/practice/data' }, async (route) => {

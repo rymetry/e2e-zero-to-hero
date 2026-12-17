@@ -89,7 +89,7 @@ npx e2e explore --max-steps 3 --timeout 180000 'Explore the todo list like a car
 
 3 ステップで 247,000 トークンを使っています。探索は高価です。予算を小さく始め、必要なら広げてください。
 
-機械で読むなら `report.json` の `run.explore` に、`goal`、`budgets`、`ended`、`summary`、`steps`、`findings` が入っています。
+機械で読むなら `report.json` の `run.explore` に、`goal`、`budgets`、`ended`、`summary`、`steps`、`findings` が入っています（端末では `high` / `medium` などのラベルで表示されますが、`report.json` の `f.severity` は `1`〜`5` の整数です）。
 
 ```bash
 node -e "const e=require('./.e2e/report.json').run.explore; console.log(e.findings.map(f => [f.kind, f.severity, f.title]))"
@@ -102,19 +102,22 @@ finding の `title` は "Submitting whitespace adds an empty todo"（空白を�
 `tests/13-explore/repro-whitespace.e2e.ts` を作ります。
 
 ```ts title="tests/13-explore/repro-whitespace.e2e.ts"
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+import { describe, expect, test } from 'e2e';
 
 // e2e explore が報告した「空白だけの todo を送信すると何も起きず、フィードバックも無い」の再現テスト。
 // 期待する振る舞い（空白だけは追加されない）を書く。通れば「追加されない」は正しく、報告の残りは UX の指摘として扱う。
-test('a whitespace-only title is not added', async ({ app, screen }) => {
-  await app.open('/todos');
-  const input = screen.getByLabel('New todo');
-  await input.fill('   ');
-  await screen.getByRole('button', 'Add').tap();
-  await expect(screen.getByRole('list', 'Todos').getByRole('listitem')).toHaveCount(0);
-  await expect(screen.getByRole('status')).toHaveText('0 remaining');
-  await expect(input).toBeFocused(); // 入力欄にフォーカスが戻る。これが唯一のフィードバック
+describe('todo whitespace validation', () => {
+  test('a whitespace-only title is not added', async ({ app, screen }) => {
+    const input = screen.getByLabel('New todo');
+
+    await app.open('/todos');
+    await input.fill('   ');
+    await screen.getByRole('button', 'Add').tap();
+
+    await expect(screen.getByRole('list', 'Todos').getByRole('listitem')).toHaveCount(0);
+    await expect(screen.getByRole('status')).toHaveText('0 remaining');
+    await expect(input).toBeFocused(); // 入力欄にフォーカスが戻る。これが唯一のフィードバック
+  });
 });
 ```
 
@@ -199,7 +202,7 @@ jobs:
 
 ## 参考ドキュメント
 
-- [Exploring without a test](https://e2e.com/docs/explore)（公式ドキュメント）: 全部。「Explore a pull request's change」も確認してください。
+- [Exploring without a test](https://e2e.com/docs/explore)（公式ドキュメント）: 全部（「Explore a pull request's change」を含む）。
 - [CLI リファレンス](https://e2e.com/docs/reference/cli#e2e-explore): `e2e explore` の節（終了コード、`report.json` の形）。
 - オフライン補足: `npx e2e guide explore`。
 

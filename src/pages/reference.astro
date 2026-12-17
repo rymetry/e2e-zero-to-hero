@@ -2,24 +2,27 @@
 import { Code } from 'astro-expressive-code/components';
 import BaseLayout from '../layouts/BaseLayout.astro';
 
-const requestSnippet = `import { test } from '@e2e-dev/web';
+const requestSnippet = `import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('API でデータ作成して一覧を検証する', async ({ request, browser, screen, app }) => {
-  // request はブラウザの cookie を送らない。先にページを開いて sid を読み、ヘッダーで渡す
-  await app.open('/todos');
-  await expect(screen.getByRole('status')).toHaveText('0 remaining');
-  const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
-  if (!sid) throw new Error('sid cookie is missing');
+describe('todos seeded by API', () => {
+  test('API でデータ作成して一覧を検証する', async ({ request, browser, screen, app }) => {
+    // request はブラウザの cookie を送らない。先にページを開いて sid を読み、ヘッダーで渡す
+    await app.open('/todos');
+    await screen.getByRole('status').filter({ hasText: /^0 remaining$/ }).waitFor();
+    const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
+    if (!sid) throw new Error('sid cookie is missing');
 
-  const res = await request.post('/api/todos', {
-    headers: { 'X-Session-Id': sid },
-    json: { title: 'リリース確認' },
+    const res = await request.post('/api/todos', {
+      headers: { 'X-Session-Id': sid },
+      json: { title: 'リリース確認' },
+    });
+    if (res.status < 200 || res.status >= 300) throw new Error(\`POST /api/todos failed with \${res.status}\`);
+
+    await app.open('/todos');
+
+    await expect(screen.getByRole('list', 'Todos').getByRole('checkbox', 'リリース確認')).toBeVisible();
   });
-  expect(res).toBeOK();
-
-  await app.open('/todos');
-  await expect(screen.getByText('リリース確認')).toBeVisible();
 });`;
 
 const fixtureSnippet = `import { test as base } from '@e2e-dev/web';
@@ -39,12 +42,12 @@ export const test = base.extend<{ seed: void }, { apiToken: string }>({
       await base.step('Reset the todos', async () => {
         // sid cookie はページが最初に API を呼んだ後に付くので、一覧の表示を待ってから読む
         await app.open('/todos');
-        await expect(screen.getByRole('list', 'Todos')).toBeVisible();
+        await screen.getByRole('list', 'Todos').waitFor();
         const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
         if (!sid) throw new Error('sid cookie is missing');
         // request は cookie を送らないので、ブラウザの sid をヘッダーで渡す
         const reset = await request.post('/api/reset', { headers: { 'X-Session-Id': sid } });
-        expect(reset.status).toBe(204);
+        if (reset.status !== 204) throw new Error(\`POST /api/reset failed with \${reset.status}\`);
       });
       await use();
     },
@@ -52,13 +55,18 @@ export const test = base.extend<{ seed: void }, { apiToken: string }>({
   ],
 });
 
-test('runs only on web', { platforms: ['web'] }, async ({ app, screen }) => {
-  // await test.step で手順に名前を付ける。入れ子にするとレポートで階層になる
-  await test.step('Open the todos page', async () => {
-    await app.open('/todos');
-    await test.step('Check the empty list', async () => {
-      await expect(screen.getByRole('status')).toHaveText('0 remaining');
+test.describe('todos', { platforms: ['web'] }, () => {
+  test('runs only on web', async ({ app, screen }) => {
+    // await test.step で手順に名前を付ける。入れ子にするとレポートで階層になる
+    await test.step('Add a todo', async () => {
+      await app.open('/todos');
+      await test.step('Submit the form', async () => {
+        await screen.getByLabel('New todo').fill('Check release');
+        await screen.getByRole('button', 'Add').tap();
+      });
     });
+
+    await expect(screen.getByRole('status')).toHaveText('1 remaining');
   });
 });`;
 
@@ -138,7 +146,7 @@ const tocItems = [
               <tbody>
                 <tr>
                   <td class="mono-accent">1</td>
-                  <td class="mono-cell">screen.getByRole(role, &#123; name &#125;)</td>
+                  <td class="mono-cell">screen.getByRole(role, name)</td>
                   <td>ボタン・リンク・見出し・チェックボックスなど最優先で使用</td>
                 </tr>
                 <tr>

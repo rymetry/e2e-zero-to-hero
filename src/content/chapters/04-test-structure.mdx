@@ -151,7 +151,7 @@ npx e2e run tests/04-test-structure --tag smoke
 
 既定では、**同じファイル内のテストは 1 つのワーカー上で宣言順に**動き、複数ファイルがあるときに別ワーカーへ並列配分されます（CI の既定は `workers: 1` なので、ファイル同士も順に動きます）。各テストは新しいブラウザコンテキストで始まるため互いに独立しています。
 
-「前のテストの続きから」画面状態を引き継ぎたいときだけ `serial: true` を使います。
+「前のテストの続きから」画面状態を引き継ぎたいときだけ `serial: true` を使います。この節の 2 つの `describe` ブロックは、`structure.e2e.ts` の末尾（`describe('todos page', ...)` の外側）に書き足します。`describe('todos page', ...)` の中に入れると、その `beforeEach`（`app.open('/todos')`）や `afterEach` がこれらにも掛かってしまうためです。
 
 ```ts
 describe('a flow across tests', { serial: true }, () => {
@@ -198,6 +198,12 @@ describe('independent views', { parallel: true }, () => {
 ```
 
 プロジェクト全体の全ファイルを並列化したい場合は、`e2e.config.ts` に `fullyParallel: true` を設定します（その中で特定ファイルだけ順次に戻したいときは `describe.configure({ parallel: false })` を使います）。
+
+ここまで書き足したら、`structure.e2e.ts` を実行して出力を確かめます。
+
+```bash
+npx e2e run tests/04-test-structure/structure.e2e.ts
+```
 
 出力に `suite starts on web` が複数回出たことに気付きましたか。`serial` グループやリトライ、並列バッチではファイルを読み込み直すため、`beforeAll` がそのたびに動きます。`beforeAll` に「プロセス全体で 1 回しか動かしてはいけない処理」を置かない理由の 1 つです。
 

@@ -19,7 +19,7 @@ solutionFiles:
 - `e2e init` が配置する**同梱 skill**（`.agents/skills/e2e/`）と `AGENTS.md` / `CLAUDE.md` への自動追記。
 - **`e2e mcp`**: 生きたアプリを見てロケータを試し、`run_code` で任意の JavaScript を実行し、`open_session` の `path` / `test` / `attach` を使い分ける仕組み。npm・pnpm・Yarn・Bun での登録のしかた。
 - **bug bash**: 複数の `e2e explore` を並列に走らせ、finding ごとに再現テストで証明させる運用。
-- エージェントが書いたテストを、第 02〜11 章で学んだ基準で**レビューして直す**こと。これがエージェントと協力してテストを回す運用の到達点です。
+- エージェントが書いたテストを、第 02〜11 章で学んだ基準で**レビューして直す**運用。
 
 ## 前提
 
@@ -237,7 +237,7 @@ call {tool: "tap_at", args: {x: 668, y: 109}}
 | オプション | 例 | 用途 |
 | --- | --- | --- |
 | `path` | `open_session { path: "/settings/billing" }` | ルートではなく指定パスを直接開いて開始する（`test` とは併用不可） |
-| `test` | `open_session { test: "tests/09-authentication/billing.e2e.ts:24" }` | 1 テストを実行し、失敗した画面（または終了時点）でセッションを引き継ぐ。`session` 付き・serial グループ・複数 agent のテストは `SESSION_TEST_UNSUPPORTED` になる |
+| `test` | `open_session { test: "tests/09-authentication/billing.e2e.ts:29" }` | 1 テストを実行し、失敗した画面（または終了時点）でセッションを引き継ぐ。`session` 付き・serial グループ・複数 agent のテストは `SESSION_TEST_UNSUPPORTED` になる |
 | `attach` | `open_session { attach: "k3f9" }` | 第 08 章の `screen.pause()` や `e2e run --step` で停止中のテストにアタッチする（`attach` だけを渡す。`close_session` でテストを停止したままデタッチ） |
 | `engine` + `app` | `open_session { engine: "@e2e-dev/web", app: { url: "http://localhost:3000" } }` | config がまだ無いディレクトリで画面だけ確認する |
 
@@ -247,12 +247,12 @@ call {tool: "tap_at", args: {x: 668, y: 109}}
 
 ```js
 // call { tool: "run_code", args: { code: "..." } } の中で実行する例
-const rows = screen.getByRole('listitem');
-const names = await rows.allTextContents();
-await rows.nth(names.findIndex((name) => name.includes('Milk'))).getByRole('checkbox').check();
+const list = screen.getByRole('list', 'Todos');
+const items = list.getByRole('listitem');
+await items.filter({ hasText: 'Milk' }).getByRole('checkbox').check();
 // 座標ツールで追加した Bread が残るため 1 remaining
 await expect(screen.getByRole('status')).toHaveText('1 remaining');
-return names.length;
+return await items.allTextContents();
 ```
 
 **`run_code` の重要ルール**
@@ -299,14 +299,15 @@ Write an e2e test for upgrading to the Pro plan on the billing page, signed in a
 
 | 見るところ | 基準 | 章 |
 | --- | --- | --- |
-| ロケータ | `getByRole(role, name)` が第一選択か。`getByText` でボタンを指していないか。test id は最後か | 02 |
-| 待ち方 | `sleep` が無いか。読み取り（`textContent`）で値の変化を待っていないか | 03, 08 |
-| 構造 | 共通の準備は `beforeEach` かフィクスチャか。`describe` の本体が同期か。ターゲット絞り込みに廃止済みの `requires` ではなく `platforms` を使っているか | 04 |
-| ゴール | `act` は 1 ゴール 1 結果か。直後に `expect` があるか。値は `params` か。画面の言葉か | 06 |
-| キャッシュ | `act` の後の確認がロケータの `expect` か（値の `expect` では記録されない） | 07 |
+| ロケータ | `getByRole(role, name)` が第一選択か。リストやカード内にスコープし、`getByText` でのボタン指定や `.first()`・`testId` の乱用をしていないか | 02 |
+| 待ち方と AAA | `sleep` が無いか。途中の待機に `expect` を挟まず `locator.waitFor()` / `browser.waitForURL()` を使い、`expect`・`agent.assert` はテスト末尾にまとめているか。待たない `count()` / `isVisible()` で条件分岐や `test.skip` をしていないか | 02, 03, 05, 08 |
+| 構造と分離 | 1 ファイル 1 トップレベル `describe`、1 テスト 1 振る舞いか。共通の準備は `beforeEach` かフィクスチャか。共有データの後始末はテスト末尾ではなく `test.extend` の `try`/`finally` か。ターゲット絞り込みに廃止済みの `requires` ではなく `platforms` を使っているか | 04, 10 |
+| リスト操作・拒否・永続化 | 削除・編集・完了は 2 件以上用意して表示上の 2 番目を操作し、1 番目が不変と確認しているか。拒否テストはエラー文言だけでなく保護された状態（URL や未変更データ）も確認しているか。永続化する変更はリロード後も確認しているか | 02, 11 |
+| ゴールとパラメータ | `act` は 1 テスト 1 ゴールか。値は `{placeholder}` + `params` か（毎回変わる値は `unique()` で包み、元文字列を保持してアサートしているか）。画面の言葉を使っているか | 06, 07 |
+| キャッシュ | `act` の後にリプレイ記録を確定させる確認（末尾のロケータ / ブラウザの `expect`、`agent.assert`、途中の `locator.waitFor()` / `browser.waitForURL()`、`agent.waitFor`）があるか（素の値の `expect`・`expect.poll`・`agent.extract` だけでは記録されない） | 07 |
 | 認証 | 状態を読むだけなら保存セッション（`session: 'alice'`）か。ほかのテストと同じ状態を取り合うなら `sid` を分けているか（第 09 章の方法 1 か 2）。パスワードを文字列で書いていないか | 09 |
 | API 呼び出し | 生 `fetch` ではなく組み込みの `request` フィクスチャと `expect(res).toBeOK()` を使っているか | 10 |
-| タグ | モデルを使うなら `tags: ['agent']` が付いているか | 06, 12 |
+| import とタグ | `browser` を使わないファイルは `e2e`、`browser` を使うファイルだけ `@e2e-dev/web` から import しているか。モデルを使うテストに `tags: ['agent']` が付いているか | 02, 06, 12 |
 | 判定の分担 | 「無いこと」を `agent.assert` に聞いていないか。厳密に書けることを `assert` に任せていないか | 06 |
 
 直すべき点があれば、直してから「なぜそう直すか」をエージェントに伝えてください。skill に書かれていないプロジェクト固有のルールは、`AGENTS.md`（または `CLAUDE.md`）に書き足します。

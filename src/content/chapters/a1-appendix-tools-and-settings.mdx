@@ -124,16 +124,16 @@ export default defineConfig({
 テストは `agent: 'tooled'` でこの agent を選び、`params` で cookie の値を渡します。`tests/a1-appendix-tools-and-settings/tools.e2e.ts` を作ります。
 
 ```ts title="tests/a1-appendix-tools-and-settings/tools.e2e.ts"
-import { test } from '@e2e-dev/web';
+import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test(
-  'the agent seeds todos through a project tool',
-  { tags: ['agent'], agent: 'tooled' },
-  async ({ app, screen, browser, agent }) => {
+describe('project tools', { tags: ['agent'], agent: 'tooled' }, () => {
+  test('the agent seeds todos through a project tool', async ({ app, screen, browser, agent }) => {
+    const status = screen.getByRole('status');
+
     await app.open('/todos');
     // sid cookie はページが最初に API を呼んだ後に付く。status が出るまで待ってから読む（第 11 章と同じ）。
-    await expect(screen.getByRole('status')).toHaveText('0 remaining');
+    await status.filter({ hasText: /^0 remaining$/ }).waitFor();
     const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
     if (!sid) throw new Error('sid cookie is missing');
 
@@ -144,10 +144,11 @@ test(
 
     // ツールは API に書いただけなので、画面は開き直して確かめる。
     await app.open('/todos');
+
     await expect(screen.getByRole('list', 'Todos').getByRole('listitem')).toHaveCount(3);
-    await expect(screen.getByRole('status')).toHaveText('3 remaining');
-  },
-);
+    await expect(status).toHaveText('3 remaining');
+  });
+});
 ```
 
 ```bash
@@ -155,7 +156,7 @@ npx e2e run tests/a1-appendix-tools-and-settings
 ```
 
 ```text
-   ✓ the agent seeds todos through a project tool [tooled] > agent.act "Using the seed_todos tool, …" 6.35s · 3 model calls
+   ✓ project tools > the agent seeds todos through a project tool [tooled] > agent.act "Using the seed_todos tool, …" 6.35s · 3 model calls
  ✓ |web| tests/a1-appendix-tools-and-settings/tools.e2e.ts (1 test) 8.21s ai 15.6k tokens
          AI  15.6k tokens · 3 model calls · chatgpt.responses/gpt-6-luna
       Cache  1 missed · 1 not saved
@@ -165,7 +166,7 @@ npx e2e run tests/a1-appendix-tools-and-settings
 
 - `[tooled]` がテスト名に付きます。`agent:` で選んだ agent の名前です。
 - 画面を 1 件ずつ入力すると 10 回前後のモデル呼び出しになる作業が、**3 回**で終わりました。ツール 1 回、確認 1 回、完了の判断 1 回です。
-- もう一度走らせても `Cache 1 missed · 1 not saved` のままです。`mutates: true` のツールはキャッシュに記録できないので、このステップは**毎回ライブ**です。ツールで準備する部分は短く保ち、画面の操作は別の `act` に分けると、そちらはリプレイできます。
+- もう一度走らせても `Cache 1 missed · 1 not saved` のままです。この例で `1 not saved` になるのは、指示どおり画面もルートも変化しないためです（`no-change`）。画面操作と組み合わせたステップでも、`mutates: true` のツール呼び出しはトレース内に `gap` として記録されリプレイできないため、その地点からは**毎回ライブ**実行になります。ツールで準備する部分は短く保ち、画面の操作は別の `act` に分けると、画面操作のステップはリプレイできます。
 - ツール名には予約名（文法の動詞 `tap`・`screenshot` など、および `complete_step`、`locate`、`test_lines`、`run_code`、`start_recording`、`stop_recording`、`report_finding`）は使えません（`INVALID_CONFIG`）。
 - ツールの中では `getToolContext(executionOptions)` で画面観察（`observe()`）、証拠スクショ添付（`attachScreenshot()`）、Web 要素の計算済み CSS プロパティ読み取り（`context.read({ id }, { style: ['color', 'opacity'] })`）が使えます。このうち `observe()` と `read()` は読むだけのツール（`mutates: false`）専用で、`mutates: true` のツールから呼ぶと `POLICY_DENIED` になります。`attachScreenshot()` はどちらのツールからでも呼べます。
 - `params` に渡した値は、指示と一緒にモデルへのプロンプトに入ります。ここでは `sid`（HttpOnly cookie の値）をそのまま渡していますが、練習アプリのセッションなので許容しています。実務では、セッションを特定する値をモデルに渡さないようにしてください。ツールの入力には、操作に必要なデータだけを渡すのが安全です。
@@ -198,7 +199,7 @@ agents: {
 | --- | --- |
 | `navigate` が無い | URL はテストコード側（`app.open`）。画面内の移動はリンクの `tap` |
 | `minProbability` / `minConfidence` | 既定は無効。弱い判断を止めるしきい値。自分のテストで精度を測ってから設定する |
-| 3 回続けて失敗するか、何も変わらない | `AUTOMATION_UNSUPPORTED` でステップが止まる |
+| 3 回続けて失敗するか、何も変わらない | ステップが `blocked` として止まる |
 | `maxModelCalls` | 判断の 1 問 1 問も、文字入力のテキストモデル呼び出しも回数に数えられる |
 
 同じパッケージの `decisionFilter()` は、PR の変更に関係するテストだけを選ぶフィルタです（第 12 章の 8 で触れました）。
@@ -298,7 +299,7 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 | トピック / パッケージ | 公式ドキュメント | いつ読むか |
 | --- | --- | --- |
 | **`@e2e-dev/core`** | [Core ガイド](https://e2e.com/docs/core) / [Reference](https://e2e.com/docs/reference/core) | テスト内で 2 つ目のセッションを開く方法やランナーなしの単体自動化スクリプトは[第 16 章](/chapters/16-core-and-multi-session/)で扱う。`mobile()` / `desktop()` / `electron()` エンジンでの単体操作や全オプションを調べたいとき |
-| **`@e2e-dev/desktop`** | [Desktop ガイド](https://e2e.com/docs/desktop) | macOS ネイティブデスクトップアプリを OS アクセシビリティツリー経由でテストしたいとき（プロトタイプ・macOS 専用） |
+| **`@e2e-dev/desktop`** | [Desktop ガイド](https://e2e.com/docs/desktop) | macOS ネイティブデスクトップアプリを OS アクセシビリティツリー経由でテストしたいとき（実験的な機能・macOS 専用） |
 | **`@e2e-dev/electron`** | [Electron ガイド](https://e2e.com/docs/electron) / [Reference](https://e2e.com/docs/reference/electron) | Electron アプリをテストしたいとき。`screen`・`expect`・`agent` はほかのプラットフォームと同じで、複数のウィンドウ、メインプロセスでのコード実行、ダイアログ、ダウンロードは `electron` フィクスチャで扱う。実験的な機能なので、`@e2e-dev/electron` の版を完全一致（`^` なし）で固定する |
 | **Next.js 連携** | [Next.js ガイド](https://e2e.com/docs/frameworks/nextjs) | `next dev` / `next start` の自動切替、`allowedDevOrigins`、App Router の `role="alert"` 対策を知りたいとき |
 | **Self-healing** | [Self-healing ガイド](https://e2e.com/docs/self-healing) | UI 変更時にリプレイからライブエージェントへハンドオフし、記録を自動修復する詳細を知りたいとき |
@@ -312,7 +313,7 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 
 ## 参考ドキュメント
 
-- [Project tools](https://e2e.com/docs/tools)（公式ドキュメント）: 全部。`context.read` による計算済みスタイル読み取りも確認してください。
+- [Project tools](https://e2e.com/docs/tools)（公式ドキュメント）: 全部（`context.read` による計算済みスタイル読み取りを含む）。
 - [Environment リファレンス](https://e2e.com/docs/reference/environment): 「Credentials and secrets」「Run mode」「What app processes inherit」。
 - [Telemetry](https://e2e.com/docs/telemetry): 「Opt out」「What is never sent」。
 - [Decision models](https://e2e.com/docs/decision-models): 冒頭と「Limits」。

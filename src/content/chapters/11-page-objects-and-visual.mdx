@@ -92,7 +92,6 @@ export class TodosPage {
 
 ```ts title="tests/11-page-objects-and-visual/fixtures.ts"
 import { test as base } from '@e2e-dev/web';
-import { expect } from 'e2e';
 import { TodosPage } from './pages/todos-page';
 
 export const test = base.extend<{
@@ -112,7 +111,9 @@ export const test = base.extend<{
           headers: cookie ? { cookie } : {},
           json: { title },
         });
-        expect(response).toBeOK();
+        if (response.status < 200 || response.status >= 300) {
+          throw new Error(`POST /api/todos failed with ${response.status}`);
+        }
       }
     });
   },
@@ -129,16 +130,35 @@ export const test = base.extend<{
 import { expect } from 'e2e';
 import { test } from './fixtures';
 
-test('seeds data through the API, checks through the UI', async ({ app, seedTodos, todosPage }) => {
-  await app.open('/todos');
-  await expect(todosPage.remaining).toBeVisible(); // 画面が描画される = セッション cookie が発行済み
-  await seedTodos(['one', 'two', 'three']);        // 画面を触らずに 3 件作る
-  await app.open('/todos');                        // 開き直して表示を確かめる
-  await expect(todosPage.items).toHaveCount(3);
-  await expect(todosPage.remaining).toHaveText('3 remaining');
-  await todosPage.remove('two');
-  await expect(todosPage.items).toHaveCount(2);
-  await expect(todosPage.item('two')).toHaveCount(0);
+test.describe('seeded todos', () => {
+  test('displays todos seeded through the API', async ({ app, seedTodos, todosPage }) => {
+    await app.open('/todos');
+    await todosPage.remaining.waitFor(); // 画面が描画される = セッション cookie が発行済み
+    await seedTodos(['one', 'two', 'three']); // 画面を触らずに 3 件作る
+
+    await app.open('/todos'); // 開き直して表示を確かめる
+
+    await expect(todosPage.items).toHaveCount(3);
+    await expect(todosPage.remaining).toHaveText('3 remaining');
+  });
+
+  test('deletes the second seeded todo and leaves the first unchanged', async ({ app, seedTodos, todosPage }) => {
+    const firstCheckbox = todosPage.item('one').getByRole('checkbox');
+
+    await app.open('/todos');
+    await todosPage.remaining.waitFor();
+    await seedTodos(['one', 'two', 'three']);
+    await app.open('/todos');
+    await todosPage.item('three').waitFor();
+
+    await todosPage.remove('two');
+
+    await expect(todosPage.items).toHaveCount(2);
+    await expect(todosPage.item('two')).toHaveCount(0);
+    await expect(firstCheckbox).toBeVisible();
+    await expect(firstCheckbox).not.toBeChecked();
+    await expect(todosPage.remaining).toHaveText('2 remaining');
+  });
 });
 ```
 
@@ -158,11 +178,15 @@ npx e2e run tests/11-page-objects-and-visual/seeded-todos.e2e.ts
 import { expect } from 'e2e';
 import { test } from './fixtures';
 
-test('adds a named todo', { tags: ['agent'] }, async ({ app, todosPage, agent }) => {
-  await app.open('/todos');
-  const title = 'Buy milk';
-  await todosPage.addWithAgent(agent, title);
-  await expect(todosPage.list.getByRole('checkbox', title)).toBeVisible();
+test.describe('todos with agent', { tags: ['agent'] }, () => {
+  test('adds a named todo', async ({ app, todosPage, agent }) => {
+    const title = 'Buy milk';
+
+    await app.open('/todos');
+    await todosPage.addWithAgent(agent, title);
+
+    await expect(todosPage.list.getByRole('checkbox', title)).toBeVisible();
+  });
 });
 ```
 
@@ -174,22 +198,50 @@ npx e2e run tests/11-page-objects-and-visual/todos-agent.e2e.ts --tag agent
 
 #### ロケータを使う場合
 
-`add` で Add ボタンを押して Todo を 2 件登録します。続けて「Buy milk」を完了にし、残件数と完了リストの表示を確かめます。
+追加・完了・絞り込みをそれぞれ独立したテストに分けます。完了テストでは 2 件目の「Walk the dog」を完了にし、1 件目の「Buy milk」が未完了のまま残ることも確かめます。
 
 ```ts title="tests/11-page-objects-and-visual/todos-page.e2e.ts"
 import { expect } from 'e2e';
 import { test } from './fixtures';
 
-test('adds and completes through the page object', async ({ app, todosPage }) => {
-  await app.open('/todos');
-  await todosPage.add('Buy milk');
-  await todosPage.add('Walk the dog');
-  await expect(todosPage.items).toHaveCount(2);
-  await todosPage.complete('Buy milk');
-  await expect(todosPage.remaining).toHaveText('1 remaining');
-  await todosPage.filter('Completed');
-  await expect(todosPage.items).toHaveCount(1);
-  await expect(todosPage.item('Buy milk').getByRole('checkbox')).toBeChecked();
+test.describe('todos page object', () => {
+  test('adds todos through the page object', async ({ app, todosPage }) => {
+    await app.open('/todos');
+    await todosPage.add('Buy milk');
+    await todosPage.add('Walk the dog');
+
+    await expect(todosPage.items).toHaveCount(2);
+    await expect(todosPage.remaining).toHaveText('2 remaining');
+  });
+
+  test('completes the second todo and leaves the first unchecked', async ({ app, todosPage }) => {
+    const firstCheckbox = todosPage.item('Buy milk').getByRole('checkbox');
+    const secondCheckbox = todosPage.item('Walk the dog').getByRole('checkbox');
+
+    await app.open('/todos');
+    await todosPage.add('Buy milk');
+    await todosPage.add('Walk the dog');
+    await todosPage.item('Walk the dog').waitFor();
+
+    await todosPage.complete('Walk the dog');
+
+    await expect(secondCheckbox).toBeChecked();
+    await expect(firstCheckbox).not.toBeChecked();
+    await expect(todosPage.remaining).toHaveText('1 remaining');
+  });
+
+  test('filters completed todos', async ({ app, todosPage }) => {
+    await app.open('/todos');
+    await todosPage.add('Buy milk');
+    await todosPage.add('Walk the dog');
+    await todosPage.complete('Walk the dog');
+    await todosPage.remaining.filter({ hasText: /^1 remaining$/ }).waitFor();
+
+    await todosPage.filter('Completed');
+
+    await expect(todosPage.items).toHaveCount(1);
+    await expect(todosPage.item('Walk the dog').getByRole('checkbox')).toBeChecked();
+  });
 });
 ```
 
@@ -197,26 +249,27 @@ test('adds and completes through the page object', async ({ app, todosPage }) =>
 npx e2e run tests/11-page-objects-and-visual/todos-page.e2e.ts
 ```
 
-操作手順はページオブジェクトにまとめ、確かめたい画面の状態はテスト側の `expect` に書きます。たとえば `complete('Buy milk')` がチェックボックスを操作し、テストは `remaining` の表示が `1 remaining` になったことを確かめます。
+操作手順はページオブジェクトにまとめ、確かめたい画面の状態はテスト側の `expect` に書きます。たとえば `complete('Walk the dog')` がチェックボックスを操作し、テストは 2 件目が完了したこと、1 件目が未完了のままであること、`remaining` の表示が `1 remaining` になったことを確かめます。
 
 ### 4. 見た目を比べる: `toHaveScreenshot`
 
 `tests/11-page-objects-and-visual/visual.e2e.ts` を作ります。
 
 ```ts title="tests/11-page-objects-and-visual/visual.e2e.ts"
-import { describe, test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+import { describe, expect, test } from 'e2e';
 
 // 基準画像は OS とターゲットごとに別ファイル。CI（Linux）では除外するので visual タグを付ける。
 describe('visual comparison', { tags: ['visual'] }, () => {
   test('the home page looks the same as last time', async ({ app, screen }) => {
     await app.open('/');
-    await expect(screen.getByRole('heading', 'Testing Sandbox')).toBeVisible();
+    await screen.getByRole('heading', 'Testing Sandbox').waitFor();
+
     await expect(screen).toHaveScreenshot('home.png');
   });
 
   test('the navigation looks the same as last time', async ({ app, screen }) => {
     await app.open('/');
+
     await expect(screen.getByRole('navigation', 'Main')).toHaveScreenshot('navigation.png');
   });
 });
@@ -318,7 +371,7 @@ npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --tag agent
 Username と Password を入力して Sign in ボタンを押したときの、フォームの応答を確かめます。
 
 1. `LoginPage` に `username`、`password`、`submit`、`error` のロケータを用意します。`signIn(username, password)` は両方の欄に入力してフォームを送信します。パスワードの型は `string | Secret` です。
-2. 誤ったパスワードで送信したときは、テスト側の `expect` でエラーが `Invalid username or password` になることを確かめます。正しい認証情報で送信したときは、URL が `/todos` になり、画面に `Signed in as alice` と表示されたことを確かめます。
+2. 誤ったパスワードで送信したときは、テスト側の `expect` でエラーが `Invalid username or password` になり、URL が `/login` のまま留まることを確かめます。正しい認証情報で送信したときは、URL が `/todos` になり、画面に `Signed in as alice` と表示されたことを確かめます。
 
 ```bash
 npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --exclude-tag agent
@@ -331,7 +384,7 @@ npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --exclude-tag age
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
 | ページオブジェクトのファイルがテストとして拾われる | ファイル名が `.e2e.ts` で終わっている | `.ts` にする |
-| `browser.cookies('/api/todos')` が空 | `app.open` 直後で、アプリがまだ cookie を発行していない | 画面の描画を `expect` で待ってから読む |
+| `browser.cookies('/api/todos')` が空 | `app.open` 直後で、アプリがまだ cookie を発行していない | 画面の描画を `locator.waitFor()` で待ってから読む |
 | `toHaveScreenshot` が 1 回目に失敗 | 仕様。基準画像が無い | 画像を確認してコミットし、もう一度実行 |
 | 同じ実行の中で 2 回目の比較も失敗 | 同じ実行で書いた基準とは比べない | 次の実行で比べる |
 | 毎回わずかに違う | 動く部分がある | `mask` か `maxDiffPixelRatio` を使う |

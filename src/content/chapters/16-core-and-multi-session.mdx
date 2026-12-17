@@ -82,71 +82,107 @@ Testing Sandbox の `/practice/collab`（サイドバーの **Shared room**）�
 
 ```ts title="tests/16-core-and-multi-session/shared-room.e2e.ts"
 import { launch } from '@e2e-dev/core';
-import { test } from '@e2e-dev/web';
 import { web } from '@e2e-dev/web/engine';
-import { expect } from 'e2e';
+import type { App, Screen } from 'e2e';
+import { describe, expect, test } from 'e2e';
 
-test('exchanges messages and completes approval across two independent sessions', async ({ app, screen }) => {
+async function openAndJoinRoom(app: App, screen: Screen, displayName: string) {
   await app.open('/practice/collab');
-  await expect(screen.getByRole('heading', 'Shared room', { level: 1 })).toBeVisible();
-
   const setup = screen.getByRole('region', 'Room setup');
   await setup.getByRole('button', 'Generate room').tap();
   const roomId = await setup.getByRole('textbox', 'Room ID').inputValue();
-  expect(roomId).toMatch(/^[A-Za-z0-9_-]{4,64}$/);
+  if (!/^[A-Za-z0-9_-]{4,64}$/.test(roomId)) {
+    throw new Error(`Unexpected Room ID: ${roomId}`);
+  }
 
-  await setup.getByRole('textbox', 'Display name').fill('Alice');
+  await setup.getByRole('textbox', 'Display name').fill(displayName);
   await setup.getByRole('button', 'Join room').tap();
+  const approval = screen.getByRole('region', 'Approval handoff');
+  const chat = screen.getByRole('region', 'Room chat');
+  await approval.getByRole('status', 'Approval status').filter({ hasText: /^No request yet$/ }).waitFor();
 
-  const aliceApproval = screen.getByRole('region', 'Approval handoff');
-  const aliceChat = screen.getByRole('region', 'Room chat');
-  await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('No request yet');
+  return { roomId, setup, approval, chat };
+}
 
-  // Node.js 22.22.3 以上と 24.8 以上の両方でそのまま動くよう try / finally で後始末する
-  const host = await launch(web(), { app: { url: app.baseUrl } });
-  try {
-    const peer = await host.newSession();
-    await peer.app.open(`/practice/collab?room=${encodeURIComponent(roomId)}`);
+describe('shared room across two sessions', () => {
+  test('syncs chat messages between two independent sessions', async ({ app, screen }) => {
+    const { roomId, chat: aliceChat } = await openAndJoinRoom(app, screen, 'Alice');
 
-    const peerSetup = peer.screen.getByRole('region', 'Room setup');
-    await expect(peerSetup.getByRole('textbox', 'Room ID')).toHaveValue(roomId);
-    await peerSetup.getByRole('textbox', 'Display name').fill('Bob');
-    await peerSetup.getByRole('button', 'Join room').tap();
+    // Node.js 22.22.3 以上と 24.8 以上の両方でそのまま動くよう try / finally で後始末する
+    const host = await launch(web(), { app: { url: app.baseUrl } });
+    try {
+      const peer = await host.newSession();
+      await peer.app.open(`/practice/collab?room=${encodeURIComponent(roomId)}`);
 
-    const peerApproval = peer.screen.getByRole('region', 'Approval handoff');
-    const peerChat = peer.screen.getByRole('region', 'Room chat');
-    await expect(peerApproval.getByRole('status', 'Approval status')).toHaveText('No request yet');
+      const peerSetup = peer.screen.getByRole('region', 'Room setup');
+      await peerSetup.getByRole('textbox', 'Display name').fill('Bob');
+      await peerSetup.getByRole('button', 'Join room').tap();
+      const peerChat = peer.screen.getByRole('region', 'Room chat');
+      const peerMessages = peerChat.getByRole('list', 'Messages').getByRole('listitem');
+      await peer.screen
+        .getByRole('region', 'Approval handoff')
+        .getByRole('status', 'Approval status')
+        .filter({ hasText: /^No request yet$/ })
+        .waitFor();
 
-    await aliceChat.getByRole('textbox', 'Message').fill('Hello from Alice');
-    await aliceChat.getByRole('button', 'Send message').tap();
-    await expect(aliceChat.getByRole('textbox', 'Message')).toHaveValue('');
-    await expect(peerChat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText([
-      'Alice: Hello from Alice',
-    ]);
+      await aliceChat.getByRole('textbox', 'Message').fill('Hello from Alice');
+      await aliceChat.getByRole('button', 'Send message').tap();
+      await peerMessages.filter({ hasText: 'Alice: Hello from Alice' }).waitFor();
 
-    await peerChat.getByRole('textbox', 'Message').fill('Ready to review');
-    await peerChat.getByRole('button', 'Send message').tap();
-    await expect(aliceChat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText([
-      'Alice: Hello from Alice',
-      'Bob: Ready to review',
-    ]);
+      await peerChat.getByRole('textbox', 'Message').fill('Ready to review');
+      await peerChat.getByRole('button', 'Send message').tap();
 
-    await aliceApproval.getByRole('button', 'Request approval').tap();
-    await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Alice');
-    await expect(peerApproval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Alice');
+      const expectedMessages = ['Alice: Hello from Alice', 'Bob: Ready to review'];
+      await expect(aliceChat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText(expectedMessages);
+      await expect(peerMessages).toHaveText(expectedMessages);
+    } finally {
+      await host.close();
+    }
+  });
+
+  test('rejects self-approval even when the display name changes', async ({ app, screen }) => {
+    const { setup, approval } = await openAndJoinRoom(app, screen, 'Alice');
+    const approvalStatus = approval.getByRole('status', 'Approval status');
+
+    await approval.getByRole('button', 'Request approval').tap();
+    await approvalStatus.filter({ hasText: /^Pending approval from Alice$/ }).waitFor();
 
     // 同じセッション内で表示名を変えて承認を押しても、サーバー側の sid 判定で拒否される
     await setup.getByRole('textbox', 'Display name').fill('Bob');
-    await aliceApproval.getByRole('button', 'Approve request').tap();
-    await expect(screen.getByRole('alert')).toHaveText('Approver must be a different session');
-    await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Alice');
+    await approval.getByRole('button', 'Approve request').tap();
 
-    await peerApproval.getByRole('button', 'Approve request').tap();
-    await expect(peerApproval.getByRole('status', 'Approval status')).toHaveText('Approved by Bob');
-    await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('Approved by Bob');
-  } finally {
-    await host.close();
-  }
+    await expect(screen.getByRole('alert')).toHaveText('Approver must be a different session');
+    await expect(approvalStatus).toHaveText('Pending approval from Alice');
+  });
+
+  test('completes approval from a second independent session', async ({ app, screen }) => {
+    const { roomId, approval: aliceApproval } = await openAndJoinRoom(app, screen, 'Alice');
+    const aliceStatus = aliceApproval.getByRole('status', 'Approval status');
+
+    await aliceApproval.getByRole('button', 'Request approval').tap();
+    await aliceStatus.filter({ hasText: /^Pending approval from Alice$/ }).waitFor();
+
+    const host = await launch(web(), { app: { url: app.baseUrl } });
+    try {
+      const peer = await host.newSession();
+      await peer.app.open(`/practice/collab?room=${encodeURIComponent(roomId)}`);
+
+      const peerSetup = peer.screen.getByRole('region', 'Room setup');
+      await peerSetup.getByRole('textbox', 'Display name').fill('Bob');
+      await peerSetup.getByRole('button', 'Join room').tap();
+
+      const peerApproval = peer.screen.getByRole('region', 'Approval handoff');
+      const peerStatus = peerApproval.getByRole('status', 'Approval status');
+      await peerStatus.filter({ hasText: /^Pending approval from Alice$/ }).waitFor();
+
+      await peerApproval.getByRole('button', 'Approve request').tap();
+
+      await expect(peerStatus).toHaveText('Approved by Bob');
+      await expect(aliceStatus).toHaveText('Approved by Bob');
+    } finally {
+      await host.close();
+    }
+  });
 });
 ```
 
@@ -160,11 +196,13 @@ npx e2e run tests/16-core-and-multi-session
  RUN  e2e v0.26.1 /path/to/my-e2e-hands-on
       run 01a2... · targets: web
 
- ✓ |web| tests/16-core-and-multi-session/shared-room.e2e.ts (1 test) 4.12s
-   ✓ exchanges messages and completes approval across two independent sessions 4.12s
+ ✓ |web| tests/16-core-and-multi-session/shared-room.e2e.ts (3 tests) 9.11s
+   ✓ shared room across two sessions > syncs chat messages between two independent sessions 4.79s
+   ✓ shared room across two sessions > rejects self-approval even when the display name changes 1.25s
+   ✓ shared room across two sessions > completes approval from a second independent session 3.07s
 
  Test Files  1 passed (1)
-      Tests  1 passed (1)
+      Tests  3 passed (3)
 ```
 
 **観察ポイント**
@@ -181,28 +219,30 @@ npx e2e run tests/16-core-and-multi-session
 テスト内で `launch()` と `host.newSession()` を使って開いた第 2 セッションの操作は、テスト自身のステップ記録へ自動で統合されます。`trace.md` を開いて `launch-1` を確かめます。
 
 ```bash title="ターミナル"
-cat .e2e/results/shared-room-exchanges-messages-and-completes-*/trace.md
+cat "$(grep -l 'syncs chat messages' .e2e/results/shared-room-*/trace.md)"
 ```
 
 ```markdown title="trace.md（抜粋）"
 ## Steps
 
-1. ✓ `app.open` `/practice/collab` (375ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:7`
+1. ✓ `app.open` `/practice/collab` (334ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:7`
 ...
-7. ✓ launch-1 › `app.open` `/practice/collab?room=room-9e1a78e7` (289ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:26`
-8. ✓ launch-1 › `expect.toHaveValue` `getByRole("region", name: "Room setup") >> getByRole("textbox", name: "Room ID")` (617ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:29`
-9. ✓ launch-1 › `locator.fill` `getByRole("region", name: "Room setup") >> getByRole("textbox", name: "Display name")` (42ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:30`
-10. ✓ launch-1 › `locator.tap` `getByRole("region", name: "Room setup") >> getByRole("button", name: "Join room")` (49ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:31`
+6. ✓ launch-1 › `app.open` `/practice/collab?room=room-f5f88a22` (270ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:32`
+7. ✓ launch-1 › `locator.fill` `getByRole("region", name: "Room setup") >> getByRole("textbox", name: "Display name")` (344ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:35`
+8. ✓ launch-1 › `locator.tap` `getByRole("region", name: "Room setup") >> getByRole("button", name: "Join room")` (52ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:36`
+9. ✓ launch-1 › `locator.waitFor` `getByRole("region", name: "Approval handoff") >> getByRole("status", name: "Approval status").filter({ hasText: /^No request yet$/ }) → visible` (57ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:43`
+...
+16. ✓ launch-1 › `expect.toHaveText` `getByRole("region", name: "Room chat") >> getByRole("list", name: "Messages") >> getByRole("listitem")` (5ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:54`
 ```
 
-実際の `trace.md` では所要時間とファイル名の区切りが `-` ではなく長いダッシュで出力されます。第 2 セッションの操作だけでなく、`peer.screen` に対する `expect`（ステップ 8）も `launch-1` にまとまります。`.e2e/report.json` 側でも、第 2 セッションの各ステップに `actor: "launch-1"` が入っていることを確かめられます。
+実際の `trace.md` では所要時間とファイル名の区切りが `-` ではなく長いダッシュで出力されます。第 2 セッションの操作だけでなく、`peer.screen` に対する `waitFor`（ステップ 9）や `expect`（ステップ 16）も `launch-1` にまとまります。`.e2e/report.json` 側でも、第 2 セッションの各ステップに `actor: "launch-1"` が入っていることを確かめられます。
 
 ```bash title="ターミナル"
 node -e "const r = require('./.e2e/report.json').run; const target = r.results.find((t) => t.selected && t.file.endsWith('shared-room.e2e.ts')); const steps = (target?.attempts[0]?.steps ?? []).filter((s) => s.actor); console.log(steps.length, steps.slice(0, 3).map((s) => [s.actor, s.api]))"
 ```
 
 ```text title="期待される出力"
-11 [ [ 'launch-1', 'app.open' ], [ 'launch-1', 'expect.toHaveValue' ], [ 'launch-1', 'locator.fill' ] ]
+8 [ [ 'launch-1', 'app.open' ], [ 'launch-1', 'locator.fill' ], [ 'launch-1', 'locator.tap' ] ]
 ```
 
 テスト内で開いたセッションについて、レポートと後始末は次のように扱われます。
