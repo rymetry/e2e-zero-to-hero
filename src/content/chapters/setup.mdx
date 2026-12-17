@@ -7,14 +7,14 @@ summary: "Node.js と e2e の学習プロジェクトを用意し、Testing Sand
 modelRequirement: "none"
 estimatedMinutes: 10
 prerequisites:
-  - "Node.js 24.8 以上（または 22.22.3 以上）"
+  - "Node.js 24.8 以上（または Node.js 22 系の 22.22.3 以上）"
 ---
 
 このハンズオンでは、既存リポジトリを clone する代わりに、自分の作業ディレクトリ `my-e2e-hands-on/` を 3 ステップで構築して進めます。ステップ 3 で書くテストコードの意味は後続の章で順に解説するため、この時点でコードの内容が分からなくても問題ありません。`1 passed` が出れば準備完了です。
 
 ## ステップ 1: 動作要件の確認とプロジェクト初期化
 
-`e2e` は **Node.js 24.8 以上**（または **22.22.3 以上**）で動作します。Web テストのみを実行する場合は **Bun 1.4.3 以上** も利用できます。
+`e2e` は **Node.js 24.8 以上**（または **Node.js 22 系の 22.22.3 以上**。23 系は非対応）で動作します。Web テストのみを実行する場合は **Bun 1.4.3 以上** も利用できます。
 
 空のディレクトリ `my-e2e-hands-on/` を作成し、初期化ウィザードを実行します。第 05 章までは AI モデルを使わないため、モデル設定の質問では **Skip for now** を選んでください（Next.js プロジェクト内では自動でフレームワーク設定も検出されます）。
 
@@ -127,13 +127,13 @@ APP_DIR=../testing-sandbox npx e2e run tests/smoke.e2e.ts
 
 ## 第 06 章以降で使う AI モデル認証（この時点では設定不要）
 
-第 06 章（AI Agent ステップ）に進むタイミングで、サブスクリプションログインまたは `AI_GATEWAY_API_KEY` のどちらかを設定し、`e2e.config.ts` の `agents.default.model` にモデルを書きます（無いと `MODEL_UNAVAILABLE` になります）。Claude Code や Codex を使うなら、代わりに `@e2e-dev/acp` の `claudeCode()` / `codex()` を `agents.default.executor` に設定します。この場合は `model` が無くても、第 06 章の agent ステップと第 13 章の `e2e explore` がそのコーディングエージェントで動きます。詳しくはどちらも第 06 章で扱います。第 05 章までの範囲では未設定のままで問題ありません。
+第 06 章（AI Agent ステップ）に進むタイミングで、サブスクリプションログインまたは API キー（Vercel AI Gateway の `AI_GATEWAY_API_KEY` や各プロバイダの環境変数）のどちらかを設定し、`e2e.config.ts` の `agents.default.model` にモデルを書きます（無いと `MODEL_UNAVAILABLE` になります）。Claude Code や Codex を使うなら、代わりに `@e2e-dev/acp` の `claudeCode()` / `codex()` を `agents.default.executor` に設定します。この場合は `model` が無くても、第 06 章の agent ステップと第 13 章の `e2e explore` がそのコーディングエージェントで動きます。詳しくはどちらも第 06 章で扱います。第 05 章までの範囲では未設定のままで問題ありません。
 
 ```bash title="第 06 章以降での認証設定"
 # 方法 1: サブスクリプション認証（openai / github-copilot / opencode-console / spacexsi）
 npx e2e login openai
 
-# 方法 2: API キー設定（Anthropic / Google / AI Gateway 等）
+# 方法 2: API キー設定（Vercel AI Gateway の例。OpenAI / Anthropic / Google を直接使う場合は各プロバイダの環境変数を設定）
 export AI_GATEWAY_API_KEY="your-api-key"
 ```
 

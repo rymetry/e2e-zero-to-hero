@@ -74,7 +74,7 @@ test.setup('sign in as alice', { sessions: ['alice'] }, async ({ app, screen, se
 **観察ポイント**
 
 - `test.setup` は `test` の特別な形で、`sessions: ['alice']` で「`alice` という名前のセッションを保存する」と宣言し、本体で `session.save('alice')` を必ず 1 回呼びます。宣言と保存が食い違うと `SESSION_CONTRACT` で失敗します。
-- `credentials.user('alice')` が返す `password` は文字列ではなく **`Secret`** です。`.value` のような取り出し口はありません。渡せる先は `fill(...)`、第 06 章のエージェントステップ（`agent.act` や `agent.assert` など）の `params`、それを宣言したエンジンオプション（第 5 節）の 3 つだけです。
+- `credentials.user('alice')` が返す `password` は文字列ではなく **`Secret`** です。`.value` のような取り出し口はありません。渡せる先は `fill(...)` と、第 06 章のエージェントステップ（`agent.act` や `agent.assert` など）の `params` の 2 つだけです（エンジンオプションに渡したい値は `credentials` ではなく第 5 節の `secrets.get()` を使います）。
 - `session.save()` は「サインインできたか」を検査しません。保存の前に URL やヘッダーの文字で必ず確認してください。失敗したまま保存すると、依存する全テストが分かりにくい形で失敗します。
 
 ### 3. セッションを使う
@@ -325,7 +325,7 @@ credential "alice" has no username; set username or E2E_USER_ALICE_USERNAME
 
 - サインインは `test.setup` で 1 回行い、`session.save` の前に成功を確認します。
 - 使う側には `{ session: '名前' }` を付けます。ブラウザの cookie / localStorage / IndexedDB が復元されるので、最初に `app.open` します。
-- `credentials.user(name).password` と `secrets.get(name)` はハンドルです。渡せるのは `fill`、エージェントステップの `params`、それを宣言したエンジンオプションの 3 つだけです。
+- `credentials.user(name).password` と `secrets.get(name)` はハンドルです。どちらも `fill` とエージェントステップの `params` に渡せ、エンジンオプションに宣言して渡せるのは `secrets.get(name)` だけです。
 - `credentials` の値を `undefined` にすると、`E2E_USER_<NAME>_USERNAME` と `E2E_USER_<NAME>_PASSWORD` から読みます。2 つとも設定します。
 - スクリーンショットで隠れるのはパスワード欄だけです。テスト専用の値を使い、秘密の入力は setup に閉じ込めます（保存セッションを共有できないテストは例外です）。
 

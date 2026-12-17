@@ -1,4 +1,4 @@
-// 第 16 章「自分でやってみる」の単体自動化スクリプト（Node.js 22.22.3 以上 / 24.8 以上共通）。
+// 第 16 章「自分でやってみる」の単体自動化スクリプト（Node.js 22 系の 22.22.3 以上 / 24.8 以上共通）。
 import assert from 'node:assert/strict';
 import { isE2EError, launch, type SessionState } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';

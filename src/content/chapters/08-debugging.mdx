@@ -198,7 +198,7 @@ SEED_DATA_MISSING: agent.act failed: The Todos page loaded and shows an empty li
 
 **直し方**: ゴールの前提を先に作ります。todo を追加してからマークするか、[第 11 章](/chapters/11-page-objects-and-visual/)の `seedTodos` のように API で用意します。5 番には実行できる解答例がありません。`fixed.e2e.ts` に入っているのは 1〜4 番と 6 番で、5 番は `read-the-failure.md` に直し方の方針だけを書いています。
 
-モデルが**間違った操作**をしたときの直し方は、第 06 章の「ゴールの書き方」の順です。1. ゴールを画面の言葉に直す、2. `context` / `agentContext` で語彙を足す、3. `system` で振る舞いを変える。`--ai-trace` を付けると `.e2e/ai-trace.json` にモデル呼び出しごとの入力と出力が残ります（入力は伏せ字処理済みで、画像はバイト数に置き換わります。リプレイしたステップはモデルを呼ばないので残りません）。大きいので `npx unbox-ai runs .e2e/ai-trace.json` で読みます。
+モデルが**間違った操作**をしたときは、[第 06 章 第 5 節](/chapters/06-agent-steps/)で扱った設定を次の順で見直します。1. ゴールを画面の言葉に直す、2. `context` / `agentContext` で語彙を足す、3. `system` で振る舞いを変える。`--ai-trace` を付けると `.e2e/ai-trace.json` にモデル呼び出しごとの入力と出力が残ります（入力は伏せ字処理済みで、画像はバイト数に置き換わります。リプレイしたステップはモデルを呼ばないので残りません）。大きいので `npx unbox-ai runs .e2e/ai-trace.json` で読みます。
 
 ### 6. テスト全体の制限時間を超える
 
@@ -256,6 +256,8 @@ expect.toBeVisible cancelled CANCELLED
 e2e では、テストを 1 ステップずつ止めながら画面やログを確認できます。
 
 #### `e2e run --step` で 1 ステップずつ進める
+
+以下の例は `tests/08-debugging/fixed.e2e.ts` に対して動かします。まだ作成していない場合は、先に章末の「自分でやってみる」または解答例の `fixed.e2e.ts` を用意してから試してください（存在しないまま実行すると `NO_TESTS` になります）。
 
 ```bash
 npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step --headed
@@ -344,7 +346,7 @@ e2e のエラーはすべてクラス（終了コードを決める）とコー�
 | `MODEL_REFUSED` | モデルがプロンプトを拒否した（`content-filter`） | test (1) |
 | `SEED_DATA_MISSING` | agent が前提データの不足を検知した | configuration (2) |
 | `CANCELLED` | 実行中の操作が打ち切られた（テストの制限時間切れで止まったステップ、MCP の `open_session` の中断、`@e2e-dev/core` の `AbortSignal` によるキャンセルなど） | test (1) / infrastructure (3) |
-| `NODE_UNSUPPORTED` | 対応外の Node.js / Bun バージョン、または Bun で `e2e/runner` API を呼んだ | infrastructure (3) |
+| `NODE_UNSUPPORTED` | 対応外の Node.js / Bun / Deno ランタイム、または Bun で `e2e/runner` API を呼んだ | infrastructure (3)（CLI 起動直後は終了コード 2） |
 
 代表的なコードの原因と対処はこのサイトの [エラーコード逆引き](/errors/)（`/errors/`）に、全コードの一覧は公式の [Errors リファレンス](https://e2e.com/docs/reference/errors) にまとまっています。
 
