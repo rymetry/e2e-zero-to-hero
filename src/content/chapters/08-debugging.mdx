@@ -395,7 +395,7 @@ npx e2e run --last-failed --action-timeout 5000
 1. **エラーコード**を読みます。意味と直し方は [エラーコード逆引き](/errors/) や公式の [Errors リファレンス](https://e2e.com/docs/reference/errors) で確認します。
 2. **`expected` / `observed`** を読みます。`observed` が「無い」なら部品、「違う値」なら期待かタイミングを疑います。
 3. **`❯ app N errors`** があれば `trace.md` の App log を見ます。アプリのエラーなら、テストより先にアプリを疑います。
-4. **`trace.md` の Steps** で、失敗の前の各ステップが画面をどう変えたかを追います。`screen: unchanged` は操作が効いていない印です。
+4. **`trace.md` の Steps** で、失敗の前の各ステップが画面をどう変えたかを追います。`screen: unchanged` は「前回の観測と比べて記録対象の画面差分が無かった」という意味で、パスワード入力のように値が伏せられる操作や裏の通信など正常な操作後にも出ます。操作が効いたかどうかは URL・App log・後続ステップの結果と合わせて判断します。
 5. **Screen at failure** で、その瞬間の画面にある部品の名前を確かめます。必要なら `--step` や `screen.pause()` で途中の画面を止めて見ます。
 6. 1 つ直したら `ファイル:行` と `--action-timeout 5000` で**その 1 つだけ**再実行します。直るまで `--no-cache` は付けません。
 7. 全部通ったら、`--no-cache` で 1 回ライブ実行します（agent を使うテストのみ）。

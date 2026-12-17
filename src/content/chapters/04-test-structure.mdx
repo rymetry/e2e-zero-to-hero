@@ -169,6 +169,7 @@ describe('a flow across tests', { serial: true }, () => {
     await todo.waitFor();
     await todo.check();
 
+    await expect(todo).toBeEnabled();
     await expect(todo).toBeChecked();
     await expect(screen.getByRole('status')).toHaveText('0 remaining');
   });
@@ -269,6 +270,11 @@ npx e2e run tests/04-test-structure/steps.e2e.ts
 
 「todo が 3 件ある状態から始めたい」テストが何本もあるとします。毎回 `beforeEach` に書く代わりに、**フィクスチャ**として定義します。`tests/04-test-structure/fixtures.ts` を作ります（`.e2e.ts` ではないので、テストとしては拾われません）。
 
+ここで初めて TypeScript の<strong>型引数（ジェネリクス）</strong>と `use()` による制御の受け渡しが出てきます。読むときのポイントは 2 つだけです。
+
+- `base.extend<TodoFixtures, WorkerShared>({ ... })` の `<...>` には、自作するフィクスチャの名前と型を「1 つ目: テストごと」「2 つ目: ワーカーごと」の順で渡します。これでテスト本体の `async ({ seeded })` に自動で `string[]` の型が付きます。
+- 各フィクスチャ関数は `async ({ 既存フィクスチャ }, use) => { 準備; await use(渡す値); 後片付け; }` の形で動き、`await use(...)` で値を渡した後に後片付けへ戻ります。戻る時点はスコープごとに異なり、テストスコープ（`seeded` など）は各テストの終了後、worker スコープ（`runLabel` のような `{ scope: 'worker' }`）はワーカーの終了時（`afterAll` の後）に後片付けが動きます（公式ドキュメント [Share a fixture across a worker](https://e2e.com/docs/fixtures#share-a-fixture-across-a-worker)）。
+
 ```ts title="tests/04-test-structure/fixtures.ts"
 import { test as base } from 'e2e';
 
@@ -352,6 +358,7 @@ test.describe('seeded todos', () => {
     const target = screen.getByRole('checkbox', seeded[1]);
     await target.check();
 
+    await expect(target).toBeEnabled();
     await expect(target).toBeChecked();
     await expect(screen.getByRole('checkbox', seeded[0])).not.toBeChecked();
     await expect(screen.getByRole('status')).toHaveText('2 remaining');
@@ -381,10 +388,11 @@ npx e2e run tests/04-test-structure/fixtures.e2e.ts
 2. ✓ ↳ `app.open` `/todos` (655ms in beforeEach)
 9. ✓ ↳ `locator.waitFor` `getByRole("checkbox", name: "Write the report") → visible` (25ms in beforeEach)
 10. ✓ `locator.check` `getByRole("checkbox", name: "Walk the dog")` (319ms)
-11. ✓ `expect.toBeChecked` `getByRole("checkbox", name: "Walk the dog")` (12ms)
-12. ✓ `expect.not.toBeChecked` `getByRole("checkbox", name: "Buy milk")` (10ms)
-13. ✓ `expect.toHaveText` `getByRole("status")` (15ms)
-14. ✓ `test.step` "Tear down the seeded todos" (0ms in afterEach)
+11. ✓ `expect.toBeEnabled` `getByRole("checkbox", name: "Walk the dog")` (18ms)
+12. ✓ `expect.toBeChecked` `getByRole("checkbox", name: "Walk the dog")` (12ms)
+13. ✓ `expect.not.toBeChecked` `getByRole("checkbox", name: "Buy milk")` (10ms)
+14. ✓ `expect.toHaveText` `getByRole("status")` (15ms)
+15. ✓ `test.step` "Tear down the seeded todos" (0ms in afterEach)
 ```
 
 **観察ポイント（重要なルール）**
@@ -400,7 +408,7 @@ npx e2e run tests/04-test-structure/fixtures.e2e.ts
 
 #### フィクスチャや `beforeAll` で `test.step` を使うときの注意
 
-上の `trace.md` の Steps では、`fixtures.e2e.ts` に `beforeEach` や `afterEach` を書いていないのに、`seeded` の準備に `in beforeEach`、片付けに `in afterEach` が付いています。テストスコープのフィクスチャの準備は `beforeEach` 段階、片付けは `afterEach` 段階として記録されるため、テスト本体の操作と検証（10〜13）の前後に "Seed three todos" と "Tear down the seeded todos" が並びます。
+上の `trace.md` の Steps では、`fixtures.e2e.ts` に `beforeEach` や `afterEach` を書いていないのに、`seeded` の準備に `in beforeEach`、片付けに `in afterEach` が付いています。テストスコープのフィクスチャの準備は `beforeEach` 段階、片付けは `afterEach` 段階として記録されるため、テスト本体の操作と検証（10〜14）の前後に "Seed three todos" と "Tear down the seeded todos" が並びます。
 
 フィクスチャの中でステップを使うときは、準備と片付けを別々のステップにし、`use()` はステップの外で呼びます。`use()` をステップの中に入れると、テスト本体へ処理が移ったあともそのステップが終わらず、テスト本体の終了時点で未完了のまま残るため `STEP_NOT_AWAITED` で失敗します。
 

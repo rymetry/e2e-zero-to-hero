@@ -73,6 +73,7 @@ npx e2e --version     # 0.26.1
 
 ```ts
 export default defineConfig({
+  projectId: 'my-e2e-hands-on',          // プロジェクト識別子（キャッシュ共有用）
   tests: ['tests/**/*.e2e.ts'],          // テストファイルの探し方
   trace: 'on',                           // 通ったテストにも記録（trace.md）を残す
   targets: [{ engine: web(), app }],     // 「ブラウザで」「このアプリを」テストする
@@ -80,6 +81,7 @@ export default defineConfig({
 });
 ```
 
+- **`projectId`**: プロジェクトの識別子です。固定しておくと、第 07 章のリプレイキャッシュを別ディレクトリや CI と共有できます。
 - **`tests`**: どのファイルをテストとして拾うか。このワークスペースでは `tests/` 配下の `*.e2e.ts` をすべて拾います。
 - **`targets`**: テストを動かす場所です。`engine: web()` がブラウザ、`app` がテスト対象のアプリの場所です。
 - **`app`**: 既定では練習用アプリ Testing Sandbox の公開 URL（`https://testing-sandbox.rymetry.workers.dev/`）を指します。`APP_URL` 環境変数で別の場所に向けられます。
@@ -254,7 +256,7 @@ npx e2e run tests/01-setup-and-first-run/example.e2e.ts:4
 
 1. `/todos` を開きます。
 2. URL が `/todos` になっていることを `expect(browser).toHaveURL('/todos')` で確認します。
-3. `body` が見えていることを確認します。
+3. 見出し「Todos」が表示されていることを `expect(screen.getByRole('heading', 'Todos', { level: 1 })).toBeVisible()` で確認します（URL と `body` だけでは、別のアプリやエラーページでも通ってしまうためです）。
 
 `npx e2e run tests/01-setup-and-first-run` で 2 つのテストが通れば合格です。詰まったらページ下部の「解答例を見る」を開いて確認してください。
 

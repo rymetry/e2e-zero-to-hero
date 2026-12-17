@@ -2,8 +2,8 @@
 // 実行: node scripts/run-from-code.mjs（Node.js が必要。Bun では NODE_UNSUPPORTED になる）
 import { list, run } from 'e2e/runner';
 
-// 1. 実行せずに選択だけ見る（e2e list と同じ）
-const selection = await list({ tags: ['agent'] });
+// 1. 実行せずに選択だけ見る（e2e list と同じ。agent タグが 0 件でも止めない）
+const selection = await list({ tags: ['agent'], passWithNoTests: true });
 const selected = selection.pairs.filter((pair) => pair.disposition === 'run');
 console.log(`agent タグのテスト: ${selected.length} 件（収集 ${selection.pairs.length} 件）`);
 

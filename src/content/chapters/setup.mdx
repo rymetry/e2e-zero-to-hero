@@ -45,6 +45,7 @@ npm install --save-dev --save-exact e2e@0.26.1 @e2e-dev/web@0.17.2 @e2e-dev/core
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "moduleDetection": "force",
     "types": ["node"],
     "strict": true,
     "skipLibCheck": true,
@@ -53,6 +54,7 @@ npm install --save-dev --save-exact e2e@0.26.1 @e2e-dev/web@0.17.2 @e2e-dev/core
   "include": [
     "e2e.config.ts",
     "e2e.*.config.ts",
+    "basics/**/*.ts",
     "tests/**/*.ts",
     "tests-api/**/*.ts",
     "tests-services/**/*.ts",
@@ -89,11 +91,14 @@ const app = appDir
     };
 
 export default defineConfig({
+  projectId: 'my-e2e-hands-on',
   tests: ['tests/**/*.e2e.ts'],
   trace: 'on',
   targets: [{ engine: web(), app }],
 });
 ```
+
+`projectId` はプロジェクトの識別子です。`e2e init` が作る `package.json` には `name` が入らないため、ここで固定しておくと第 07 章のリプレイキャッシュを別ディレクトリや CI でも共有できます。
 
 | 接続モード | 実行時の指定例 | 用途 |
 | --- | --- | --- |
@@ -112,7 +117,7 @@ npm --prefix ../testing-sandbox install
 
 ## ステップ 3: 最初のスモークテストを実行する
 
-第 01 章以降の演習ディレクトリと分離するため、プロジェクト直下の `tests/smoke.e2e.ts` を作成し、Testing Sandbox の見出しが表示されることを確認します。`init` が作った雛形 `tests/example.e2e.ts` は、第 01 章で同じ中身のテストを自分で書くので、消して構いません。残しておいても動作に影響はありません。
+第 01 章以降の演習ディレクトリと分離するため、プロジェクト直下の `tests/smoke.e2e.ts` を作成し、Testing Sandbox の見出し「Testing Sandbox」が表示されることを確認します（見出し名まで指定することで、無関係なローカルサーバーへ誤接続した場合に成功してしまうのを防ぎます）。`init` が作った雛形 `tests/example.e2e.ts` は、第 01 章で同じ中身のテストを自分で書くので、消して構いません。残しておいても動作に影響はありません。
 
 ```ts title="tests/smoke.e2e.ts"
 import { expect, test } from 'e2e';
@@ -120,7 +125,7 @@ import { expect, test } from 'e2e';
 test('Testing Sandbox が開ける', async ({ app, screen }) => {
   await app.open('/');
 
-  await expect(screen.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(screen.getByRole('heading', 'Testing Sandbox', { level: 1 })).toBeVisible();
 });
 ```
 

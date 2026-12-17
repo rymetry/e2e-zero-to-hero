@@ -2,9 +2,9 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('todos page opens', async ({ app, browser }) => {
+test('todos page opens', async ({ app, browser, screen }) => {
   await app.open('/todos');
 
   await expect(browser).toHaveURL('/todos');
-  await expect(browser.locator('body')).toBeVisible();
+  await expect(screen.getByRole('heading', 'Todos', { level: 1 })).toBeVisible();
 });

@@ -221,7 +221,7 @@ test.describe('todos page object', () => {
     await expect(todosPage.remaining).toHaveText('2 remaining');
   });
 
-  test('completes the second todo and leaves the first unchecked', async ({ app, todosPage }) => {
+  test('completes the second todo and leaves the first unchecked', async ({ app, browser, todosPage }) => {
     const firstCheckbox = todosPage.item('Buy milk').getByRole('checkbox');
     const secondCheckbox = todosPage.item('Walk the dog').getByRole('checkbox');
 
@@ -230,19 +230,27 @@ test.describe('todos page object', () => {
     await todosPage.add('Walk the dog');
     await todosPage.item('Walk the dog').waitFor();
 
-    await todosPage.complete('Walk the dog');
+    // 楽観的更新だけで成功しないよう、保存通信の完了を待ってから再読み込みして永続化を確かめる
+    await Promise.all([
+      browser.waitForResponse({ method: 'PATCH', url: '**/api/todos/*' }),
+      todosPage.complete('Walk the dog'),
+    ]);
+    await app.open('/todos');
 
     await expect(secondCheckbox).toBeChecked();
     await expect(firstCheckbox).not.toBeChecked();
     await expect(todosPage.remaining).toHaveText('1 remaining');
   });
 
-  test('filters completed todos', async ({ app, todosPage }) => {
+  test('filters completed todos', async ({ app, browser, todosPage }) => {
     await app.open('/todos');
     await todosPage.add('Buy milk');
     await todosPage.add('Walk the dog');
-    await todosPage.complete('Walk the dog');
-    await todosPage.remaining.filter({ hasText: /^1 remaining$/ }).waitFor();
+    await Promise.all([
+      browser.waitForResponse({ method: 'PATCH', url: '**/api/todos/*' }),
+      todosPage.complete('Walk the dog'),
+    ]);
+    await app.open('/todos');
 
     await todosPage.filter('Completed');
 
@@ -256,7 +264,7 @@ test.describe('todos page object', () => {
 npx e2e run tests/11-page-objects-and-visual/todos-page.e2e.ts
 ```
 
-操作手順はページオブジェクトにまとめ、確かめたい画面の状態はテスト側の `expect` に書きます。たとえば `complete('Walk the dog')` がチェックボックスを操作し、テストは 2 件目が完了したこと、1 件目が未完了のままであること、`remaining` の表示が `1 remaining` になったことを確かめます。
+操作手順はページオブジェクトにまとめ、確かめたい画面の状態はテスト側の `expect` に書きます。たとえば `complete('Walk the dog')` はチェックボックスを操作し、テスト側では `PATCH /api/todos/*` の応答を待ってページを再読み込みしたうえで、2 件目が完了したまま残っていること、1 件目が未完了のままであること、`remaining` の表示が `1 remaining` であることを確かめます（楽観的更新による一時的な見た目ではなく、サーバーへ保存された事実まで検証できます）。なお、さらに責務を分離したい実務スイートでは、`filters completed todos` の前提となる完了済みデータも API 経由で用意すると、「完了操作の故障」と「絞り込み表示の故障」を切り分けやすくなります。
 
 ### 4. 見た目を比べる: `toHaveScreenshot`
 
@@ -379,6 +387,7 @@ Username と Password を入力して Sign in ボタンを押したときの、�
 
 1. `LoginPage` に `username`、`password`、`submit`、`error` のロケータを用意します。`signIn(username, password)` は両方の欄に入力してフォームを送信します。パスワードの型は `string | Secret` です。
 2. 誤ったパスワードで送信したときは、テスト側の `expect` でエラーが `Invalid username or password` になり、URL が `/login` のまま留まることを確かめます。正しい認証情報で送信したときは、URL が `/todos` になり、画面に `Signed in as alice` と表示されたことを確かめます。
+3. 書き終えたら、第 3 節の完了テストのように「画面を再読み込みしても操作結果（ここではサインイン状態や Todo の完了状態）が維持されているか」をどのテストで確かめるべきかも意識してみてください。
 
 ```bash
 npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --exclude-tag agent

@@ -272,8 +272,8 @@ export DO_NOT_TRACK=1            # ツール横断の慣習
 ```js title="scripts/run-from-code.mjs"
 import { list, run } from 'e2e/runner';
 
-// 1. 実行せずに選択だけ見る（e2e list と同じ）
-const selection = await list({ tags: ['agent'] });
+// 1. 実行せずに選択だけ見る（e2e list と同じ。agent タグが 0 件でも止めない）
+const selection = await list({ tags: ['agent'], passWithNoTests: true });
 const selected = selection.pairs.filter((pair) => pair.disposition === 'run');
 console.log(`agent タグのテスト: ${selected.length} 件（収集 ${selection.pairs.length} 件）`);
 
@@ -294,7 +294,7 @@ node scripts/run-from-code.mjs
 
 **観察ポイント**
 
-- `list()` は何も起動せず、各テストの `disposition`（`run` / `filtered` / `skip`）を返します。
+- `list()` は何も起動せず、各テストの `disposition`（`run` / `filtered` / `skip`）を返します。モデルを使う演習を省略して `agent` タグのテストが 0 件の状態でも `NO_TESTS` で止まらないよう、`list()` だけ `passWithNoTests: true` を付けています（後続の `run()` の 0 件検知はそのまま保ちます）。
 - `run()` や `explore()` は `result.report` を返し、プロセスを終了しません。終了コードは自分で `process.exitCode` に入れます。
 - 同じプロセスで 2 つの `run()` / `explore()` を同時には走らせられません（`RUNNER_BUSY`）。
 - `openHost()` は Playwright Test や Vitest など**別のテストランナーの中**で e2e のセッション（`screen`、`app`、`agent`、`request`）を使うための入口です。

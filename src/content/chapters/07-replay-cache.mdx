@@ -111,17 +111,34 @@ cache: no replay: nothing recorded for this step yet; recording not saved: no ch
 
 同じテストで複数の `act` を実行した場合は、最後に結果をまとめて確認できます。たとえば、空の一覧に 2 回の `act` で Todo を 1 件ずつ追加し、末尾の `expect` で結果を確かめると、`read-write` モードでは両方の `act` が記録されます。また、準備の `act` の直後に `locator.waitFor()` や `browser.waitForURL()` を置いておけば（[第 06 章](/chapters/06-agent-steps/)第 3 節）、その後のステップでテストが失敗しても、確認済みの準備ステップは記録されたまま残ります。
 
-`.e2e/cache/` に、`act` 1 つにつき 1 つの JSON ができます。`npx e2e cache ls` や `npx e2e cache stats` で一覧とサイズを確認でき、中身もそのまま読めます。
+確認が通って記録された `act` 1 つにつき、保存先（既定は `.e2e/cache/`、`E2E_CACHE_DIR` 設定時はそのディレクトリ）に 1 つの JSON ができます。`npx e2e cache ls` や `npx e2e cache stats` で一覧とサイズを確認でき、中身もそのまま読めます。
 
 ```bash
 npx e2e cache ls
 npx e2e cache stats
 ```
 
-JSON の中身も少しだけ覗いてみます。
+JSON の中身も少しだけ覗いてみます。直前の `npx e2e cache stats` が表示する `directory`（`E2E_CACHE_DIR` の `~` 展開や `cache.dir` 設定も含めて解決済みの保存先）から、キャッシュファイル（64 桁の 16 進数 `.json`）だけを読み、1 つ目のテストの `recordedFor.testId`（完全一致）に当たる記録の主要フィールドを表示します。
 
 ```bash
-node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.stringify(require('./.e2e/cache/'+f).payload, null, 1).slice(0, 900))"
+node -e '
+const { execSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const stats = execSync("npx e2e cache stats", { encoding: "utf8" });
+const dir = stats.match(/^directory +(.+)$/m)?.[1]?.replace(/\r$/, "");
+const target = "tests/07-replay-cache/cache.e2e.ts::replay%20cache::a%20checked%20act%20is%20recorded%2C%20then%20replayed";
+const entry = (dir && fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+  .filter((f) => /^[a-f0-9]{64}\.json$/.test(f))
+  .map((f) => { try { const d = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); return d?.schemaVersion === "trace-1" ? d.payload : null; } catch { return null; } })
+  .find((p) => p?.recordedFor?.testId === target);
+if (!entry) {
+  console.log("記録が見つかりません。第 1 節のテスト（npx e2e run tests/07-replay-cache）を実行してください。");
+  process.exit(0);
+}
+const { actions, recordedFor, recordedBy, startPath, endPath } = entry;
+console.log(JSON.stringify({ actions, recordedFor, recordedBy, startPath, endPath }, null, 1));
+'
 ```
 
 ```json
@@ -132,7 +149,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
   { "name": "tap", "summary": "tap button \"Add\"",
     "target": { "role": "button", "name": "Add", "testId": "add-todo" } }
  ],
- "recordedFor": { "testId": "tests/07-replay-cache/cache.e2e.ts::replay cache::a checked act ...", "targetId": "web", "instructionDigest": "...", "paramsDigest": "...", "agent": "default" },
+ "recordedFor": { "testId": "tests/07-replay-cache/cache.e2e.ts::replay%20cache::a%20checked%20act%20...", "targetId": "web", "instructionDigest": "...", "paramsDigest": "...", "agent": "default" },
  "recordedBy": { "provider": "chatgpt.responses", "model": "gpt-6-luna" },
  "startPath": "/todos", "endPath": "/todos"
 }
@@ -181,7 +198,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 | --- | --- |
 | `act` の後にロケータやブラウザで確認 | リプレイ成功時は 0 回 |
 | `act` の後に `agent.assert` / `agent.waitFor` で確認 | リプレイ成功時は確認分のみ |
-| `act` の後に確認なし | 毎回ライブ実行 |
+| `act` の後に確認なし | 新規記録が保存されないため、未記録なら毎回ライブ実行（既存記録があれば再生されるが、`read-write` では試行後に削除） |
 | `assert` / `extract` | 既定で 1〜2 回 |
 | `waitFor` | 判定ごとに通常 1 回（応答形式の修正分は追加） |
 | `expect` / `screen` の操作 | 0 回 |
@@ -211,13 +228,26 @@ npx e2e run tests/07-replay-cache --no-cache
 
 テストを**直している最中**は `--no-cache` を付けないでください。通った `act` のリプレイが効かなくなり、1 回の修正ごとに全ゴールの費用がかかります。同じ理由で、直している最中にテスト名やゴールの文を変えないでください（鍵が変わって再記録になります）。
 
-複数の worktree やチェックアウト間でキャッシュを共有したい場合は、`E2E_CACHE_DIR=~/.cache/my-app/e2e` や `--cache-dir` で保存先を 1 か所にまとめられます。
+キャッシュを別の場所と共有するには 2 つの方法があり、どちらも同じ `projectId`（または `package.json` の `name`）が必要です（公式ドキュメント [Share the cache across checkouts](https://e2e.com/docs/cache#share-the-cache-across-checkouts)）。どちらも無いとプロジェクトの絶対パスから計算した環境依存の ID が使われ、別ディレクトリや CI ではキャッシュが一致しません（`--strict-cache` では `REPLAY_STALE` になります）。[環境セットアップ](/chapters/setup/)の `e2e.config.ts` で `projectId: 'my-e2e-hands-on'` を固定しているのはそのためです。
+
+- **ローカルの複数 worktree / チェックアウト間で共有する**: `E2E_CACHE_DIR=~/.cache/my-app/e2e` や `--cache-dir` で共有ディレクトリを指定します。`E2E_CACHE_DIR` が設定されている間は、テスト実行も `e2e cache`（`ls` / `stats` / `clear`）もすべてその共有ディレクトリを対象とし、リポジトリ内の `.e2e/cache/` は読み書きされません。`--cache-dir` を明示した場合は `E2E_CACHE_DIR` より優先されます。
 
 ### 6. `.e2e/cache/` をコミットする
 
-`e2e init` は `.gitignore` に `.e2e/cache/` を追加しますが、チームや CI とキャッシュの記録を共有したいときはその行を外してコミットします。
+- **チームや CI と Git 経由で共有する**: `e2e init` は `.gitignore` に `.e2e/cache/` を追加しますが、チームや CI とキャッシュの記録を共有したいときはその行を外して `.e2e/cache/` をコミットします。
 
-- CI は既定で `read-only` なので、記録がリプレイできる限りモデルを呼びません。
+`projectId`（または `package.json` の `name`）を後から追加・変更してコミット用の記録を作り直すときは、`E2E_CACHE_DIR` が付いたままだと共有先へ書き込まれ、`.e2e/cache/` に古い記録が残ります（また `e2e cache clear` を実行すると共有先を全消去してしまいます）。次のように保存先を `.e2e/cache` へ明示して再記録し、対象と Git の差分を確かめてからコミットします。
+
+```bash
+# E2E_CACHE_DIR を使っていた場合は解除するか、--cache-dir .e2e/cache を明示する
+npx e2e cache stats --cache-dir .e2e/cache
+npx e2e run tests/07-replay-cache --cache-dir .e2e/cache
+git status .e2e/cache
+```
+
+古い鍵のファイルが `.e2e/cache/` に不要なまま残っている場合は、`npx e2e cache stats --cache-dir .e2e/cache` の `directory` がリポジトリ内の `.e2e/cache` であることを確かめたうえで、古いファイルだけを削除するか、`--cache-dir .e2e/cache` を付けて空にしてから記録し直します。
+
+- CI は既定で `read-only` かつ `retries: 1` です。初回試行で記録がリプレイできる限りモデルを呼びませんが、テストが失敗して再試行に入ると、`--strict-cache` を付けていない限りリプレイを使わずライブ実行（`missed retry`）になるためモデル費用が発生し得ます（`--strict-cache` 下でも、未記録のステップや `gap` / `truncated` な記録はライブ実行されます）。
 - リプレイで通ったテストは記録を書き換えません。ファイルが変わるのは、初めて記録したとき、hand-off で修復された後、記録が削除されたときです。e2e の更新で記録の照合方法が変わると、全件が新しい鍵になり、次の実行で記録し直されます。
 - 記録は**テストデータ**として扱い、記録し直した PR で差分をレビューします（シークレット以外の入力文字列はそのまま保存されるため、機密値を直書きしていないかも確認します）。
 
@@ -237,11 +267,19 @@ npx e2e run tests/07-replay-cache --no-cache
 npx e2e run tests/07-replay-cache
 ```
 
-2 回目以降は `Cache 2 replayed · 1 missed · 1 not saved` で、3 つとも通ります。キャッシュを空にして最初から試したいときは `npx e2e cache clear` を使います。
+2 回目以降は `Cache 2 replayed · 1 missed · 1 not saved` で、3 つとも通ります。既存のキャッシュ（共有先・ローカルとも）を消さずに初回と 2 回目の差を比べたいときは、空の一時ディレクトリを作って同じ保存先で 2 回実行します。
+
+```bash
+CACHE_DIR=$(mktemp -d)
+npx e2e run tests/07-replay-cache --cache-dir "$CACHE_DIR"
+npx e2e run tests/07-replay-cache --cache-dir "$CACHE_DIR"
+```
+
+ローカルの `.e2e/cache` 自体を初期化して最初から試したい場合は、確認・消去・再実行のすべてに `--cache-dir .e2e/cache` をそろえて実行します（`npx e2e cache stats --cache-dir .e2e/cache` → `npx e2e cache clear --cache-dir .e2e/cache` → `npx e2e run tests/07-replay-cache --cache-dir .e2e/cache`）。
 
 ## 参考ドキュメント
 
-- [Caching ガイド](https://e2e.com/docs/cache): 「When a recording is written」「What must match」「Why a step was not replayed」「Limits and gaps」「Commit the replay cache」「Fail on a stale recording」。
+- [Caching ガイド](https://e2e.com/docs/cache): 「When a recording is written」「What must match」「Why a step was not replayed」「Limits and gaps」「Share the cache across checkouts」「Commit the replay cache」「Fail on a stale recording」。
 - [Subscriptions ガイド](https://e2e.com/docs/subscriptions): サブスクリプション（`openai`、`github-copilot`、`opencode-console`、`spacexsi`）と CI の制約。
 - [CLI リファレンス（e2e cache）](https://e2e.com/docs/reference/cli#e2e-cache): `ls`、`stats`、`clear` の使い方。
 - オフライン参照・CLI 補足: `node_modules/e2e/docs/cache.mdx` や `npx e2e guide agent` の「The replay cache」も参照できます。

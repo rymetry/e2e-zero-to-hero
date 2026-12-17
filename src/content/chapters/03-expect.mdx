@@ -178,10 +178,14 @@ test('marks the second todo as done', async ({ app, screen }) => {
 
   await secondTodo.check();
 
+  // Testing Sandbox は保存通信が終わるまでチェックボックスを無効化し、失敗すると巻き戻す
+  await expect(secondTodo).toBeEnabled();
   await expect(secondTodo).toBeChecked();
   await expect(screen.getByRole('checkbox', 'Buy milk')).not.toBeChecked();
 });
 ```
+
+上の `marks the second todo as done` で `toBeChecked()` の前に `toBeEnabled()` を挟んでいるのは、Testing Sandbox が完了操作を画面へ先に反映し（楽観的更新）、サーバーへの保存が終わるまでチェックボックスを無効化して、失敗時に元へ戻すためです。`toBeEnabled()` で保存の完了を待たずに `toBeChecked()` だけを確認すると、保存 API が遅延して失敗しても巻き戻し前にテストが通ってしまうことがあります。
 
 | マッチャー | 対象 |
 | --- | --- |
@@ -368,7 +372,7 @@ npx e2e run tests/03-expect
 
 手順 4 の `.not.toBeVisible()` は、部品が 1 つも無くても通ります。一方、`.not.toHaveText('...')` や `.not.toBeChecked()` のように 1 つの部品の文字や状態を読む `.not` は、部品が 1 つも無いと通らず、タイムアウトまで読み続けて失敗します。
 
-`npx e2e run tests/03-expect` で全部通れば合格です。通ったら `trace.md` を開き、`toHaveText` の行で "Waiting for response…" を何回か読んだ後に "Responded after 1500ms" に変わったことも確かめます。詰まったらページ下部の「解答例を見る」を開いて確認してください。
+`npx e2e run tests/03-expect` で全部通れば合格です。通ったら `trace.md` を開き、`toHaveText` の行で "Waiting for response…" を何回か読んだ後に "Responded after 1500ms" に変わったことも確かめます。あわせて、第 5 節の完了テストで `toBeEnabled()` を外した場合に保存失敗を見逃さないかも考えてみてください。詰まったらページ下部の「解答例を見る」を開いて確認してください。
 
 ## よくある失敗
 
