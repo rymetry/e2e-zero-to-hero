@@ -7,6 +7,8 @@ description: このサイト(e2e Zero to Hero)を本番と同じ形でビルド�
 
 `pnpm check` と `pnpm test` では分からない、ビルド後のサイトの動作をブラウザで確かめる。操作はすべて `scripts/site.mjs` で行い、確かめる内容は [features/README.md](features/README.md) の検証マップから選ぶ。
 
+このスキルはローカルビルド・プレビュー限定のサイト操作検証であり、[docs/release-checklist.md](../../../docs/release-checklist.md) 第 10 節で参照する手順として使う。デプロイ後の公開環境を確認する観点 18 の代替には使わない。
+
 コマンドはリポジトリのルートで実行する。以下の `$site` は次の値を指す。
 
 ```bash
@@ -90,7 +92,7 @@ SH
 - スクリーンショットを自分で開き、崩れや欠けがないことを見ている。`expect` は見た目の崩れを検出しない。
 - 保存を伴う操作は、開き直した後の画面でも確かめている。
 
-報告には、確かめた機能 ID、証跡のパス、失敗した操作、実施できなかった入口を書く。
+報告には、確かめた機能 ID、証跡のパス、失敗した操作、実施できなかった入口を書く。公開判定では `.verify/` のローカル一時ファイルだけに依存せず、秘密情報を除いた要約と共有可能な保管先を [docs/curriculum-verification-matrix.md](../../../docs/curriculum-verification-matrix.md) の様式に沿って記録する。
 
 ## Cleanup
 

@@ -32,6 +32,8 @@
 - PR はなるべく小さく保つ
 - 変更内容と理由を明記する
 - CI が通ることを確認する
+- PR 作成前・レビュー・マージ前・公開後の確認手順と公開可否の基準は [docs/release-checklist.md](./docs/release-checklist.md) を参照する
+- PR ごとの差分検証や証跡の記録には [docs/curriculum-verification-matrix.md](./docs/curriculum-verification-matrix.md) のテンプレートを使う
 
 ## Issue
 
