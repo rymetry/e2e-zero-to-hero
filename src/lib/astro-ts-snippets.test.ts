@@ -294,6 +294,89 @@ describe('extractAstroTsSnippets', () => {
     ).toStrictEqual({ snippets: [], issues: [] });
   });
 
+  it('handles spread attributes, HTML void tags, JS comments in map callbacks, and script or style blocks', () => {
+    const astro = [
+      '---',
+      'const snippet = `export const spread = 1;`;',
+      'const modes = [{ filename: "tests/v.ts", code: `export const v = 2;` }];',
+      'const other = [{ label: "x" }];',
+      '---',
+      '<SCRIPT>const s = `<Code code="export const inScript = 1;" lang="ts" />`;</SCRIPT>',
+      '<STYLE>/* <Code code="export const inStyle = 1;" lang="ts" /> */</STYLE>',
+      '<Code {...shared} code={snippet} {...{ extra: 1 }} lang="ts" />',
+      '{other.map((m) => <img src="a.png">)}',
+      '<Code code={m.code} lang="ts" />',
+      '{modes.map((m) => <div><BR><img src="a.png"><brand>1)</brand><Code code={m.code} lang="ts" /></div>)}',
+      '<Code code={m.code} lang="ts" />',
+      '{modes.map((m) => {',
+      '// step 1)',
+      'const d = 4 /*/ 1) *// 2; const e = /*" ) */ 1; return <Code code={m.code} lang="ts" />; })}',
+      '<Code code={m.code} lang="ts" />',
+    ].join('\n');
+
+    const result = extractAstroTsSnippets('ScannerEdge.astro', astro);
+    expect(result.snippets).toStrictEqual([
+      {
+        chapterSlug: 'ScannerEdge.astro',
+        sourceFilePath: 'ScannerEdge.astro',
+        rawTitle: 'astro/snippet.ts',
+        normalizedPath: 'astro/snippet.ts',
+        bodyStartLine: 2,
+        code: 'export const spread = 1;',
+      },
+      {
+        chapterSlug: 'ScannerEdge.astro',
+        sourceFilePath: 'ScannerEdge.astro',
+        rawTitle: 'tests/v.ts',
+        normalizedPath: 'tests/v.ts',
+        bodyStartLine: 3,
+        code: 'export const v = 2;',
+      },
+      {
+        chapterSlug: 'ScannerEdge.astro',
+        sourceFilePath: 'ScannerEdge.astro',
+        rawTitle: 'tests/v.ts',
+        normalizedPath: 'tests/v.ts',
+        bodyStartLine: 3,
+        code: 'export const v = 2;',
+      },
+    ]);
+    expect(result.issues).toStrictEqual([
+      {
+        kind: 'unresolved-code',
+        astroSlug: 'ScannerEdge.astro',
+        expression: 'm.code',
+        line: 10,
+      },
+      {
+        kind: 'unresolved-code',
+        astroSlug: 'ScannerEdge.astro',
+        expression: 'm.code',
+        line: 12,
+      },
+      {
+        kind: 'unresolved-code',
+        astroSlug: 'ScannerEdge.astro',
+        expression: 'm.code',
+        line: 16,
+      },
+    ]);
+
+    expect(
+      extractAstroTsSnippets(
+        'EofLineComment.astro',
+        '---\nconst x = [];\n---\n{x.map((item) => // eof )',
+      ),
+    ).toStrictEqual({ snippets: [], issues: [] });
+
+    expect(
+      extractAstroTsSnippets(
+        'EofBlockComment.astro',
+        '---\nconst x = [];\n---\n{x.map((item) => /* eof )',
+      ),
+    ).toStrictEqual({ snippets: [], issues: [] });
+  });
+
   it('does not leak frontmatter trailing comment openers into template comment masking', () => {
     const astro = [
       '---',

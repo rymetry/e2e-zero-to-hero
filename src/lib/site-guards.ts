@@ -1,5 +1,8 @@
 import { posix } from 'node:path';
-import { splitAstroFrontmatter } from './astro-ts-snippets';
+import {
+  maskAstroIgnoredBlocks,
+  splitAstroFrontmatter,
+} from './astro-ts-snippets';
 
 export interface Node22Issue {
   readonly line: number;
@@ -26,8 +29,6 @@ const MARKDOWN_LINK = /\[[^\]]*\]\(([^)\s]+)\)/g;
 const HTML_HREF = /<(?:a|link)\b[^>]*?\shref=(?:"([^"]+)"|'([^']+)')/gi;
 const HTML_ID_ATTR = /<[a-zA-Z][^>]*?\sid=(?:"([^"]+)"|'([^']+)')/g;
 const SCHEME_PREFIX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-const ASTRO_IGNORED_BLOCKS =
-  /\{\/\*[\s\S]*?\*\/\}|<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi;
 const ASTRO_RELATIVE_IMPORT = /\bfrom\s+['"](\.\.?\/[^'"]+\.astro)['"]/g;
 
 function lineNumberAt(source: string, index: number): number {
@@ -83,12 +84,6 @@ export function findNode22Issues(
 
 function stripFrontmatterPreservingLines(source: string): string {
   return source.replace(FRONTMATTER_BLOCK, (match) =>
-    '\n'.repeat(match.split('\n').length - 1),
-  );
-}
-
-function maskAstroIgnoredBlocks(template: string): string {
-  return template.replace(ASTRO_IGNORED_BLOCKS, (match) =>
     '\n'.repeat(match.split('\n').length - 1),
   );
 }

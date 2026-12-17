@@ -64,7 +64,8 @@ interface CodeTagMatch {
 
 const FRONTMATTER_OPEN = /^---[ \t]*\r?\n/;
 const FRONTMATTER_CLOSE_AT_POS = /^---[ \t]*(?:\r?\n|$)/;
-const TEMPLATE_COMMENTS = /\{\/\*[\s\S]*?\*\/\}|<!--[\s\S]*?-->/g;
+const ASTRO_IGNORED_BLOCKS =
+  /\{\/\*[\s\S]*?\*\/\}|<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi;
 const CODE_TAG_OPEN = /<Code(?=[\s/>])/g;
 const MAP_CALL_PATTERN =
   /([A-Za-z_$][\w$]*)\.map\(\s*(?:\(\s*([A-Za-z_$][\w$]*)(?:\s*,[^)]*)?\)|([A-Za-z_$][\w$]*))\s*=>/g;
@@ -74,6 +75,8 @@ const IDENTIFIER_PATTERN = /^[A-Za-z_$][\w$]*$/;
 const MEMBER_CODE_PATTERN = /^([A-Za-z_$][\w$]*)\.code$/;
 const STRING_LITERAL_EXPR = /^(?:"([^"]*)"|'([^']*)'|`([^`]*)`)$/;
 const JSX_TAG_START = /<(?:[A-Za-z_]|>)/y;
+const HTML_VOID_TAG =
+  /<(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)(?=[\s/>])/iy;
 const ATTR_NAME_PATTERN = /[A-Za-z_:@$][\w.:@-]*/y;
 const JS_VALUE_END_CHAR = /[A-Za-z0-9_)\]]/;
 
@@ -282,8 +285,8 @@ function parseFrontmatterBindings(
   return { constStrings, arrayCodeEntries };
 }
 
-function maskTemplateComments(template: string): string {
-  return template.replace(TEMPLATE_COMMENTS, (match) =>
+export function maskAstroIgnoredBlocks(template: string): string {
+  return template.replace(ASTRO_IGNORED_BLOCKS, (match) =>
     match.replace(/[^\n]/g, ' '),
   );
 }
@@ -291,6 +294,16 @@ function maskTemplateComments(template: string): string {
 function isJsxTagStart(text: string, index: number): boolean {
   JSX_TAG_START.lastIndex = index;
   return JSX_TAG_START.test(text);
+}
+
+function isSelfClosingTag(
+  text: string,
+  ltIndex: number,
+  gtIndex: number,
+): boolean {
+  if (text[gtIndex - 1] === '/') return true;
+  HTML_VOID_TAG.lastIndex = ltIndex;
+  return HTML_VOID_TAG.test(text);
 }
 
 function skipSpaces(text: string, index: number): number {
@@ -332,7 +345,7 @@ function skipJsxOpeningTag(text: string, ltIndex: number): number {
 
 function skipJsxElement(text: string, ltIndex: number): number {
   const openingEnd = skipJsxOpeningTag(text, ltIndex);
-  if (text[openingEnd - 1] === '/') return openingEnd;
+  if (isSelfClosingTag(text, ltIndex, openingEnd)) return openingEnd;
 
   let jsxDepth = 1;
   for (let i = openingEnd + 1; text[i] !== undefined; i += 1) {
@@ -347,10 +360,10 @@ function skipJsxElement(text: string, ltIndex: number): number {
       if (jsxDepth === 0) return i;
     } else if (isJsxTagStart(text, i)) {
       const nestedEnd = skipJsxOpeningTag(text, i);
-      i = nestedEnd;
-      if (text[nestedEnd - 1] !== '/') {
+      if (!isSelfClosingTag(text, i, nestedEnd)) {
         jsxDepth += 1;
       }
+      i = nestedEnd;
     }
   }
   return text.length;
@@ -376,6 +389,12 @@ function scanJsUntilClose(
     const ch = text[i];
     if (ch === '"' || ch === "'" || ch === '`') {
       i = skipJsString(text, i);
+    } else if (text.startsWith('//', i)) {
+      const lineEnd = text.indexOf('\n', i + 2);
+      i = lineEnd === -1 ? text.length : lineEnd;
+    } else if (text.startsWith('/*', i)) {
+      const commentEnd = text.indexOf('*/', i + 2);
+      i = commentEnd === -1 ? text.length : commentEnd + 1;
     } else if (ch === openChar) {
       depth += 1;
     } else if (ch === closeChar) {
@@ -430,6 +449,10 @@ function findCodeTags(template: string): CodeTagMatch[] {
       if (template.startsWith('/>', i)) {
         tags.push({ index: match.index, attrs });
         break;
+      }
+      if (template[i] === '{') {
+        i = scanJsUntilClose(template, i, '}') + 1;
+        continue;
       }
       ATTR_NAME_PATTERN.lastIndex = i;
       const nameMatch = ATTR_NAME_PATTERN.exec(template);
@@ -511,7 +534,7 @@ export function extractAstroTsSnippets(
     astroSlug,
     split.frontmatter,
   );
-  const maskedTemplate = maskTemplateComments(
+  const maskedTemplate = maskAstroIgnoredBlocks(
     source.slice(split.templateStart),
   );
   const mapScopes = findMapScopes(maskedTemplate);
