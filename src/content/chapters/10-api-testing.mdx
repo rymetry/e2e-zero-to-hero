@@ -279,7 +279,7 @@ export const test = base.extend<{
 });
 ```
 
-使う側の `tests/10-api-testing/signed-in-api.e2e.ts` です。共有セッション `alice` に追加した todo は、`cleanupTodos` フィクスチャの `finally` で後片付けを実行します。テストが途中で失敗しても `finally` が走り、一覧取得（`GET /api/todos`）や削除（`DELETE /api/todos/:id`）が非 2xx で失敗した場合は例外を投げて後片付けの失敗を見逃さないようにしています。なお、同名の既存データがあり得る実務環境では、作成した ID の記録や実行ごとに一意なタイトルで削除対象を限定します。
+使う側の `tests/10-api-testing/signed-in-api.e2e.ts` です。共有セッション `alice` に追加した todo は、`cleanupTodos` フィクスチャの `finally` で後片付けを実行します。テストが途中で失敗しても `finally` が走り、一覧取得（`GET /api/todos`）が非 2xx の場合、または削除（`DELETE /api/todos/:id`）が 404 以外の非 2xx で失敗した場合は例外を投げて後片付けの失敗を見逃さないようにしています（削除済みの 404 は許容します）。なお、同名の既存データがあり得る実務環境では、作成した ID の記録や実行ごとに一意なタイトルで削除対象を限定します。
 
 ```ts title="tests/10-api-testing/signed-in-api.e2e.ts"
 import { expect } from 'e2e';

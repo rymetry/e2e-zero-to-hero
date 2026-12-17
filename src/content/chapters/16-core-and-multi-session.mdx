@@ -505,9 +505,14 @@ try {
 
 `SessionState` を別のホストへ復元するときは、**e2e が状態を受け入れるための照合条件**と、**ブラウザが cookie やストレージを送れる条件**を分けて考える必要があります。
 
-HTTP(S) の `app.url` では既定の `app.identity` がオリジンとベースパスから決まるため、`/settings` のようにベースパスだけを変えても、既定では別アプリ扱いとなり `SESSION_MISMATCH` になります。保存側と復元側の両方の `launch` に同じ `app: { url, identity: 'my-app' }` を指定すると、`SESSION_MISMATCH` を回避して `newSession({ state })` に状態を受け入れさせられます。ただし、照合には `app.identity` に加えて環境の区分（`localhost`・`127.0.0.1`・`*.test` などのローカルホストは `test`、それ以外の公開 URL は `production`）も含まれ、`launch` の `app` では環境区分を上書きできません。ローカルと公開 URL の間では `app.identity` を揃えても `SESSION_MISMATCH` になります。
+HTTP(S) の `app.url` では既定の `app.identity` がオリジンとベースパスから決まるため、`/settings` のようにベースパスだけを変えても、既定では別アプリ扱いとなり `SESSION_MISMATCH` になります。保存側と復元側の両方の `launch` に同じ `app: { url, identity: 'my-app' }` を指定すると、`SESSION_MISMATCH` を回避して `newSession({ state })` に状態を受け入れさせられます。ただし、照合には `app.identity` に加えて環境の区分（`localhost`・`127.0.0.1`・`*.test` などのローカルホストは `test`、それ以外の公開 URL は `production`）も含まれ、`launch` の `app` では環境区分を上書きできません。ローカル（`test`）と公開 URL（`production`）の間では `app.identity` を揃えても `newSession({ state })` が `SESSION_MISMATCH` で失敗するため、保存状態を引き継がず新規セッションでサインインし直します。
 
-一方、`app.identity` を揃えても、e2e は保存された cookie のドメインや `localStorage` / `IndexedDB` のオリジンを自動変換しません。たとえば `http://127.0.0.1:3000` で保存した状態を `http://localhost:3000` で同じ `app.identity` を使って復元すると、`newSession({ state })` 自体は成功してもホスト限定の cookie が送信されず、サインイン画面に戻ることがあります。`app.identity` でログイン状態までそのまま引き継げるのは、同一オリジンのベースパス違い（`/` と `/settings` など）や、親ドメイン指定 cookie と同一の認証基盤を共有する構成に限られます。ホスト名やドメインが変わる場合は、復元先で認証済みの表示まで検証し、引き継げない構成なら復元先でサインインし直してください。
+一方、同じ環境区分の中で `app.identity` を揃えて `newSession({ state })` が通っても、e2e は保存された cookie のドメインや `localStorage` / `IndexedDB` のオリジンを自動変換しません。ブラウザが認証状態を引き継げる条件は、保存先ごとに異なります。
+
+- **cookie**: ホスト・ドメイン・パス・`Secure` 属性で照合されます。ポート番号は区別されないため、同一ホストの別ポート間（`http://localhost:3000` と `http://localhost:4000` など）や同一オリジンのベースパス違い、親ドメイン指定 cookie を共有するサブドメイン間ではそのまま送信されます。一方、`http://127.0.0.1:3000` と `http://localhost:3000` のようにホスト名が変わると、ホスト限定の cookie は送信されずサインイン画面に戻ることがあります。
+- **`localStorage` / `IndexedDB`**: スキーム・ホスト・ポートがすべて一致する同一オリジン内だけで読み出せます。別ポートや別サブドメインへ移ると空になります。
+
+アドレスが変わる構成で `SessionState` を復元するときは、`newSession({ state })` の成功だけで済ませず、復元先で認証済みの表示まで検証し、引き継げない構成なら復元先でサインインし直してください。
 
 **Web 以外のエンジン**
 

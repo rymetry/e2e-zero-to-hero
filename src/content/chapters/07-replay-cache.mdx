@@ -143,7 +143,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 - キャッシュの記録は「操作の列」です。操作の対象は**ロールと名前と test id**で覚えています。リプレイ時はこれで部品を探し直すので、HTML が多少変わっても、名前が同じならリプレイできます。
 - `recordedFor` は、どのテストのどのゴールを記録したかを示す情報です。記録の**鍵**（ファイル名になるハッシュ）には、テストファイルとテスト名、ターゲット、ゴールの文（`instructionDigest`）、`params` の値（`paramsDigest`）、agent の名前（と `context`、`agentContext`）のほか、使うエンジンの種類、`projectId`、アプリの identity なども含まれます。**このどれかを変えると別の鍵になり、記録し直し**です。テスト名を変えるだけで、そのテストの全ゴールが再記録されます。
 - モデルを変更したりエンジンを更新したりしても、キャッシュは無効化されません。
-- `startPath` / `endPath` は、リプレイできる条件です。記録時と違うページで始まると、先頭の操作がページ遷移（`navigate`）でない限りリプレイせず `wrong-context` になります（最初の操作が `navigate` の記録なら、別のページから始めても遷移してリプレイできます）。
+- `startPath` / `endPath` は、リプレイできる条件です。記録時と違うページで始まると、先頭の操作（`tool` と `resize` は読み飛ばします）がページ遷移（`navigate`）でない限りリプレイせず `wrong-context` になります（`tool` や `resize` の後に `navigate` から始まる記録なら、別のページから始めても遷移してリプレイできます）。
 
 ### 3. リプレイの仕組みと、リプレイできないとき、`--strict-cache`
 
@@ -152,7 +152,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 | `reason` | 意味 |
 | --- | --- |
 | `no-entry` | 記録が無い（初回、または鍵が変わった） |
-| `wrong-context` | 記録時と違うページで始まった（先頭の操作が `navigate` でない場合） |
+| `wrong-context` | 記録時と違うページで始まった（先頭の `tool`・`resize` を除いた最初の操作が `navigate` でない場合） |
 | `target-not-found` / `target-ambiguous` | 記録した部品が見つからない / 複数ある |
 | `end-mismatch` | 操作後の画面が記録時と違う |
 | `gap` | 安全にリプレイできない操作を含む（変更を伴うプロジェクトツールの呼び出し、画面から読んだ値・現在の日付から求めた値・スクリーンショットから読んだ値の入力） |

@@ -164,7 +164,7 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 
 モデルが見ているのは[第 02 章](/chapters/02-locators/)の「ロールと名前のツリー」です。HTML も cookie も見ていません。だからモデルも `textbox "New todo"`、`button "Add"` という言葉で操作しています。
 
-**なぜ `act` の後に確認を書くのか**。`act` が「できた」と言っても、それはモデルの判断です。`expect` や `locator.waitFor()` は画面の事実です。`act` の後に続く確認（テスト末尾の `expect` や `agent.assert`、途中の `locator.waitFor()` や `browser.waitForURL()`）が通ると、attempt の終わりに `act` の操作が**記録**されます（[第 07 章](/chapters/07-replay-cache/)）。後に確認が 1 つも無い `act` は毎回モデルを呼びます。
+**なぜ `act` の後に確認を書くのか**。`act` が「できた」と言っても、それはモデルの判断です。`expect(locator)` や `locator.waitFor()` は画面の事実です。`act` の後に続く確認（テスト末尾の `expect(locator)`・`expect(browser)`・`agent.assert`、途中の `locator.waitFor()` や `browser.waitForURL()`）が通ると、attempt の終わりに `act` の操作が**記録**されます（[第 07 章](/chapters/07-replay-cache/)）。後に確認が 1 つも無い `act` は毎回モデルを呼びます。
 
 ### 3. 準備と本操作の `act` を分け、途中は `.waitFor()` で待つ
 
@@ -290,7 +290,7 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 - **1 テスト = 1 つの振る舞い**。検証したい振る舞いが 2 つあるならテストを分け、準備の `act` と本操作の `act` の間は `locator.waitFor()` で整えます。
 - **値は `params`**。文章には埋め込まずに渡します。
 - **手順を書かない**。「スクロールして」「少し待って」は要りません。
-- **末尾に `expect`（必要なら `agent.assert`）**。要素や値が明確なら決定論的な `expect` で画面の事実を固定し、画面全体の読み取りなどモデルの解釈が要るときだけ `agent.assert` を使います。どちらも後続確認として通り、リプレイキャッシュの記録を確定させます。
+- **末尾に `expect(locator)` / `expect(browser)`（必要なら `agent.assert`）**。要素や URL・タイトルが明確なら決定論的な `expect(locator)` や `expect(browser)` で画面の事実を固定し、画面全体の読み取りなどモデルの解釈が要るときだけ `agent.assert` を使います。これらは後続確認として通り、リプレイキャッシュの記録を確定させます（素の値に対する `expect(value).toBe(...)` はキャッシュ確定の対象外です。[第 07 章](/chapters/07-replay-cache/)）。
 
 ### 完成形
 
@@ -305,7 +305,7 @@ npx e2e run tests/06-agent-steps
       Cache  5 missed
 ```
 
-初回は 5 つの `act` を含めて 21 回前後のモデル呼び出しになります（時間やトークン数はモデルと実行回によって変わります）。`Cache 5 missed` は「5 つの `act` に使える記録が無く、モデルが最初から実行した」という意味で、「今回記録した」という意味ではありません。記録が保存されるかどうかは、`act` の後に続く確認（`expect` や `locator.waitFor()` など）が通ったかなどで決まります。保存されなかった `act` があれば、同じ行に `not saved` の件数が出ます。もう一度実行してみてください。[第 07 章](/chapters/07-replay-cache/)の話が先に見えます。
+初回は 5 つの `act` を含めて 21 回前後のモデル呼び出しになります（時間やトークン数はモデルと実行回によって変わります）。`Cache 5 missed` は「5 つの `act` に使える記録が無く、モデルが最初から実行した」という意味で、「今回記録した」という意味ではありません。記録が保存されるかどうかは、`act` の後に続く確認（`expect(locator)` や `expect(browser)`、`locator.waitFor()` など）が通ったかなどで決まります。保存されなかった `act` があれば、同じ行に `not saved` の件数が出ます。もう一度実行してみてください。[第 07 章](/chapters/07-replay-cache/)の話が先に見えます。
 
 ## 参考ドキュメント
 

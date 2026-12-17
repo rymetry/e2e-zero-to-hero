@@ -7,7 +7,7 @@ summary: "画面操作をページオブジェクトとフィクスチャに整�
 modelRequirement: "partial"
 estimatedMinutes: 30
 prerequisites:
-  - "第 10 章までを終えていること（第 3 節と章末演習前半の agent.act を試す場合のみ第 06 章のモデル設定が必要。ロケータ・フィクスチャ・ビジュアル比較はモデル不要）"
+  - "第 10 章までを終えていること（第 3 節の todos-agent.e2e.ts と章末演習前半の agent.act を試す場合のみ第 06 章のモデル設定が必要。ロケータ・フィクスチャ・ビジュアル比較はモデル不要）"
 solutionFiles:
   - filename: "login-page.ts"
     lang: "ts"
@@ -26,8 +26,8 @@ solutionFiles:
 ## 前提
 
 - [第 10 章](/chapters/10-api-testing/)までを終えていること（第 06〜07 章を飛ばしていても問題ありません）。
-- モデル不要で進められる範囲: 第 1 節（`TodosPage` のロケータ操作）、第 2 節（`seedTodos` フィクスチャ）、第 4 節（`toHaveScreenshot` のビジュアル比較）、および章末演習後半の「ロケータでサインインを確かめる」。
-- モデルが必要な範囲: 第 3 節の `todos-agent.e2e.ts` と章末演習前半の「`agent.act` でサインインを確かめる」（[第 06 章](/chapters/06-agent-steps/)の手順でモデルを設定します）。
+- モデル不要で進められる範囲: 第 1 節（`TodosPage` のロケータ操作）、第 2 節（`seedTodos` フィクスチャ）、第 3 節後半の「ロケータを使う場合」（`todos-page.e2e.ts`）、第 4〜6 節（`toHaveScreenshot` のビジュアル比較・許容差とマスク・CI での基準画像の扱い）、および章末演習後半の「ロケータでサインインを確かめる」。
+- モデルが必要な範囲（モデル未設定ならスキップ可）: 第 3 節前半の `todos-agent.e2e.ts` と章末演習前半の「`agent.act` でサインインを確かめる」（[第 06 章](/chapters/06-agent-steps/)の手順でモデルを設定します）。
 
 ## 一緒にやってみる
 

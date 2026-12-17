@@ -41,7 +41,12 @@ solutionFiles:
 ツールはテストファイルを作る前に `e2e.config.ts` へ書きます。ここでは `agents.tooled` という**名前付き agent** に 3 つのツール（`seed_todos`、`list_todos`、`reset_session`）を登録します。
 
 - 第 06 章で AI SDK の `model` を設定済みの場合は、`default` をそのまま残し、`tooled` に同じ `model` を渡します。`ai` と `zod` が入っていなければ `npm install -D ai zod` を実行します。
-- 第 06 章で `@e2e-dev/acp`（`executor: claudeCode()` など）を選んだ場合は、`default` はそのまま保ちつつ、`tools` を持つ `tooled` 向けに AI SDK の `model` を別途用意します（`executor` と `tools` は同じエントリに置けないためです）。[第 06 章](/chapters/06-agent-steps/)第 1 節のとおり `npm install -D ai zod`（直結プロバイダなら対応パッケージも追加）と認証（`AI_GATEWAY_API_KEY` または `npx e2e login`）を済ませ、`const model = gateway('...')` や `const model = chatgpt('...')` を定義して `tooled` に渡します。
+- 第 06 章で `@e2e-dev/acp`（`executor: claudeCode()` など）を選んだ場合は、`default` はそのまま保ちつつ、`tools` を持つ `tooled` 向けに AI SDK の `model` を別途用意します（`executor` と `tools` は同じエントリに置けないためです）。[第 06 章](/chapters/06-agent-steps/)の「前提」・第 1 節と同様に、Vercel AI Gateway だけを使うなら `npm install -D ai zod` と `AI_GATEWAY_API_KEY` の設定後に `gateway('...')` を渡します。ChatGPT サブスクリプション経由の `chatgpt()` を使う場合は、内部で静的に読み込む `@ai-sdk/openai` も必要なため、次を実行してから `chatgpt('...')` を定義して `tooled` に渡します（他の直結プロバイダも対応する `@ai-sdk/*` パッケージを追加します）。
+
+```bash
+npm install -D ai zod @ai-sdk/openai
+npx e2e login openai
+```
 
 ```ts
 // e2e.config.ts（抜粋。default と model は第 06 章の構成に合わせる）

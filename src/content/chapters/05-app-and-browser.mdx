@@ -164,7 +164,7 @@ describe('browser fixture', () => {
 
 - `browser.title()` や `browser.cookies()` を `app.open` の直後に読むと、まだ古いタイトルが返ったり、初期 API 応答で付与される `sid` cookie が未発行だったりすることがあります。[第 03 章](/chapters/03-expect/)の「読み取りは待たない」と同じ仕組みのため、`status` に `0 remaining` が表示されるのを `.waitFor()` で待ってから読んでいます。タイトル自体を検証したいだけなら、読み取りではなく末尾で `await expect(browser).toHaveTitle(...)` を使います。
 - `browser.evaluate(関数)` はページの中でその関数を動かし、戻り値を返します。関数はページ側に送られるので、テストの変数は使えません（第 2 引数で JSON 値を渡します）。
-- `browser.cookies(urls?)` は、相対パス（`'/api/todos'`）や URL 配列（`['/api/todos', 'https://auth.example.com']`）を受け取り、domain・path・`Secure` 属性に一致してその URL へ送信対象になる cookie だけを絞り込めます（実際に個別の通信で送られたヘッダーを調べる場合は `waitForRequest` などでリクエスト側を見ます）。[第 10 章](/chapters/10-api-testing/)でブラウザのセッション cookie を API リクエストへ引き継ぐときにも役立ちます。
+- `browser.cookies(urls?)` は、相対パス（`'/api/todos'`）や URL 配列（`['/api/todos', 'https://auth.example.com']`）を受け取り、domain・path・`Secure` 属性に一致してその URL へ送信対象になる cookie だけを絞り込めます。個別の通信でブラウザが自動付与した `cookie` ヘッダーを確認したい場合は、`browser.route()` でリクエストを捕捉して `route.request.headers.cookie` を読みます（通常の `waitForRequest` 単独では、ブラウザが自動付与する `cookie` ヘッダーは含まれません）。[第 10 章](/chapters/10-api-testing/)でブラウザのセッション cookie を API リクエストへ引き継ぐときにも役立ちます。
 
 ### 4. `browser`: ビューポートとメディア、オフライン切り替え
 

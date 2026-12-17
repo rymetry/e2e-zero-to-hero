@@ -103,13 +103,38 @@ describe('connection guidance', () => {
 
 describe('no-model learning path and filter consistency', () => {
   const CHAPTERS_BY_SLUG = new Map(CHAPTERS.map((ch) => [ch.slug, ch]));
+  const NO_MODEL_PATH_PARTIAL_SLUGS = [
+    '08-debugging',
+    '11-page-objects-and-visual',
+  ] as const;
 
-  function extractSection(source: string, heading: string): string {
-    const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const match = source.match(
-      new RegExp(`^## ${escaped}\\r?\\n([\\s\\S]*?)(?=^## |$)`, 'm'),
-    );
-    return match?.[1] ?? '';
+  function extractSection(source: string, heading: string): string | undefined {
+    const lines = source.split(/\r?\n/);
+    const headingLine = `## ${heading}`;
+    let inFence = false;
+    let start = -1;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (/^```/.test(lines[i])) {
+        inFence = !inFence;
+        continue;
+      }
+      if (!inFence && lines[i] === headingLine) {
+        start = i;
+        break;
+      }
+    }
+    if (start === -1) return undefined;
+
+    const body: string[] = [];
+    for (let i = start + 1; i < lines.length; i += 1) {
+      if (/^```/.test(lines[i])) {
+        inFence = !inFence;
+      } else if (!inFence && /^## /.test(lines[i])) {
+        break;
+      }
+      body.push(lines[i]);
+    }
+    return body.join('\n').trim();
   }
 
   function extractChapterSlugs(text: string): string[] {
@@ -117,6 +142,55 @@ describe('no-model learning path and filter consistency', () => {
       (match) => match[1],
     );
   }
+
+  // ## 前提 の箇条書き項目のみを対象とし、箇条書き外の補足段落（任意のスキップ案内など）は必須前提とみなさない。
+  function extractPrerequisiteBulletSlugs(section: string): string[] {
+    const bulletLines = section
+      .split(/\r?\n/)
+      .filter((line) => /^\s*-\s+/.test(line));
+    return extractChapterSlugs(bulletLines.join('\n'));
+  }
+
+  it('extracts multi-line prerequisite sections across blank lines and through EOF', () => {
+    const withNextHeading = [
+      '## 前提',
+      '',
+      '- [第 04 章](/chapters/04-test-structure/)を終えていること。',
+      '- [第 06 章](/chapters/06-agent-steps/)の修了が必須です。',
+      '',
+      '補足として[第 13 章](/chapters/13-explore/)も参照できます。',
+      '',
+      '## 一緒にやってみる',
+      '',
+      '- [第 07 章](/chapters/07-replay-cache/)への本文リンク。',
+    ].join('\n');
+
+    const extracted = extractSection(withNextHeading, '前提');
+    expect(extracted).toBeDefined();
+    expect(extractPrerequisiteBulletSlugs(extracted ?? '')).toEqual([
+      '04-test-structure',
+      '06-agent-steps',
+    ]);
+
+    const atEof = [
+      '## 概要',
+      '',
+      '本文',
+      '',
+      '## 前提',
+      '',
+      '- [第 05 章](/chapters/05-app-and-browser/)を終えていること。',
+      '- [第 09 章](/chapters/09-authentication/)を終えていること。',
+    ].join('\n');
+
+    const eofExtracted = extractSection(atEof, '前提');
+    expect(eofExtracted).toBeDefined();
+    expect(extractPrerequisiteBulletSlugs(eofExtracted ?? '')).toEqual([
+      '05-app-and-browser',
+      '09-authentication',
+    ]);
+    expect(extractSection(atEof, '存在しない見出し')).toBeUndefined();
+  });
 
   it('classifies real chapters consistently across no-model and uses-model filters', () => {
     const sorted = sortChapters(CHAPTERS);
@@ -149,7 +223,7 @@ describe('no-model learning path and filter consistency', () => {
     }
   });
 
-  it('lists valid non-required chapters covering all none and optional chapters in the curriculum no-model guide', () => {
+  it('lists valid non-required chapters covering all none, optional, and filter-hidden partial path chapters in the curriculum no-model guide', () => {
     const curriculumSource = readFileSync(
       new URL('../pages/curriculum.astro', import.meta.url),
       'utf8',
@@ -186,23 +260,63 @@ describe('no-model learning path and filter consistency', () => {
         ).toBe(true);
       }
     }
+
+    const noModelFilterSlugs = new Set(
+      filterChapters(sortChapters(CHAPTERS), 'no-model', new Set()).map(
+        (ch) => ch.slug,
+      ),
+    );
+    for (const slug of NO_MODEL_PATH_PARTIAL_SLUGS) {
+      const chapter = CHAPTERS_BY_SLUG.get(slug);
+      expect(chapter?.modelRequirement).toBe('partial');
+      expect(noModelFilterSlugs.has(slug)).toBe(false);
+      expect(
+        linkedSet.has(slug),
+        `partial chapter "${slug}" is hidden by the no-model filter and must be linked in the no-model guide`,
+      ).toBe(true);
+    }
   });
 
-  it('does not link model-required chapters in prerequisites of model-none chapters', () => {
+  it('does not link model-required chapters in prerequisite bullets of model-none chapters', () => {
     const noneChapters = CHAPTERS.filter(
       (ch) => ch.modelRequirement === 'none',
     );
     expect(noneChapters.length).toBeGreaterThan(0);
 
+    let inspectedChapters = 0;
+    let inspectedLinks = 0;
+
     for (const ch of noneChapters) {
       const prereqSection = extractSection(ch.source, '前提');
-      for (const slug of extractChapterSlugs(prereqSection)) {
+      if (prereqSection === undefined) continue;
+
+      inspectedChapters += 1;
+      expect(
+        prereqSection.length,
+        `model-none chapter "${ch.slug}" has an empty 前提 section`,
+      ).toBeGreaterThan(0);
+
+      const slugs = extractPrerequisiteBulletSlugs(prereqSection);
+      expect(
+        slugs.length,
+        `model-none chapter "${ch.slug}" has no chapter links in 前提 bullets`,
+      ).toBeGreaterThan(0);
+
+      for (const slug of slugs) {
+        inspectedLinks += 1;
         const target = CHAPTERS_BY_SLUG.get(slug);
+        expect(
+          target,
+          `model-none chapter "${ch.slug}" links unknown chapter "${slug}" in 前提`,
+        ).toBeDefined();
         expect(
           target?.modelRequirement,
           `model-none chapter "${ch.slug}" links model-required chapter "${slug}" in 前提`,
         ).not.toBe('required');
       }
     }
+
+    expect(inspectedChapters).toBeGreaterThan(0);
+    expect(inspectedLinks).toBeGreaterThan(0);
   });
 });
