@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   type ChapterPart,
+  filterChapters,
+  type ModelRequirement,
   PART_2_PREVIEW,
   sortChapters,
 } from './chapter-utils';
@@ -22,9 +24,15 @@ const CHAPTERS = readdirSync(CHAPTERS_DIR)
   .map((file) => {
     const source = readFileSync(new URL(file, CHAPTERS_DIR), 'utf8');
     return {
+      slug: file.replace(/\.mdx$/, ''),
       order: Number(frontmatterValue(source, 'order')),
       part: frontmatterValue(source, 'part') as ChapterPart,
       chapterNumber: frontmatterValue(source, 'chapterNumber'),
+      modelRequirement: frontmatterValue(
+        source,
+        'modelRequirement',
+      ) as ModelRequirement,
+      source,
     };
   });
 
@@ -91,4 +99,110 @@ describe('connection guidance', () => {
       expect(text).toContain(LOCAL_SANDBOX_NOTICE);
     },
   );
+});
+
+describe('no-model learning path and filter consistency', () => {
+  const CHAPTERS_BY_SLUG = new Map(CHAPTERS.map((ch) => [ch.slug, ch]));
+
+  function extractSection(source: string, heading: string): string {
+    const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = source.match(
+      new RegExp(`^## ${escaped}\\r?\\n([\\s\\S]*?)(?=^## |$)`, 'm'),
+    );
+    return match?.[1] ?? '';
+  }
+
+  function extractChapterSlugs(text: string): string[] {
+    return [...text.matchAll(/\/chapters\/([a-z0-9-]+)\//g)].map(
+      (match) => match[1],
+    );
+  }
+
+  it('classifies real chapters consistently across no-model and uses-model filters', () => {
+    const sorted = sortChapters(CHAPTERS);
+    const noModel = filterChapters(sorted, 'no-model', new Set());
+    const usesModel = filterChapters(sorted, 'uses-model', new Set());
+
+    expect(noModel.length).toBeGreaterThan(0);
+    expect(usesModel.length).toBeGreaterThan(0);
+    expect(noModel.map((ch) => ch.slug)).toEqual(
+      sorted
+        .filter(
+          (ch) =>
+            ch.modelRequirement === 'none' ||
+            ch.modelRequirement === 'optional',
+        )
+        .map((ch) => ch.slug),
+    );
+    expect(usesModel.map((ch) => ch.slug)).toEqual(
+      sorted
+        .filter((ch) => ch.modelRequirement !== 'none')
+        .map((ch) => ch.slug),
+    );
+    for (const ch of sorted.filter((c) => c.modelRequirement === 'optional')) {
+      expect(noModel.map((c) => c.slug)).toContain(ch.slug);
+      expect(usesModel.map((c) => c.slug)).toContain(ch.slug);
+    }
+    for (const ch of noModel) {
+      expect(ch.modelRequirement).not.toBe('partial');
+      expect(ch.modelRequirement).not.toBe('required');
+    }
+  });
+
+  it('lists valid non-required chapters covering all none and optional chapters in the curriculum no-model guide', () => {
+    const curriculumSource = readFileSync(
+      new URL('../pages/curriculum.astro', import.meta.url),
+      'utf8',
+    );
+    const guideSection = curriculumSource.match(
+      /<section\b[^>]*\bdata-no-model-path\b[^>]*>([\s\S]*?)<\/section>/,
+    )?.[1];
+
+    expect(guideSection).toBeDefined();
+    const linkedSlugs = extractChapterSlugs(guideSection ?? '');
+    expect(linkedSlugs.length).toBeGreaterThan(0);
+
+    for (const slug of linkedSlugs) {
+      const chapter = CHAPTERS_BY_SLUG.get(slug);
+      expect(
+        chapter,
+        `unknown chapter slug "${slug}" in no-model guide`,
+      ).toBeDefined();
+      expect(
+        chapter?.modelRequirement,
+        `required-model chapter "${slug}" must not appear in the no-model guide`,
+      ).not.toBe('required');
+    }
+
+    const linkedSet = new Set(linkedSlugs);
+    for (const ch of CHAPTERS) {
+      if (
+        ch.modelRequirement === 'none' ||
+        ch.modelRequirement === 'optional'
+      ) {
+        expect(
+          linkedSet.has(ch.slug),
+          `chapter "${ch.slug}" (${ch.modelRequirement}) should be linked in the no-model guide`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('does not link model-required chapters in prerequisites of model-none chapters', () => {
+    const noneChapters = CHAPTERS.filter(
+      (ch) => ch.modelRequirement === 'none',
+    );
+    expect(noneChapters.length).toBeGreaterThan(0);
+
+    for (const ch of noneChapters) {
+      const prereqSection = extractSection(ch.source, '前提');
+      for (const slug of extractChapterSlugs(prereqSection)) {
+        const target = CHAPTERS_BY_SLUG.get(slug);
+        expect(
+          target?.modelRequirement,
+          `model-none chapter "${ch.slug}" links model-required chapter "${slug}" in 前提`,
+        ).not.toBe('required');
+      }
+    }
+  });
 });

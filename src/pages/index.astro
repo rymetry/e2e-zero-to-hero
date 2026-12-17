@@ -41,7 +41,7 @@ const stages = [
   {
     range: '第 06〜08 章',
     name: 'AI Agent とデバッグ',
-    model: 'AI モデル使用',
+    model: 'AI モデル使用（第 08 章は一部のみ）',
     summary:
       'agent.act / assert / extract の使い分け、リプレイキャッシュによるゼロトークン再生、--step と trace.md 解析を実践します。',
     href: '/chapters/06-agent-steps/',
@@ -57,7 +57,7 @@ const stages = [
   {
     range: '第 12〜16 章・付録 A',
     name: 'CI・自動探索・MCP・外部連携・マルチセッション',
-    model: 'AI モデル使用（一部任意）',
+    model: '第 12・15・16 章はモデル不要で完走可',
     summary:
       'HTML レポーターと CI 並列実行、e2e explore --changed-since、MCP run_code、外部サービス連携（services）、@e2e-dev/core によるマルチセッションと単体自動化、周辺エコシステムまで網羅します。',
     href: '/chapters/12-ci-and-reporters/',
@@ -237,16 +237,16 @@ const connectionModes = [
         </div>
 
         <div class="editorial-row">
-          <h3 class="editorial-row-title">Testing Sandbox で準備ゼロ開始</h3>
+          <h3 class="editorial-row-title">Testing Sandbox でローカル構築なし開始</h3>
           <p class="editorial-row-body">
             Todo・認証・API に加え、フォーム・UI コントロール・ファイル送信・iframe・ネットワーク遅延などの練習画面を備えた Testing Sandbox を公開しています。訪問者ごとにセッションが独立し、Reset session ボタンでいつでも初期化できます。
           </p>
         </div>
 
         <div class="editorial-row">
-          <h3 class="editorial-row-title">第 05 章まで AI モデル不要</h3>
+          <h3 class="editorial-row-title">AI モデルなしでも実務範囲まで習得</h3>
           <p class="editorial-row-body">
-            ロケータ・アサーション・フィクスチャ・ネットワーク制御といった壊れにくい E2E の基礎を API キーなしで完走できます。第 06 章から AI Agent とリプレイキャッシュへ自然に接続します。
+            第 00〜05 章の基礎に加えて、第 08 章のデバッグ、第 09〜10 章の認証と API、第 11 章のページオブジェクトとビジュアル比較、第 12 章の CI、第 15〜16 章の外部サービス連携とマルチセッションまで API キーなしで学べます。AI モデルを使う場合は、第 06 章から AI Agent とリプレイキャッシュへ自然に接続します（<a href="/curriculum/#no-model-path" class="lab-link">モデル不要の学習経路</a>）。
           </p>
         </div>
       </div>

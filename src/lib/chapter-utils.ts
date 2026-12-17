@@ -73,7 +73,11 @@ export function filterChapters<
     case 'all':
       return [...chapters];
     case 'no-model':
-      return chapters.filter((chapter) => chapter.modelRequirement === 'none');
+      return chapters.filter(
+        (chapter) =>
+          chapter.modelRequirement === 'none' ||
+          chapter.modelRequirement === 'optional',
+      );
     case 'uses-model':
       return chapters.filter((chapter) => chapter.modelRequirement !== 'none');
     case 'incomplete':
