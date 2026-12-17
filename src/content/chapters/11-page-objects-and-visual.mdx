@@ -7,7 +7,7 @@ summary: "画面操作をページオブジェクトとフィクスチャに整�
 modelRequirement: "partial"
 estimatedMinutes: 30
 prerequisites:
-  - "第 10 章までを終えていること（agent.act を使う場合はモデルの設定が必要）"
+  - "第 10 章までを終えていること（第 3 節と章末演習前半の agent.act を試す場合のみ第 06 章のモデル設定が必要。ロケータ・フィクスチャ・ビジュアル比較はモデル不要）"
 solutionFiles:
   - filename: "login-page.ts"
     lang: "ts"
@@ -25,8 +25,9 @@ solutionFiles:
 
 ## 前提
 
-- [第 10 章](/chapters/10-api-testing/)までを終えていること。
-- `agent.act` を使う場合は、[第 06 章](/chapters/06-agent-steps/)の手順でモデルを設定します。ロケータを使うテストとビジュアル比較は、モデルなしで実行できます。
+- [第 10 章](/chapters/10-api-testing/)までを終えていること（第 06〜07 章を飛ばしていても問題ありません）。
+- モデル不要で進められる範囲: 第 1 節（`TodosPage` のロケータ操作）、第 2 節（`seedTodos` フィクスチャ）、第 4 節（`toHaveScreenshot` のビジュアル比較）、および章末演習後半の「ロケータでサインインを確かめる」。
+- モデルが必要な範囲: 第 3 節の `todos-agent.e2e.ts` と章末演習前半の「`agent.act` でサインインを確かめる」（[第 06 章](/chapters/06-agent-steps/)の手順でモデルを設定します）。
 
 ## 一緒にやってみる
 
@@ -54,7 +55,9 @@ export class TodosPage {
   }
 
   item(title: string): Locator {
-    return this.items.filter({ hasText: title });
+    return this.items.filter({
+      has: this.screen.getByRole('checkbox', title),
+    });
   }
 
   async add(title: string): Promise<void> {
@@ -84,6 +87,7 @@ export class TodosPage {
 
 - `class` は「関連する変数と関数をひとまとめにしたもの」と読めば十分です。`constructor` が `new TodosPage(screen)` のときに動き、`this.input` のようにロケータを持ちます。
 - ロケータは遅延評価（第 02 章）なので、`constructor` で全部作っておいても画面を探しに行きません。使われたときに探します。
+- `item(title)` で `this.items.filter({ hasText: title })` ではなく `this.items.filter({ has: this.screen.getByRole('checkbox', title) })` を使っているのは、`hasText` が行全体のテキスト（子孫の `Delete` ボタン文字列も含む）に対する部分一致だからです。`Buy milk` と `Buy milk today` のように似たタイトルが並ぶと、`hasText: 'Buy milk'` は両方の行に一致して `LOCATOR_AMBIGUOUS` になります。`filter({ has })` は「指定した子孫ロケータを含む行だけを残す」絞り込みで、`getByRole('checkbox', title)` はチェックボックス名の完全一致なので対象の 1 行だけを特定できます（まったく同じタイトルの Todo が複数ある画面では、さらに別の識別子が必要です）。
 - 「Add ボタンを押すと Todo が追加される」ことを確かめたいときは、入力欄とボタンをロケータで指定する `add` を使います。登録までの手順が変わっても「指定した名前の Todo を追加できる」ことを確かめたいときは、`addWithAgent` でそのゴールを渡し、操作をモデルに任せます。
 
 ### 2. フィクスチャで配る（`request` + `browser.cookies('/api/todos')`）
@@ -105,10 +109,13 @@ export const test = base.extend<{
   seedTodos: async ({ browser, request }, use) => {
     await use(async (titles) => {
       const cookies = await browser.cookies('/api/todos');
+      if (!cookies.some((c) => c.name === 'sid')) {
+        throw new Error('sid cookie is missing; open /todos and wait for initial load before calling seedTodos');
+      }
       const cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
       for (const title of titles) {
         const response = await request.post('/api/todos', {
-          headers: cookie ? { cookie } : {},
+          headers: { cookie },
           json: { title },
         });
         if (response.status < 200 || response.status >= 300) {
@@ -384,7 +391,7 @@ npx e2e run tests/11-page-objects-and-visual/login-page.e2e.ts --exclude-tag age
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
 | ページオブジェクトのファイルがテストとして拾われる | ファイル名が `.e2e.ts` で終わっている | `.ts` にする |
-| `browser.cookies('/api/todos')` が空 | `app.open` 直後で、アプリがまだ cookie を発行していない | 画面の描画を `locator.waitFor()` で待ってから読む |
+| `sid cookie is missing` で失敗する（`browser.cookies('/api/todos')` が空） | `app.open` 直後で、アプリがまだ `sid` cookie を発行していない | 画面の描画を `locator.waitFor()` で待ってから `seedTodos` を呼ぶ |
 | `toHaveScreenshot` が 1 回目に失敗 | 仕様。基準画像が無い | 画像を確認してコミットし、もう一度実行 |
 | 同じ実行の中で 2 回目の比較も失敗 | 同じ実行で書いた基準とは比べない | 次の実行で比べる |
 | 毎回わずかに違う | 動く部分がある | `mask` か `maxDiffPixelRatio` を使う |

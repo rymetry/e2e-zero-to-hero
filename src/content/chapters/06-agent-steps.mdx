@@ -62,7 +62,7 @@ Codex なら、アダプタに `@agentclientprotocol/codex-acp` を入れ、`cla
 - `e2e explore`（第 13 章）は、`claudeCode()` / `codex()` をそのまま探索に使います。
 - `executor` と同じエントリには、`system` もプロジェクトツール（付録 A の `tools`）も置けません。置くと設定の読み込みが `INVALID_CONFIG` で失敗します。ルールを足すときは `claudeCode({ system })` / `codex({ system })` に渡します（エージェントへの最初の指示に追記されます）。プロジェクトツールは、付録 A の `agents.tooled` のように、`model` を持つ別の名前付きエントリに置きます。
 
-`@e2e-dev/acp` を使う場合は、下の `e2e login` や `ai` / `@ai-sdk/openai` の導入と第 1 節の `model` 設定は不要で、そのまま第 2 節へ進めます。ここでは ChatGPT サブスクリプションを例にします（他のプランでもテストコード自体はまったく同じです）。サインインが未完了だと `MODEL_PROVIDER_FAILED` で失敗します。
+`@e2e-dev/acp` を使う場合は、下の `e2e login` や `ai` / `@ai-sdk/openai` の導入と第 1 節の `model` 設定は不要で、そのまま第 2 節へ進めます（付録 A のプロジェクトツールを試すときだけ AI SDK の `model` を追加します）。ここでは ChatGPT サブスクリプションを例にします（他のプランでもテストコード自体はまったく同じです）。サインインが未完了だと `MODEL_PROVIDER_FAILED` で失敗します。
 
 ```bash
 npx e2e login openai
@@ -105,7 +105,7 @@ export default defineConfig({
 ```
 
 - `model` が `agent.*` の呼び出しを処理するモデルです。ローカルでは ChatGPT サブスクリプション（`chatgpt(...)`）、`AI_GATEWAY_API_KEY` があれば API 経由（`gateway(...)`）に切り替わります。SuperGrok を使う場合は `npx e2e login spacexsi` のうえで `grok('grok-4')` を指定します。
-- `system` は「どう振る舞うか」の指示で、`act` のループだけが読みます。
+- `system` は「どう振る舞うか」の指示で、組み込みエージェントでは `act` のループ（および `{ explore: true }` を付けた `assert`）が読みます（通常の `assert`、`waitFor`、`extract` では使いません）。
 
 実行の先頭に出る `model chatgpt.responses/gpt-6-luna` が、この設定が読まれた印です。
 
@@ -276,7 +276,7 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 
 | 置き場所 | 内容 | 誰が読むか |
 | --- | --- | --- |
-| `agents.<name>.system`（config） | どう振る舞うか。慎重さ、やってはいけないこと、ダイアログの扱い | `act` のループだけ |
+| `agents.<name>.system`（config） | どう振る舞うか。慎重さ、やってはいけないこと、ダイアログの扱い | `act` のループと `{ explore: true }` の `assert`（通常の `assert`・`waitFor`・`extract` では不使用） |
 | `agents.<name>.context`（config） | このアプリでは何を何と呼ぶか。画面名、メニューの場所、用語 | すべてのモデル呼び出し（`assert` などの判定も） |
 | `agentContext`（テストや `describe`） | そのテストだけが知っている事実。seed データの名前など | そのテストのすべてのモデル呼び出し |
 
@@ -290,7 +290,7 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 - **1 テスト = 1 つの振る舞い**。検証したい振る舞いが 2 つあるならテストを分け、準備の `act` と本操作の `act` の間は `locator.waitFor()` で整えます。
 - **値は `params`**。文章には埋め込まずに渡します。
 - **手順を書かない**。「スクロールして」「少し待って」は要りません。
-- **末尾に `expect`（または `agent.assert`）**。モデルの判断ではなく画面の事実で結果を固定し、リプレイキャッシュの記録も確定させます。
+- **末尾に `expect`（必要なら `agent.assert`）**。要素や値が明確なら決定論的な `expect` で画面の事実を固定し、画面全体の読み取りなどモデルの解釈が要るときだけ `agent.assert` を使います。どちらも後続確認として通り、リプレイキャッシュの記録を確定させます。
 
 ### 完成形
 
@@ -345,7 +345,7 @@ npx e2e run tests/06-agent-steps
 
 ## まとめ
 
-- `act` にはゴールを渡します。画面の言葉で書き、1 テスト 1 振る舞いに絞り、値は `params` で渡します。途中の準備待ちは `locator.waitFor()`、結果の固定はテスト末尾の `expect`（または `agent.assert`）に置くのが基本です。
+- `act` にはゴールを渡します。画面の言葉で書き、1 テスト 1 振る舞いに絞り、値は `params` で渡します。途中の準備待ちは `locator.waitFor()`、結果の確認は明確な事実なら `expect`、自然言語での判断が要るなら `agent.assert` をテスト末尾に置くのが基本です。
 - `assert` / `waitFor` / `extract` は画面への質問です。待つのは `waitFor` だけで、どれもキャッシュには乗りません。
 - 語彙は `context` / `agentContext` で、振る舞いは `system` で伝えます。
 - 費用はトークン数で見えます。`act` 1 回で 2 万トークン前後が目安です。

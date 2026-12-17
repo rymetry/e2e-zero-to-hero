@@ -307,7 +307,7 @@ const tocItems = [
         <section id="agent" class="ref-section">
           <h2 class="lab-heading">AI Agent API とリプレイキャッシュ</h2>
           <p class="ref-lead">
-            <code>agent.act</code> の手順は、後に続く確認（locator の expect や agent.assert など）が通った試行の終わりにキャッシュへ記録されます。次回の実行で記録が画面に一致すると、モデルを呼ばずに再生できます。assert / waitFor / extract は毎回モデルを呼びます。ランナーなしの単体セッションでも、<code>createAgent</code> で同じ操作とリプレイキャッシュを使えます（詳細は
+            <code>agent.act</code> の手順は、操作後に観測可能な画面や URL の変化があり、かつ後に続く確認（locator の expect や agent.assert など）が通った試行の終わりにキャッシュへ記録されます（変化の無いステップは <code>no-change</code> となり保存されません）。次回の実行で記録が画面に一致すると、モデルを呼ばずに再生できます。assert / waitFor / extract は毎回モデルを呼びます。ランナーなしの単体セッションでも、<code>createAgent</code> で同じ操作とリプレイキャッシュを使えます（詳細は
             <a href="/chapters/06-agent-steps/" class="lab-link">第 06 章</a>・
             <a href="/chapters/07-replay-cache/" class="lab-link">第 07 章</a>・
             <a href="/chapters/16-core-and-multi-session/" class="lab-link">第 16 章</a>）。
@@ -324,7 +324,7 @@ const tocItems = [
               <tbody>
                 <tr>
                   <td class="mono-agent">agent.act(instruction)</td>
-                  <td>自然言語で操作を実行し、後続の確認が通れば手順をリプレイキャッシュへ保存</td>
+                  <td>自然言語で操作を実行し、観測可能な変化と後続の確認が通れば手順をリプレイキャッシュへ保存</td>
                 </tr>
                 <tr>
                   <td class="mono-agent">agent.assert(condition)</td>

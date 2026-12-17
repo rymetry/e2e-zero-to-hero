@@ -143,7 +143,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 - キャッシュの記録は「操作の列」です。操作の対象は**ロールと名前と test id**で覚えています。リプレイ時はこれで部品を探し直すので、HTML が多少変わっても、名前が同じならリプレイできます。
 - `recordedFor` は、どのテストのどのゴールを記録したかを示す情報です。記録の**鍵**（ファイル名になるハッシュ）には、テストファイルとテスト名、ターゲット、ゴールの文（`instructionDigest`）、`params` の値（`paramsDigest`）、agent の名前（と `context`、`agentContext`）のほか、使うエンジンの種類、`projectId`、アプリの identity なども含まれます。**このどれかを変えると別の鍵になり、記録し直し**です。テスト名を変えるだけで、そのテストの全ゴールが再記録されます。
 - モデルを変更したりエンジンを更新したりしても、キャッシュは無効化されません。
-- `startPath` / `endPath` は、リプレイできる条件です。記録時と違うページで始まるとリプレイしません。
+- `startPath` / `endPath` は、リプレイできる条件です。記録時と違うページで始まると、先頭の操作がページ遷移（`navigate`）でない限りリプレイせず `wrong-context` になります（最初の操作が `navigate` の記録なら、別のページから始めても遷移してリプレイできます）。
 
 ### 3. リプレイの仕組みと、リプレイできないとき、`--strict-cache`
 
@@ -152,7 +152,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
 | `reason` | 意味 |
 | --- | --- |
 | `no-entry` | 記録が無い（初回、または鍵が変わった） |
-| `wrong-context` | 記録時と違うページで始まった |
+| `wrong-context` | 記録時と違うページで始まった（先頭の操作が `navigate` でない場合） |
 | `target-not-found` / `target-ambiguous` | 記録した部品が見つからない / 複数ある |
 | `end-mismatch` | 操作後の画面が記録時と違う |
 | `gap` | 安全にリプレイできない操作を含む（変更を伴うプロジェクトツールの呼び出し、画面から読んだ値・現在の日付から求めた値・スクリーンショットから読んだ値の入力） |
@@ -261,7 +261,7 @@ npx e2e run tests/07-replay-cache
 
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
-| 毎回 `missed no-entry` | `act` の後に確認（`expect(locator)` 等）が無い、または毎回鍵が変わる（`Date.now()` を `unique` で包んでいない等） | `expect` を置く。毎回変わる値は `unique()` |
+| 毎回 `missed no-entry`（または `not saved`） | `act` の後に確認（`expect(locator)` 等）が無い、操作後に観測可能な画面・URL の変化が無く `no-change` で保存されなかった、または毎回鍵が変わる（`Date.now()` を `unique` で包んでいない等） | `expect` を置く。毎回変わる値は `unique()`。画面や URL が変わらないステップは保存されない仕様のためライブ実行として扱う |
 | 直したのに古い挙動で通る | リプレイされている | `--no-cache` で 1 回確認 |
 | 毎回 `not replayed: truncated` | 記録が上限に達した（操作が多すぎる、長い文字列や秘密の値そのものを入力した等）、または名前の無い部品を操作した | ゴールを小さなステップに分ける。秘密は `Secret` で渡す。名前の無い部品には名前（ラベル）を付けるか、名前のあるコンテナに入れる |
 | `REPLAY_STALE` | `--strict-cache` 下で既存の記録がリプレイできなくなった（UI の変化など）、または同じステップの記録が別の鍵で残っている | ローカルで `read-write`（`--strict-cache` なし）で走らせて記録し直し、コミット |
@@ -269,7 +269,7 @@ npx e2e run tests/07-replay-cache
 
 ## まとめ
 
-- `act` の後の確認（`expect(locator)` 等）が通ると attempt の終わりに記録され、次回はリプレイされます。`assert` 系は毎回モデルを呼びます。
+- `act` の後の確認（`expect(locator)` 等）が通ると attempt の終わりに記録され、次回はリプレイされます。ただし、操作後に観測できる画面や URL の変化が無いステップは、確認が通っても `no-change` 扱いとなり保存されません（付録 A のツール専用ステップなど）。`assert` 系は毎回モデルを呼びます。
 - 鍵にはテスト名・ファイル・ゴールの文・`params`・agent が入ります。毎回変わる値は `unique()` で包みます。
 - リプレイできないときはモデルが引き継ぎます。CI では `--strict-cache` で古い記録の陳腐化を検知できます（未記録ステップはライブ実行されます）。
 - `--no-cache` を使うのは「疑うとき」と「仕上げの 1 回」だけです。`.e2e/cache/` はコミットして共有できます。

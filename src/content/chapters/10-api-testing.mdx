@@ -198,7 +198,7 @@ test('signs in and upgrades billing through the API', async ({ request }) => {
 
 ### 4. 後から揃う値を待つ: `expect.poll`
 
-API が「受け付けました」と答えた後に、非同期で書き込みが反映される設計では、`expect.poll` で揃うまで読み直します。同じく `api.e2e.ts` の `describe('todos and auth API', ...)` の末尾に追加します。
+API が「受け付けました」と答えた後に、非同期で書き込みが反映される設計では、`expect.poll` で揃うまで読み直します。Testing Sandbox の `POST /api/todos` は同期で書き込むため、次の例ではあえて `request.post` を `await` せずに読み取りと並走させ、後から値が揃う動きを再現しています。同じく `api.e2e.ts` の `describe('todos and auth API', ...)` の末尾に追加します。
 
 ```ts
 test('poll a value that settles later', async ({ request }) => {
@@ -223,7 +223,8 @@ test('poll a value that settles later', async ({ request }) => {
 **観察ポイント**
 
 - `expect.poll(読む関数, { timeout, intervals, message })` は、関数を繰り返し呼んでマッチャーが通るまで待ちます。
-- 未 `await` の `request` がテスト終了時に残っていると `STEP_NOT_AWAITED` で失敗するため、投げっぱなしにした `createPending` も最後に `await` して完了を確かめます。
+- 未 `await` の `request` がテスト終了時に残っていると `STEP_NOT_AWAITED` で失敗するため、並走させた `createPending` も最後に `await` して完了を確かめます。
+- 実務で `202 Accepted` のような非同期反映 API をテストするときは、まず `const created = await request.post(...)` で受付成功（`expect(created).toBeOK()`）を確かめてから `expect.poll` で結果を読み直します。受付自体が 4xx / 5xx で失敗したときに、無意味なポーリング待ちを避けるためです。
 
 ### 5. ブラウザのセッションを API に引き継ぐ（`browser.cookies(url)`）
 
@@ -260,14 +261,15 @@ export const test = base.extend<{
     } finally {
       if (titlesToDelete.length > 0) {
         const listRes = await api('/api/todos');
-        if (listRes.status >= 200 && listRes.status < 300) {
-          const todos = (await listRes.json()) as { id: number; title: string }[];
-          for (const todo of todos) {
-            if (titlesToDelete.includes(todo.title)) {
-              const removed = await api(`/api/todos/${todo.id}`, { method: 'DELETE' });
-              if ((removed.status < 200 || removed.status >= 300) && removed.status !== 404) {
-                throw new Error(`cleanup DELETE /api/todos/${todo.id} failed with ${removed.status}`);
-              }
+        if (listRes.status < 200 || listRes.status >= 300) {
+          throw new Error(`cleanup GET /api/todos failed with ${listRes.status}`);
+        }
+        const todos = (await listRes.json()) as { id: number; title: string }[];
+        for (const todo of todos) {
+          if (titlesToDelete.includes(todo.title)) {
+            const removed = await api(`/api/todos/${todo.id}`, { method: 'DELETE' });
+            if ((removed.status < 200 || removed.status >= 300) && removed.status !== 404) {
+              throw new Error(`cleanup DELETE /api/todos/${todo.id} failed with ${removed.status}`);
             }
           }
         }
@@ -277,7 +279,7 @@ export const test = base.extend<{
 });
 ```
 
-使う側の `tests/10-api-testing/signed-in-api.e2e.ts` です。共有セッション `alice` に追加した todo は、`cleanupTodos` フィクスチャの `finally` で確実に片付けます（テストが途中で失敗しても後処理が走り、同じテストを 2 回続けて実行しても通ります）。
+使う側の `tests/10-api-testing/signed-in-api.e2e.ts` です。共有セッション `alice` に追加した todo は、`cleanupTodos` フィクスチャの `finally` で後片付けを実行します。テストが途中で失敗しても `finally` が走り、一覧取得（`GET /api/todos`）や削除（`DELETE /api/todos/:id`）が非 2xx で失敗した場合は例外を投げて後片付けの失敗を見逃さないようにしています。なお、同名の既存データがあり得る実務環境では、作成した ID の記録や実行ごとに一意なタイトルで削除対象を限定します。
 
 ```ts title="tests/10-api-testing/signed-in-api.e2e.ts"
 import { expect } from 'e2e';

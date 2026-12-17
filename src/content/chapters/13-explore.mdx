@@ -49,7 +49,7 @@ npx e2e explore --max-steps 3 --timeout 180000 'Explore the todo list like a car
 
 **観察ポイント**
 
-- モデルが自分で「ステップ」（1 つの小さな計画）を立て、操作し、気付いたことを finding として残します。テストと違って、失敗しても止まりません。
+- モデルが自分で「ステップ」（1 つの小さな計画）を立て、操作し、気付いたことを finding として残します。通常のテストと違って、1 つのステップが失敗しただけでは止まりません。ただし、finding を伴わない失敗やブロックが 3 回連続すると、予算が残っていても `stuck` で終了することがあります。
 - `--max-steps 3` なので 3 ステップで終わりました（既定 8、最大 100）。時間の上限は `--timeout`（既定 10 分、最大 2 時間）です。
 
 ### 2. 結果を読む
@@ -184,7 +184,8 @@ jobs:
 ```
 
 - `fetch-depth: 0` が無いと浅いクローンでマージベースが取れず `INVALID_CHANGED_SINCE` で失敗します。
-- config の `reporters` に `github()` を入れていれば、finding が専用の PR コメントに投稿されます（`@e2e-dev/github` のインストールは第 12 章）。
+- PR コメントを投稿するには、探索時に読み込む config の `reporters` に `github()`（`@e2e-dev/github`、第 12 章）が入っている必要があります。第 12 章第 7 節でシャードの重複投稿を防ぐため `github()` を `e2e.merge.config.ts` へ移したままにしている場合は、通常の `e2e.config.ts` には `github()` が無いためコメントが投稿されません。探索で `e2e.merge.config.ts` を再利用するなら、端末・CI ログへ進行状況も出すために `--reporter list` を併記します（`npx e2e explore --config e2e.merge.config.ts --reporter list --changed-since origin/${{ github.base_ref }} --max-steps 4`。`e2e.merge.config.ts` 本体へ `'list'` を足すと第 12 章の `e2e merge-reports` が失敗するため足しません）。あるいは `reporters: ['list', github()]` を持つ探索専用の設定ファイルを分けます。同じジョブでテスト実行と探索を続けて動かす場合は、成果物の上書きを防ぐため `--output .e2e-explore` で出力先も分けます。
+- 探索の実行自体と PR コメントの投稿は別です。`github()` が無い設定やローカル実行・`GITHUB_TOKEN` 未設定でも探索は動き、結果と `report.json` は出力されます（PR コメントは GitHub Actions 上の `pull_request` で `pull-requests: write` と `GITHUB_TOKEN` があるときだけ投稿されます）。
 - **セキュリティ注意**: `pull_request_target` では絶対に実行しないでください。Secrets を保持した状態で fork 側が書いた diff や PR 本文をモデルに読ませることになります。
 
 ### 6. そのほかのオプション
@@ -209,8 +210,8 @@ jobs:
 ## 自分でやってみる
 
 1. 別のゴールで探索を 1 回走らせます（例: `'Explore the sign-in form with wrong and empty inputs and report anything off'`。予算は `--max-steps 3 --timeout 180000`）。
-2. 出た finding を 1 つ選び、`tests/13-explore/repro-login.e2e.ts` に再現テストを書きます。
-3. 手元のメモに「finding の主張」「再現テストの結果」「不具合か仕様か」を書きます。
+2. 出た finding を 1 つ選び、`tests/13-explore/repro-login.e2e.ts` に再現テストを書きます。finding が 0 件だった場合は、`--max-steps` を増やして再実行するか、Assessment に挙がったテスト候補（あるいは下の追加テーマや第 3 節の空白入力検証）を題材にしてテストを書きます。
+3. 手元のメモに「finding の主張（0 件なら確認した仕様や候補）」「再現テストの結果」「不具合か仕様か」を書きます。
 
 サインインフォームのほか、Testing Sandbox の `/forms/layouts`・`/controls/tabs`・`/controls/inputs`・`/tables/smart-table`・`/board`・`/files`・`/practice/frames`・`/practice/network` なども追加の探索テーマとして試せます。
 
@@ -220,7 +221,7 @@ jobs:
 
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
-| 探索が 3 ステップで終わる | `--max-steps` の上限 | 既定 8、最大 100。`--timeout` も合わせて調整 |
+| 探索が 3 ステップで終わる、または `stuck` で止まる | `--max-steps` の上限に達した、または finding なしの失敗・ブロックが 3 回連続した | 予算不足なら `--max-steps`（既定 8、最大 100）と `--timeout` を調整。`stuck` なら `trace.md` で詰まった画面や認証不足を直す |
 | `issue` が出て終了コード 1 | 仕様。issue は失敗扱い | 再現テストで確かめ、仕様なら無視してよい。CI では `continue-on-error: true` を検討 |
 | `INVALID_CHANGED_SINCE` | 浅いクローンで履歴が足りない、または ref 名が誤っている | CI の checkout に `fetch-depth: 0` を付ける |
 | finding のタイトルと `actual` が食い違う | モデルの要約の癖 | `actual` と `steps` を正とする |

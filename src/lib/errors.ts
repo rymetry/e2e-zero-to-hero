@@ -248,8 +248,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     category: 'config',
     symptom: 'テストファイルの収集段階で構文・登録ルール違反として失敗します。',
     cause:
-      'フィクスチャ引数を分割代入で書いていない、廃止された `requires` を使っている、フィクスチャの循環参照や `scope` 不一致があります。',
-    fix: "引数は `async ({ screen }) => {}` 形式で記述し、プラットフォーム指定には `platforms: ['web']` を使います。",
+      'フィクスチャ引数を分割代入で書いていない、廃止された `requires` を使っている、フィクスチャの循環参照や `scope` 不一致がある、または `e2e.config.ts` に未定義の `agent` 名や setup 未定義の `session` 名をテストで指定しています（未定義の `agent` 名は `--exclude-tag` や別ディレクトリの指定時でも収集段階で失敗します）。',
+    fix: "引数は `async ({ screen }) => {}` 形式で記述し、プラットフォーム指定には `platforms: ['web']` を使います。名前付き `agent` はテストファイルを置く前に `e2e.config.ts` の `agents` へ定義し、`session` を消費するテストには対応する `test.setup` を用意します。",
     chapterSlug: '04-test-structure',
     chapterLabel: '第 04 章 テストの構造',
   },
@@ -324,7 +324,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
       '保存済みセッションまたは `@e2e-dev/core` の `SessionState` を復元するタイミングで不一致エラーになり、例外または終了コード 2 で失敗します。',
     cause:
       '保存時とは異なる実行・ターゲット・エンジン・プラットフォーム・アプリ（`app.identity` と環境区分）で復元しようとした、または `@e2e-dev/core` で別のエンジン・プラットフォーム・アプリ（あるいはローカルの `test` と公開 URL の `production` をまたいだホスト）へ `SessionState` を渡しました。',
-    fix: '保存時と同じ実行・ターゲット・エンジン・プラットフォーム・アプリ（単体実行では同じ条件のホスト）で復元します。ローカル同士（`localhost` と `127.0.0.1` など）や公開 URL 同士で URL 表記やベースパスが変わる場合は、保存側と復元側の双方で同じ `app.identity` を指定します。ローカルと公開 URL の間では環境区分が異なり `app.identity` を揃えても復元できないため、状態を引き継がず復元先でサインインし直します。',
+    fix: '保存時と同じ実行・ターゲット・エンジン・プラットフォーム・アプリ（単体実行では同じ条件のホスト）で復元します。同一オリジンのベースパス変更などでは保存側と復元側の双方で同じ `app.identity` を指定します。なお、`app.identity` は e2e の状態照合にのみ効き cookie ドメインやストレージのオリジンは書き換えないため、ホスト名が変わる構成（`127.0.0.1` と `localhost` など）やローカルと公開 URL の間では復元先で認証状態を検証し、必要ならサインインし直します。',
     chapterSlug: '16-core-and-multi-session',
     chapterLabel: '第 16 章 マルチセッションと単体自動化（@e2e-dev/core）',
   },

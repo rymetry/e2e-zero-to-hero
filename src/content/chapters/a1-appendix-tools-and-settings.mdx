@@ -24,7 +24,7 @@ solutionFiles:
   - **環境変数**: 認証情報の差し替え、キャッシュの置き場、CI モードなど。**手を動かす**
   - **telemetry**: CLI が何を送るか、止め方。**手を動かす**
   - **runner API**（`e2e/runner`）: CLI を通さずコードから実行・探索する仕組み。**手を動かす**
-  - **decision model**（`@e2e-dev/decision`）: フル LLM の代わりに小さな判断モデルで `act` を回す仕組み。API キーが要るので**読むだけ**
+  - **decision model**（`@e2e-dev/decision`）: フル LLM の代わりに小さな判断モデルで `act` と `assert` を回す仕組み。API キーが要るので**読むだけ**
 - `@e2e-dev/core`、`@e2e-dev/desktop`、`@e2e-dev/electron`、Next.js 連携、自己修復（self-healing）、ホステッド端末、メールと API エミュレータの連携ガイド、移行ガイドなど発展ドキュメントの案内。
 
 ## 前提
@@ -38,11 +38,14 @@ solutionFiles:
 
 第 06 章の agent は、画面を見て操作することしかできません。「todo を 3 件用意してから」のような準備も、画面から 1 件ずつ入力します。**プロジェクトツール**は、agent に自前の関数を持たせる仕組みです。練習用アプリの API を叩く関数を渡せば、agent は画面を触らずにデータを作れます。
 
-ツールは `e2e.config.ts` に書きます。ここでは `agents.tooled` という**名前付き agent** に 3 つのツール（`seed_todos`、`list_todos`、`reset_session`）を登録します（`default` は第 06〜07 章のまま）。次の抜粋は `ai` と `zod` を使います。第 06 章で入れていなければ、`npm install -D ai zod` を実行します。
+ツールはテストファイルを作る前に `e2e.config.ts` へ書きます。ここでは `agents.tooled` という**名前付き agent** に 3 つのツール（`seed_todos`、`list_todos`、`reset_session`）を登録します。
+
+- 第 06 章で AI SDK の `model` を設定済みの場合は、`default` をそのまま残し、`tooled` に同じ `model` を渡します。`ai` と `zod` が入っていなければ `npm install -D ai zod` を実行します。
+- 第 06 章で `@e2e-dev/acp`（`executor: claudeCode()` など）を選んだ場合は、`default` はそのまま保ちつつ、`tools` を持つ `tooled` 向けに AI SDK の `model` を別途用意します（`executor` と `tools` は同じエントリに置けないためです）。[第 06 章](/chapters/06-agent-steps/)第 1 節のとおり `npm install -D ai zod`（直結プロバイダなら対応パッケージも追加）と認証（`AI_GATEWAY_API_KEY` または `npx e2e login`）を済ませ、`const model = gateway('...')` や `const model = chatgpt('...')` を定義して `tooled` に渡します。
 
 ```ts
-// e2e.config.ts（抜粋）
-import { gateway, tool } from 'ai';
+// e2e.config.ts（抜粋。default と model は第 06 章の構成に合わせる）
+import { tool } from 'ai';
 import { defineTool } from 'e2e/agent';
 import { z } from 'zod';
 
@@ -101,7 +104,7 @@ const resetSession = defineTool(
 export default defineConfig({
   // ...
   agents: {
-    default: { model, system: '...' },
+    default: { model, system: '...' }, // ACP 経路なら { executor: claudeCode() } のまま残す
     tooled: {
       model,
       system: 'You are a thorough QA agent. Prefer the project tools for data setup and for checking data.',
@@ -121,7 +124,7 @@ export default defineConfig({
 
 `description` は人向けではなく**モデル向け**の文です。「何をするか」「引数に何を渡すか」を書きます。ここでは「`sessionId` は `sid` cookie の値」と書いて、モデルが推測せずに済むようにしています。
 
-テストは `agent: 'tooled'` でこの agent を選び、`params` で cookie の値を渡します。`tests/a1-appendix-tools-and-settings/tools.e2e.ts` を作ります。
+`e2e.config.ts` に `agents.tooled` を定義できたら、テストファイル `tests/a1-appendix-tools-and-settings/tools.e2e.ts` を作ります。テストは `agent: 'tooled'` でこの agent を選び、`params` で cookie の値を渡します。なお、`agents.tooled` を定義しないまま `agent: 'tooled'` のテストファイルだけ `tests/` 配下へ置くと、収集段階で全ファイルの agent 名が検証されるため、`--exclude-tag agent` や別ディレクトリの指定を付けても `COLLECTION_ERROR` で失敗します。テストを置く前に `e2e.config.ts` へ `agents.tooled` を追加してください。
 
 ```ts title="tests/a1-appendix-tools-and-settings/tools.e2e.ts"
 import { describe, test } from '@e2e-dev/web';
@@ -173,7 +176,7 @@ npx e2e run tests/a1-appendix-tools-and-settings
 
 ### 2. decision model（読むだけ）
 
-第 06 章の agent は、毎回 LLM に画面を渡して「次に何をするか」を自由文で考えさせます。`@e2e-dev/decision` の **decision model** は、代わりに「操作は tap / type / select / … のどれか」「対象はこの要素のどれか」を**選択肢から確率付きで選ばせ**、文字入力だけ小さなテキストモデルに書かせます。モデルが自由に文を書かないので、安くて速く、出力がセレクタや URL になることもありません。
+第 06 章の agent は、毎回 LLM に画面を渡して「次に何をするか」を自由文で考えさせます。`@e2e-dev/decision` の **decision model** は、代わりに「操作は tap / type / select / … のどれか」「対象はこの要素のどれか」を**選択肢から確率付きで選ばせ**、自由記述が要る部分だけを小さなテキストモデル（`textModel`）に任せます。テキストモデルが担当するのは、`type` の入力値生成、`upload` のファイルパス列挙、`agent.waitFor` と `agent.extract` の応答、および `vision: true` 指定時にツリーに無い要素を指す `tap_at` / `type_at` の対象名や値の特定です。操作選択を自由文にしないため、安くて速く、出力がセレクタや URL になることもありません。
 
 ```ts
 // e2e.config.ts（公式 docs の例）
@@ -200,7 +203,7 @@ agents: {
 | `navigate` が無い | URL はテストコード側（`app.open`）。画面内の移動はリンクの `tap` |
 | `minProbability` / `minConfidence` | 既定は無効。弱い判断を止めるしきい値。自分のテストで精度を測ってから設定する |
 | 3 回続けて失敗するか、何も変わらない | ステップが `blocked` として止まる |
-| `maxModelCalls` | 判断の 1 問 1 問も、文字入力のテキストモデル呼び出しも回数に数えられる |
+| `maxModelCalls` | 判断の 1 問 1 問も、テキストモデル呼び出しも回数に数えられる |
 
 同じパッケージの `decisionFilter()` は、PR の変更に関係するテストだけを選ぶフィルタです（第 12 章の 8 で触れました）。
 
@@ -330,6 +333,7 @@ e2e の周辺パッケージと、必要になったときに読む公式ドキ�
 
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
+| `COLLECTION_ERROR`（`names agent "tooled"`） | `e2e.config.ts` に `agents.tooled` を定義しないまま `agent: 'tooled'` のテストファイルを置いた（`--exclude-tag` や他ディレクトリの実行でも収集時に失敗する） | 先に `e2e.config.ts` へ `agents.tooled` を定義する。使わないなら該当テストファイルを `tests/` の外へ移す |
 | `INVALID_CONFIG`（tools） | ツール名が文法の動詞やランナーの予約名と同じ、または `defineTool` を通していない | 名前を変える。`defineTool(tool(...), { mutates })` で包む |
 | agent がツールを使わない | `description` が曖昧、または goal にツール名が無い | description に「何を」「引数に何を」を書く。goal でツール名を指す |
 | `POLICY_DENIED` | `mutates: true` のツールで `observe()` や `read()` した（`attachScreenshot()` は対象外） | 観察・読み取りは `mutates: false` の別ツールに分ける |

@@ -7,7 +7,7 @@ summary: "@e2e-dev/core の launch と @e2e-dev/web/engine の web を使い、�
 modelRequirement: "optional"
 estimatedMinutes: 35
 prerequisites:
-  - "第 14 章までを終えていること（ローカルの Testing Sandbox を用意しない場合は第 15 章の実習をスキップして進むことが可能）"
+  - "第 05 章と第 09 章を終えていること（ローカルの Testing Sandbox を用意しない場合は第 15 章をスキップ可。第 06〜07 章は第 6 節と章末任意課題の createAgent を試す場合のみ必要）"
   - "Node.js 24.8 以上（または Node.js 22 系の 22.22.3 以上。await using の別例は Node.js 24.8 以上、createAgent の任意演習はモデルが必要）"
 solutionFiles:
   - filename: "scripts/identity-and-cancel.ts"
@@ -35,9 +35,9 @@ solutionFiles:
 
 ## 前提
 
-- [第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)までを終えていること（ローカルの Testing Sandbox を用意しない場合は、[第 15 章](/chapters/15-services/)を読むだけにしてこの章の実習へ進めます）。
+- [第 05 章](/chapters/05-app-and-browser/)と[第 09 章](/chapters/09-authentication/)（`alice` のサインインとセッションの考え方）を終えていること。ローカルの Testing Sandbox を用意しない場合は[第 15 章](/chapters/15-services/)をスキップして進めます。第 06〜07 章や第 13〜14 章を飛ばしていても、モデル不要の実習（第 2〜5 節と章末課題 1〜3）はそのまま完走できます。
 - **Node.js 24.8 以上**（または **Node.js 22 系の 22.22.3 以上**）。この章は公開練習用アプリ（`https://testing-sandbox.rymetry.workers.dev/`）に対してそのまま実行できます。第 5 節の `await using` の別例だけは Node.js 24.8 以上が必要です。
-- 決定論的な協調テスト（第 2〜3 節）、単体スクリプト（第 4〜5 節）、および章末の決定論的な演習課題にモデルは不要です。第 6 節と章末の任意課題（`createAgent`）を試す場合のみモデルを使います。
+- 決定論的な協調テスト（第 2〜3 節）、単体スクリプト（第 4〜5 節）、および章末の決定論的な演習課題にモデルは不要です。第 6 節と章末の任意課題（`createAgent`）を試す場合のみモデル（第 06 章の設定）を使います。
 
 ## 一緒にやってみる
 
@@ -68,7 +68,7 @@ npm install --save-dev --save-exact @e2e-dev/core@0.26.1 @e2e-dev/web@0.17.2
 | `web` | `@e2e-dev/web/engine` | ブラウザエンジンのファクトリ |
 | `createAgent` | `@e2e-dev/core/agent` | 単体セッションへの agent 追加（第 6 節） |
 
-エンジンは必ず **`/engine` サブパス**（`@e2e-dev/web/engine`）から読み込みます。ルートの `@e2e-dev/web` はテストランナー用の `test` や `describe` を合わせて公開しており、`e2e` が入っていない単体プロジェクトでそれらを呼ぶと `RUNNER_NOT_INSTALLED` で失敗するためです。
+エンジンは **`/engine` サブパス**（`@e2e-dev/web/engine`）から読み込むのが推奨です。ルートの `@e2e-dev/web` でも `web()` 自体は動きますが、テストランナー用の `test` や `describe` も合わせて公開しており、`e2e` が入っていない単体プロジェクトでそれらを呼ぶと `RUNNER_NOT_INSTALLED` で失敗します。`/engine` を使えばランナー側のコードや型依存を読み込まずに済みます。
 
 ### 2. テスト内で 2 つ目のセッションを開いて共有ルームを検証する
 
@@ -503,7 +503,11 @@ try {
 
 **URL が変わる環境での `SessionState` 引き継ぎ（`app.identity`）**
 
-`http://localhost:3000` と `http://127.0.0.1:3000` のように接続先の表記が変わると、既定では別アプリ扱いとなり `SESSION_MISMATCH` になります。HTTP(S) の `app.url` では既定の `app.identity` がオリジンとベースパスから決まるため、`/settings` のようにベースパスだけを変えても同様に別アプリとして扱われます。保存側と復元側の両方の `launch` に同じ `app: { url, identity: 'my-app' }` を指定すると一致させられます。ただし、`SessionState` の照合には `app.identity` に加えて環境の区分（`localhost`・`127.0.0.1`・`*.test` などのローカルホストは `test`、それ以外の公開 URL は `production`）も含まれ、`launch` の `app` では環境区分を上書きできません。そのため、同じ `app.identity` で引き継げるのは**ローカル同士**または**公開 URL 同士**（ステージングと本番など）に限られます。ローカルと公開 URL の間では `app.identity` を揃えても `SESSION_MISMATCH` になるため、状態は引き継がず復元先でサインインし直してください。
+`SessionState` を別のホストへ復元するときは、**e2e が状態を受け入れるための照合条件**と、**ブラウザが cookie やストレージを送れる条件**を分けて考える必要があります。
+
+HTTP(S) の `app.url` では既定の `app.identity` がオリジンとベースパスから決まるため、`/settings` のようにベースパスだけを変えても、既定では別アプリ扱いとなり `SESSION_MISMATCH` になります。保存側と復元側の両方の `launch` に同じ `app: { url, identity: 'my-app' }` を指定すると、`SESSION_MISMATCH` を回避して `newSession({ state })` に状態を受け入れさせられます。ただし、照合には `app.identity` に加えて環境の区分（`localhost`・`127.0.0.1`・`*.test` などのローカルホストは `test`、それ以外の公開 URL は `production`）も含まれ、`launch` の `app` では環境区分を上書きできません。ローカルと公開 URL の間では `app.identity` を揃えても `SESSION_MISMATCH` になります。
+
+一方、`app.identity` を揃えても、e2e は保存された cookie のドメインや `localStorage` / `IndexedDB` のオリジンを自動変換しません。たとえば `http://127.0.0.1:3000` で保存した状態を `http://localhost:3000` で同じ `app.identity` を使って復元すると、`newSession({ state })` 自体は成功してもホスト限定の cookie が送信されず、サインイン画面に戻ることがあります。`app.identity` でログイン状態までそのまま引き継げるのは、同一オリジンのベースパス違い（`/` と `/settings` など）や、親ドメイン指定 cookie と同一の認証基盤を共有する構成に限られます。ホスト名やドメインが変わる場合は、復元先で認証済みの表示まで検証し、引き継げない構成なら復元先でサインインし直してください。
 
 **Web 以外のエンジン**
 
@@ -552,12 +556,12 @@ try {
 | --- | --- | --- |
 | `WORKER_PROTOCOL`（`the engine instance already belongs to an e2e host`） | 変数に入れた `web()` のインスタンスを 2 回の `launch()` で使い回した | `launch(web(), ...)` のように毎回新しいエンジンインスタンスを渡す |
 | `WORKER_PROTOCOL`（`the e2e host already has an opening, live, or closing session` または `the host is closed`） | 前のセッションを閉じずに同じホストで `newSession()` を呼んだ、または `host.close()` 後に呼んだ | 先に `await session.close()` する。同時に 2 セッション必要なら別の `host` を `launch` する |
-| `RUNNER_NOT_INSTALLED` | `e2e` の無い単体プロジェクトで `@e2e-dev/web` ルートの `test` 等を呼んだ | 単体スクリプトでは `@e2e-dev/web/engine` から `web` を読み込む |
+| `RUNNER_NOT_INSTALLED` | `e2e` の無い単体プロジェクトで `@e2e-dev/web` ルートの `test`・`describe`・フックを呼んだ（`web()` 自体は動く） | 単体スクリプトでは `@e2e-dev/web/engine` から `web` を読み込む。テストを書く場合は `e2e` を導入する |
 | Node.js 22 で実行すると `SyntaxError: Unexpected identifier 'host'` になる | `await using` を Node.js 22 で読み込むファイルに書いた | Node.js 22/24 共通ファイルは `try / finally` + `await host.close()` にし、`await using` は 24.8 以上向けの別ファイルへ分ける |
 | 共有ルームのテストが他の実行と干渉する | Room ID に固定文字列（`'test-room'` など）を使った | `Generate room` ボタン（または `randomUUID()`）でテストごとに一意の Room ID を作る |
 | `SESSION_INVALID` | `SessionState.import` に別の 32 バイト鍵や壊れた・改ざんされたバイト列を渡した | `export` 時と同じ 32 バイト鍵と完全なバイト列を渡す |
 | `INVALID_ARGUMENT`（`SessionState`） | `export` または `import` に渡した `key` が 32 バイトでない | `randomBytes(32)` などちょうど 32 バイトの `Uint8Array` / `Buffer` を渡す |
-| `SESSION_MISMATCH` | 保存時と異なるエンジン・プラットフォーム・`app.url`（または `app.identity`）、あるいは環境区分（ローカルの `test` と公開 URL の `production`）のホストへ復元した | 同じエンジン・プラットフォーム・アプリに揃える。ローカル同士・公開 URL 同士でアドレス表記やベースパスが変わる場合は双方で同じ `app.identity` を指定する。ローカルと公開 URL の間では引き継げないため、復元先でサインインし直す |
+| `SESSION_MISMATCH` | 保存時と異なるエンジン・プラットフォーム・`app.url`（または `app.identity`）、あるいは環境区分（ローカルの `test` と公開 URL の `production`）のホストへ復元した | 同じエンジン・プラットフォーム・アプリに揃える。同一オリジンのベースパス変更などで `app.identity` を揃えても、ホスト名が変わると cookie やストレージは変換されず未認証になり得るため、復元先で認証状態を確かめ、必要ならサインインし直す |
 | `CANCELLED` | `launch` や `newSession` に渡した `AbortSignal` がすでに中断済みだったか操作中に中断された、または閉じたセッションを操作した | 中断を想定する操作では `isE2EError` で `CANCELLED` を受け取り、`AbortSignal.timeout()` の上限や `session.close()` の順序を見直す。取得後の操作中に中断されたうえで処理を続ける場合は、`newSession` 側の `signal` 中断なら `await session.close()` 後に開き直し、`launch` 側の `signal` 中断ならホストごと閉じて `launch` し直す |
 | `SECRET_UNAVAILABLE` または `INVALID_CONFIG`（`secrets`） | `host.secret()` に未登録の名前を渡した、または `secrets` に 6 文字未満の値を渡した | `launch` の `secrets` に 6 文字以上の値を登録し、同じ名前を `host.secret()` へ渡す |
 | `STEP_NOT_AWAITED` | テスト内で `launch()`・`host.newSession()`・第 2 セッションの操作に `await` を付け忘れた | すべての非同期呼び出しに `await` を付け、テスト終了前に完了させる |
@@ -565,7 +569,7 @@ try {
 
 ## まとめ
 
-- `@e2e-dev/core` は、テスト内で 2 つ目の独立したセッションを開く用途と、テストランナーなしでブラウザ・端末を自動操作する用途の両方を担います。エンジンは必ず `@e2e-dev/web/engine` のような `/engine` サブパスから読み込みます。
+- `@e2e-dev/core` は、テスト内で 2 つ目の独立したセッションを開く用途と、テストランナーなしでブラウザ・端末を自動操作する用途の両方を担います。エンジンは `@e2e-dev/web/engine` のような `/engine` サブパスから読み込むのが推奨です。
 - テスト内で `launch(web(), { app: { url: app.baseUrl } })` と `host.newSession()` を使うと、別 `sid` のセッションとしてチャット同期や承認ハンドオフを検証でき、レポートと `trace.md` では `launch-1` にまとまります。
 - 単体スクリプトでは `expect` の代わりに `waitFor()` と読み取りを使い、`try / finally` + `await host.close()` で後始末すると Node.js 22 系の 22.22.3 以上と 24.8 以上の双方でそのまま動きます。`await using` は Node.js 24.8 以上向けの別ファイルへ分けます。
 - `SessionState` は 32 バイト鍵で暗号化保存・復元でき、秘密情報は `launch({ secrets })` と `host.secret()` で伏せ字を保てます。エラー分岐は `instanceof` ではなく `isE2EError` で `error.code` を見ます。

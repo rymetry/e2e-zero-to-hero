@@ -7,7 +7,7 @@ summary: "CI モードの挙動、タグ・シャードによる絞り込み、�
 modelRequirement: "optional"
 estimatedMinutes: 50
 prerequisites:
-  - "第 11 章までを終えていること"
+  - "第 05・09・10 章と第 11 章のモデル不要部分を終えていること（第 06〜07 章などモデルを使う部分の修了は任意）"
 solutionFiles: []
 ---
 
@@ -21,8 +21,8 @@ solutionFiles: []
 
 ## 前提
 
-- [第 11 章](/chapters/11-page-objects-and-visual/)までを終えていること。
-- ローカルの手順にモデルは不要です。GitHub 上で `agent` タグのテストまで走らせるのは任意で、Vercel AI Gateway などの API キーが要ります。
+- [第 05 章](/chapters/05-app-and-browser/)・[第 09 章](/chapters/09-authentication/)・[第 10 章](/chapters/10-api-testing/)と[第 11 章](/chapters/11-page-objects-and-visual/)のモデル不要部分を終えていること（第 06〜07 章などモデルを使う章を飛ばしていても、この章はそのまま完走できます）。
+- ローカルの手順と第 7 節のシャード統合演習にモデルは不要です。GitHub 上で `agent` タグのテストまで走らせるのは任意で、Vercel AI Gateway などの API キーが要ります。
 - 第 7 節の演習では、`my-e2e-hands-on` を GitHub のリポジトリに push し、artifact のダウンロードに `gh`（GitHub CLI）、レポートの確認に `jq` を使います。
 
 ## 一緒にやってみる
@@ -31,7 +31,7 @@ solutionFiles: []
 
 ### 1. CI モードを手元で見る
 
-`CI` 環境変数に空文字・`0`・`false` 以外の値が入っていると、e2e は CI モードになります。
+`CI` 環境変数に空文字（空白のみを含む）・`0`・`false`（前後の空白は無視し、大文字・小文字は区別しません）以外の値が入っていると、e2e は CI モードになります。
 
 ```bash
 CI=1 npx e2e run tests/04-test-structure/fixtures.e2e.ts
@@ -41,7 +41,7 @@ CI=1 npx e2e run tests/04-test-structure/fixtures.e2e.ts
       run 01a185f5-… · targets: web · CI
 ```
 
-**観察ポイント**: ヘッダーに `· CI` が付きます。変わるのは次の 5 つです。
+**観察ポイント**: ヘッダーに `· CI` が付きます。主な変化は次の 5 つです（このほか、`screen.pause()` は `PAUSE_UNAVAILABLE` で即失敗し、`--step` と `--watch` も拒否されます）。
 
 | 設定 | ローカル | CI |
 | --- | --- | --- |
@@ -59,10 +59,10 @@ CI=1 npx e2e run tests/04-test-structure/fixtures.e2e.ts
 
 ```bash
 npx e2e list --exclude-tag agent --exclude-tag visual
-npx e2e list --tag agent
+npx e2e list --tag agent --pass-with-no-tests
 ```
 
-`e2e list` は実行せずに「どのテストが選ばれるか」を表示します。フィルタの確認に使います。
+`e2e list` は実行せずに「どのテストが選ばれるか」を表示します。フィルタの確認に使います。1 つ目の出力で、第 02・03・08 章の意図的な失敗例がすべて `(skipped: ...)` になっており、通常テストに混入していないことも確かめます。2 つ目に `--pass-with-no-tests` を付けているのは、モデルを使わない学習経路で `agent` タグ付きテストが 0 件のままだと `NO_TESTS` で終了するためです（通常のテスト実行では、意図しない 0 件を見逃さないよう無条件には付けません）。
 
 | フィルタ | 意味 |
 | --- | --- |
@@ -405,10 +405,16 @@ jobs:
 
 #### テストが通るときを確かめる
 
-1. `.gitignore` に、第 4 節の出力先 `.e2e/shard-*/` と `.e2e/merged/`、手順 4 のダウンロード先 `.e2e/ci-*/` を足します。第 4 節の `.e2e/merged` がコミットされていると、集約ジョブの `e2e merge-reports` は `--output` が既にあるので終了コード 2 で止まります。第 4 節の `.e2e/shard-*` がコミットされていると、集約ジョブの `e2e merge-reports .e2e/shard-*` は、ダウンロードした `shard-<番号>-attempt-<番号>` と古い `shard-<番号>` の両方を読み込み、同じ番号のシャードが重なって統合できません。既にコミットしていたら `git rm -r --cached --ignore-unmatch '.e2e/shard-*' .e2e/merged` で外します。
-2. `.gitignore`、`package.json`、`package-lock.json`、`e2e.config.ts`、`e2e.merge.config.ts`、`.github/workflows/e2e.yml` をコミットして push します。PR を作ると、集約ジョブが PR にコメントを 1 件付けます。PR の無い実行では、集約ジョブのジョブサマリーに同じ内容が出ます。
-3. `Actions` タブで、`e2e (1)`、`e2e (2)`、`e2e (3)`、`merge` がすべて成功したことを確かめます。実行ページの Artifacts には `shard-1-attempt-1`、`shard-2-attempt-1`、`shard-3-attempt-1`、`merged-attempt-1` が並びます。
-4. 実行の ID を調べ、artifact をすべてダウンロードします。`gh run download` は artifact ごとに、その名前のディレクトリへ展開します。
+1. `.gitignore` に、第 4 節の出力先 `.e2e/shard-*/` と `.e2e/merged/`、手順 5 のダウンロード先 `.e2e/ci-*/` を足します。第 4 節の `.e2e/merged` がコミットされていると、集約ジョブの `e2e merge-reports` は `--output` が既にあるので終了コード 2 で止まります。第 4 節の `.e2e/shard-*` がコミットされていると、集約ジョブの `e2e merge-reports .e2e/shard-*` は、ダウンロードした `shard-<番号>-attempt-<番号>` と古い `shard-<番号>` の両方を読み込み、同じ番号のシャードが重なって統合できません。既にコミットしていたら `git rm -r --cached --ignore-unmatch '.e2e/shard-*' .e2e/merged` で外します。
+2. push する前に、手元で通常テストが意図どおり通ること（第 02・03・08 章の故障例がスキップに戻っており、混入していないこと）を一度確かめておきます。
+
+```bash
+npx e2e run --exclude-tag agent --exclude-tag visual
+```
+
+3. `.gitignore`、`package.json`、`package-lock.json`、`e2e.config.ts`、`e2e.merge.config.ts`、`.github/workflows/e2e.yml` をコミットして push します。PR を作ると、集約ジョブが PR にコメントを 1 件付けます。PR の無い実行では、集約ジョブのジョブサマリーに同じ内容が出ます。
+4. `Actions` タブで、`e2e (1)`、`e2e (2)`、`e2e (3)`、`merge` がすべて成功したことを確かめます。実行ページの Artifacts には `shard-1-attempt-1`、`shard-2-attempt-1`、`shard-3-attempt-1`、`merged-attempt-1` が並びます。
+5. 実行の ID を調べ、artifact をすべてダウンロードします。`gh run download` は artifact ごとに、その名前のディレクトリへ展開します。
 
 ```bash
 gh run list --workflow e2e.yml --limit 3
@@ -423,7 +429,7 @@ shard-2-attempt-1
 shard-3-attempt-1
 ```
 
-5. 統合先のレポートを確かめます。
+6. 統合先のレポートを確かめます。
 
 ```bash
 jq '.run.shard' .e2e/ci-pass/merged-attempt-1/report.json
@@ -545,7 +551,7 @@ e2e merge-reports: missing shard 2 of 3; download the output of every shard from
 
 ## まとめ
 
-- `CI=1` にすると、再試行 1 回、並列 1、キャッシュ `read-only`、`.only` の禁止、`reuseExisting` の無視に切り替わります。
+- `CI` 環境変数が空文字（空白のみを含む）・`0`・`false` 以外（前後空白と大文字・小文字は無視）のとき、再試行 1 回、並列 1、キャッシュ `read-only`、`.only` の禁止、`reuseExisting` の無視、対話デバッグ（`screen.pause()`・`--step`・`--watch`）の拒否へ切り替わります。
 - タグやシャードで CI の対象を選び、`e2e list` で事前に確かめます。
 - シャードの出力は、失敗したシャードと 0 件のシャードを含めて同じ試行の全シャード分を集め、集約ジョブの `e2e merge-reports` で統合します。1 つでも欠けると統合は終了コード 2 で失敗します。PR コメントの `github()` と書き込み権限は、集約ジョブにだけ置きます。
 - `--reporter list,json` は併用でき、`dot`・`line`・`ctrf`・`htmlReporter()`（`npx e2e report`）など用途に合ったレポーターを選べます。

@@ -326,7 +326,7 @@ Bug bash the todo list, sign-in and billing pages of this app.
 
 1. アプリのルート（ブランチなら差分も）を読みます。
 2. **charter**（観点）を 5〜10 個書きます。1 文のゴール × 1 つの立場（初めてのユーザー、数字と文言、境界値や空文字などの入力、リロード後の状態、エラー経路）です。
-3. charter ごとに `e2e explore` を 4 つ並列で、`--agent`（ペルソナ）と `--output`（結果の置き場）を分けて走らせます。
+3. charter ごとに 1 回ずつ `e2e explore` を、全体で最大 4 件並列に、`--agent`（ペルソナ）と `--output`（結果の置き場）を分けて走らせます（charter が 5 件なら探索は合計 5 回です）。
 4. finding をマージし、原因が分かっているもの（探索の限界、ローカル環境、意図した設計、seed データ）を除きます。
 5. 残った finding ごとに、**期待する振る舞いを assert する再現テスト**を書きます（`tags: ['bugbash']`）。
 6. 再現テストを走らせ、報告された不具合で失敗したもの（最後の確認の `ASSERTION_FAILED`、または不具合そのもので失敗した `act`）だけを不具合として報告します。
@@ -339,13 +339,13 @@ bug bash の前に押さえておく点が 2 つあります。
 - アプリが**同時に複数の探索者**を受けられるか。練習用アプリは訪問者ごとにセッションが分かれるので問題ありません。自分のアプリで `app.command` を使うなら `reuseExisting: true`、またはポート `0` で探索ごとに起動させます。
 - **公開されていて他人が使うアプリでは、データを変える探索をしないでください**。
 
-再現テストは直るまで失敗するので、マージを止める通常の実行からは外します。
+再現テストは直るまで失敗するので、不具合を直すまでは未追跡（コミットしない状態）にしておくか、コミットして残す場合はマージを止める通常の実行から外します。
 
 ```bash
 npx e2e run --exclude-tag bugbash
 ```
 
-直ったら `bugbash` タグを外し、回帰テストとして残します。
+第 12 章の `.github/workflows/e2e.yml` を運用しているリポジトリへ再現テストをコミットする場合は、ワークフロー側のコマンドにも `--exclude-tag bugbash` を足します。直ったら `bugbash` タグを外し、回帰テストとして残します。
 
 ### 5. Claude Code / Codex / Cursor のプラグイン（任意）
 
@@ -383,11 +383,12 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 
 ## 自分でやってみる
 
-1. Claude Code（または Codex / Cursor）に、第 3 節のプロンプトで billing のテストを書かせます。
-2. できたテストを上のレビュー表でチェックし、直す点を手元のメモに列挙します（無ければ「なし」と、その理由）。
-3. 直したテストを `tests/14-coding-agents-mcp-bug-bash/billing-by-agent.e2e.ts` として残し、`npx e2e run tests/14-coding-agents-mcp-bug-bash` で通します。
+1. まず、この演習で使う別名セッション `alice-billing` を保存する `tests/09-authentication/billing.setup.e2e.ts` を未作成の場合は、[第 09 章](/chapters/09-authentication/)「3. セッションを使う」の方法 2 の手順どおりに作成します（この setup が無いまま `{ session: 'alice-billing' }` のテストを実行すると、`COLLECTION_ERROR` で失敗します）。
+2. Claude Code（または Codex / Cursor）に、第 3 節のプロンプトで billing のテストを書かせます。
+3. できたテストを上のレビュー表でチェックし、直す点を手元のメモに列挙します（無ければ「なし」と、その理由）。
+4. 直したテストを `tests/14-coding-agents-mcp-bug-bash/billing-by-agent.e2e.ts` として残し、`npx e2e run tests/14-coding-agents-mcp-bug-bash` で通します。
 
-ページ下部の「解答例を見る」（`billing-by-agent.e2e.ts`）に、レビュー後の形の一例があります。プランを変えるテストなので、別名のセッション `alice-billing` を使っています。開始時の `Current plan: Free` は、skill の「Workflow」に合わせて `expect` ではなく、`hasText` で絞り込んだロケータの `.waitFor()` で待ち、確認は `act` の後にまとめています。このセッションを保存する setup は、第 09 章「3. セッションを使う」の方法 2 のものをそのまま使ってください。ただし、1 回目の試行がプランを上げた後に失敗すると、再試行は Pro の状態から始まり、`Current plan: Free` を待つところで落ちます（第 09 章の再試行の注意を参照）。再試行でも確実に通したいなら、方法 1 で書き直してみてください。
+ページ下部の「解答例を見る」（`billing-by-agent.e2e.ts`）に、レビュー後の形の一例があります。プランを変えるテストなので、別名のセッション `alice-billing` を使っています（第 3 節の通常の回帰テストなので `bugbash` タグは付けません）。開始時の `Current plan: Free` は、skill の「Workflow」に合わせて `expect` ではなく、`hasText` で絞り込んだロケータの `.waitFor()` で待ち、確認は `act` の後にまとめています。ただし、1 回目の試行がプランを上げた後に失敗すると、再試行は Pro の状態から始まり、`Current plan: Free` を待つところで落ちます（第 09 章の再試行の注意を参照）。再試行でも確実に通したいなら、第 09 章の方法 1 で書き直してみてください。
 
 ## よくある失敗
 
