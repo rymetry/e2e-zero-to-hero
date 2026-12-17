@@ -7,6 +7,16 @@ export interface ChapterTsSnippet {
   readonly normalizedPath: string;
   readonly bodyStartLine: number;
   readonly code: string;
+  readonly sourceFilePath?: string;
+}
+
+export interface ChapterTsFence {
+  readonly fenceLine: number;
+  readonly bodyStartLine: number;
+  readonly endLine: number;
+  readonly rawTitle: string | undefined;
+  readonly normalizedPath: string | undefined;
+  readonly code: string;
 }
 
 export type SnippetPlanIssue =
@@ -220,7 +230,7 @@ function hasTitledTsOpeningFence(line: string): boolean {
   );
 }
 
-function normalizeSnippetPath(rawTitle: string): string | undefined {
+export function normalizeSnippetPath(rawTitle: string): string | undefined {
   if (rawTitle.includes('\\')) {
     return undefined;
   }
@@ -261,12 +271,18 @@ function findCommentTitle(
   return undefined;
 }
 
-export function extractChapterTsSnippets(
-  chapterSlug: string,
-  mdxSource: string,
-): ExtractChapterTsSnippetsResult {
-  const snippets: ChapterTsSnippet[] = [];
-  const issues: SnippetPlanIssue[] = [];
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+
+type RawSnippetPlanIssue = DistributiveOmit<SnippetPlanIssue, 'chapterSlug'>;
+
+function scanMdxTsFences(mdxSource: string): {
+  readonly fences: readonly ChapterTsFence[];
+  readonly issues: readonly RawSnippetPlanIssue[];
+} {
+  const fences: ChapterTsFence[] = [];
+  const issues: RawSnippetPlanIssue[] = [];
   const lines = mdxSource.split(/\r?\n/);
   let state: ScannerState = { kind: 'text' };
 
@@ -278,22 +294,15 @@ export function extractChapterTsSnippets(
       if (isClosingFence(line, state.char, state.length)) {
         const tsFence = parseTsFenceInfo(state.info);
         if (tsFence !== undefined) {
+          const code = state.bodyLines.join('\n');
+          let normalizedPath: string | undefined;
           if (tsFence.rawTitle !== undefined) {
-            const normalizedPath = normalizeSnippetPath(tsFence.rawTitle);
+            normalizedPath = normalizeSnippetPath(tsFence.rawTitle);
             if (normalizedPath === undefined) {
               issues.push({
                 kind: 'invalid-title',
-                chapterSlug,
                 rawTitle: tsFence.rawTitle,
                 fenceLine: state.fenceLine,
-              });
-            } else {
-              snippets.push({
-                chapterSlug,
-                rawTitle: tsFence.rawTitle,
-                normalizedPath,
-                bodyStartLine: state.fenceLine + 1,
-                code: state.bodyLines.join('\n'),
               });
             }
           } else {
@@ -301,20 +310,26 @@ export function extractChapterTsSnippets(
             if (commentTitle !== undefined) {
               issues.push({
                 kind: 'comment-titled-fence',
-                chapterSlug,
                 commentPath: commentTitle.commentPath,
                 fenceLine: state.fenceLine,
                 commentLine: state.fenceLine + 1 + commentTitle.lineIndex,
               });
             }
           }
+          fences.push({
+            fenceLine: state.fenceLine,
+            bodyStartLine: state.fenceLine + 1,
+            endLine: lineNumber,
+            rawTitle: tsFence.rawTitle,
+            normalizedPath,
+            code,
+          });
         }
         state = { kind: 'text' };
       } else {
         if (hasTitledTsOpeningFence(line)) {
           issues.push({
             kind: 'nested-titled-fence',
-            chapterSlug,
             fenceLine: lineNumber,
           });
         }
@@ -350,7 +365,6 @@ export function extractChapterTsSnippets(
     ) {
       issues.push({
         kind: 'container-fence',
-        chapterSlug,
         fenceLine: lineNumber,
       });
     }
@@ -363,18 +377,43 @@ export function extractChapterTsSnippets(
   if (state.kind === 'comment') {
     issues.push({
       kind: 'unclosed-comment',
-      chapterSlug,
       commentLine: state.commentLine,
     });
   } else if (state.kind === 'fence') {
     issues.push({
       kind: 'unclosed-fence',
-      chapterSlug,
       fenceLine: state.fenceLine,
     });
   }
 
-  return { snippets, issues };
+  return { fences, issues };
+}
+
+export function scanChapterTsFences(mdxSource: string): ChapterTsFence[] {
+  return [...scanMdxTsFences(mdxSource).fences];
+}
+
+export function extractChapterTsSnippets(
+  chapterSlug: string,
+  mdxSource: string,
+): ExtractChapterTsSnippetsResult {
+  const { fences, issues } = scanMdxTsFences(mdxSource);
+  const snippets: ChapterTsSnippet[] = [];
+  for (const fence of fences) {
+    if (fence.rawTitle !== undefined && fence.normalizedPath !== undefined) {
+      snippets.push({
+        chapterSlug,
+        rawTitle: fence.rawTitle,
+        normalizedPath: fence.normalizedPath,
+        bodyStartLine: fence.bodyStartLine,
+        code: fence.code,
+      });
+    }
+  }
+  return {
+    snippets,
+    issues: issues.map((issue) => ({ ...issue, chapterSlug })),
+  };
 }
 
 function normalizeVirtualRoot(virtualRoot: string): string {
@@ -514,6 +553,7 @@ export function formatSnippetDiagnostics(
     let chapter: string;
     let file: string;
     let lineOffset = 1;
+    let sourceFilePath: string | undefined;
     let isSnippet = false;
 
     if (input.filePath === undefined) {
@@ -525,6 +565,7 @@ export function formatSnippetDiagnostics(
         chapter = entry.snippet.chapterSlug;
         file = entry.snippet.rawTitle;
         lineOffset = entry.snippet.bodyStartLine;
+        sourceFilePath = entry.snippet.sourceFilePath;
         isSnippet = true;
       } else if (entry?.kind === 'shim') {
         chapter = '__shims__';
@@ -541,7 +582,7 @@ export function formatSnippetDiagnostics(
       text = `${chapter} [${code}]: ${input.message}`;
     } else if (isSnippet) {
       const location = formatDiagnosticLocation(
-        `src/content/chapters/${chapter}.mdx`,
+        sourceFilePath ?? `src/content/chapters/${chapter}.mdx`,
         line,
         column,
       );

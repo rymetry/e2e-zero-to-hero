@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { posix } from 'node:path';
+import { join, posix, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { extractAstroTsSnippets } from './astro-ts-snippets';
 import {
   type ChapterTsSnippet,
   extractChapterTsSnippets,
@@ -34,6 +35,14 @@ const VIRTUAL_MODULE_SHIMS = `declare module '@ai-sdk/google' {
 declare module '@e2e-dev/github' {
   import type { Reporter } from 'e2e';
   export function github(options?: { readonly key?: string }): Reporter;
+}
+
+declare module '@e2e-dev/html-reporter' {
+  import type { Reporter } from 'e2e';
+  export function htmlReporter(options?: {
+    readonly media?: 'link' | 'embed' | 'none';
+    readonly outputFile?: string;
+  }): Reporter;
 }
 `;
 
@@ -89,19 +98,11 @@ const REAL_CHAPTERS: readonly ChapterSource[] = readdirSync(CHAPTERS_DIR)
     source: readFileSync(new URL(file, CHAPTERS_DIR), 'utf8'),
   }));
 
-function typecheckChapters(
-  chapters: readonly ChapterSource[],
+function typecheckSnippets(
+  snippets: readonly ChapterTsSnippet[],
+  extractionIssues: readonly SnippetPlanIssue[] = [],
   shimCode = VIRTUAL_MODULE_SHIMS,
 ): TypecheckResult {
-  const snippets: ChapterTsSnippet[] = [];
-  const extractionIssues: SnippetPlanIssue[] = [];
-
-  for (const chapter of chapters) {
-    const extracted = extractChapterTsSnippets(chapter.slug, chapter.source);
-    snippets.push(...extracted.snippets);
-    extractionIssues.push(...extracted.issues);
-  }
-
   const plan = planVirtualWorkspace(snippets, {
     virtualRoot: VIRTUAL_ROOT,
     shimCode,
@@ -263,6 +264,22 @@ function typecheckChapters(
   };
 }
 
+function typecheckChapters(
+  chapters: readonly ChapterSource[],
+  shimCode = VIRTUAL_MODULE_SHIMS,
+): TypecheckResult {
+  const snippets: ChapterTsSnippet[] = [];
+  const extractionIssues: SnippetPlanIssue[] = [];
+
+  for (const chapter of chapters) {
+    const extracted = extractChapterTsSnippets(chapter.slug, chapter.source);
+    snippets.push(...extracted.snippets);
+    extractionIssues.push(...extracted.issues);
+  }
+
+  return typecheckSnippets(snippets, extractionIssues, shimCode);
+}
+
 describe('chapter TypeScript snippet typechecking', () => {
   it('passes strict typechecking for all titled TypeScript snippets across curriculum chapters without loading solutions/', () => {
     const result = typecheckChapters(REAL_CHAPTERS);
@@ -393,26 +410,27 @@ describe('chapter TypeScript snippet typechecking', () => {
       },
     ]);
 
-    const findLineNumber = (source: string, needle: string): number => {
-      const lineIndex = source
+    const findLineNumbers = (source: string, needle: string): number[] => {
+      const lines = source
         .split('\n')
-        .findIndex((line) => line.includes(needle));
-      expect(lineIndex).toBeGreaterThanOrEqual(0);
-      return lineIndex + 1;
+        .flatMap((line, index) => (line.includes(needle) ? [index + 1] : []));
+      expect(lines.length).toBeGreaterThan(0);
+      return lines;
     };
 
     const brokenShim = VIRTUAL_MODULE_SHIMS.replaceAll(
       'ModelInstance',
       'NonExistentModelType',
     ).replaceAll('Reporter', 'NonExistentReporterType');
-    const modelImportLine = findLineNumber(
+    const modelImportLines = findLineNumbers(
       brokenShim,
       'import type { NonExistentModelType }',
     );
-    const reporterImportLine = findLineNumber(
+    const reporterImportLines = findLineNumbers(
       brokenShim,
       'import type { NonExistentReporterType }',
     );
+    expect(reporterImportLines).toHaveLength(2);
     const shimRenameResult = typecheckChapters([], brokenShim);
 
     expect(shimRenameResult.issues).toEqual([]);
@@ -423,20 +441,14 @@ describe('chapter TypeScript snippet typechecking', () => {
         file,
         line,
       })),
-    ).toEqual([
-      {
+    ).toEqual(
+      [...modelImportLines, ...reporterImportLines].map((line) => ({
         code: 'TS2305',
         chapter: '__shims__',
         file: '__shims__.ts',
-        line: modelImportLine,
-      },
-      {
-        code: 'TS2305',
-        chapter: '__shims__',
-        file: '__shims__.ts',
-        line: reporterImportLine,
-      },
-    ]);
+        line,
+      })),
+    );
   });
 
   it('resolves ./e2e.config via setup fallback while isolating chapter-local e2e.config.ts and rejecting .mts fallback', () => {
@@ -725,5 +737,99 @@ describe('chapter TypeScript snippet typechecking', () => {
       file: 'checked.ts',
       line: 4,
     });
+  });
+
+  it('passes strict typechecking for all TypeScript snippets in .astro pages and components', () => {
+    const srcDir = join(ROOT_DIR, 'src');
+    const astroFiles = readdirSync(srcDir, {
+      recursive: true,
+      withFileTypes: true,
+    })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.astro'))
+      .map((entry) =>
+        relative(srcDir, join(entry.parentPath, entry.name))
+          .split(sep)
+          .join('/'),
+      )
+      .sort();
+    expect(astroFiles.length).toBeGreaterThan(0);
+
+    const astroSnippets: ChapterTsSnippet[] = [];
+    for (const relPath of astroFiles) {
+      const sourcePath = `src/${relPath}`;
+      const source = readFileSync(join(srcDir, relPath), 'utf8');
+      const { snippets, issues } = extractAstroTsSnippets(sourcePath, source);
+      expect(issues, sourcePath).toEqual([]);
+      astroSnippets.push(...snippets);
+    }
+
+    const keys = astroSnippets.map(
+      (snippet) => `${snippet.chapterSlug}:${snippet.normalizedPath}`,
+    );
+    expect(keys).toContain('src/pages/reference.astro:tests/fixtures.ts');
+    expect(keys).toContain('src/pages/reference.astro:tests/todos.e2e.ts');
+    expect(keys).toContain('src/pages/reference.astro:astro/requestSnippet.ts');
+    expect(keys).toContain(
+      'src/pages/reference.astro:astro/reporterSnippet.ts',
+    );
+    expect(keys).toContain(
+      'src/components/HeroStage.astro:tests/02-locators/todo.e2e.ts',
+    );
+    expect(keys).toContain(
+      'src/components/HeroStage.astro:tests/07-replay-cache/todo-agent.e2e.ts',
+    );
+
+    const result = typecheckSnippets(astroSnippets);
+    expect(result.issues).toEqual([]);
+    expect(result.solutionsSourceFiles).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it('rejects merged multi-file snippets with declaration and missing-module errors and reports the real .astro path', () => {
+    const mergedAstro = [
+      '---',
+      "const merged = `import { test as base } from '@e2e-dev/web';",
+      'export const test = base.extend({});',
+      "import { test } from './fixtures';",
+      "test('dup', async () => {});`;",
+      '---',
+      '<Code code={merged} lang="ts" title="tests/merged.e2e.ts" />',
+    ].join('\n');
+
+    const extracted = extractAstroTsSnippets(
+      'src/pages/merged.astro',
+      mergedAstro,
+    );
+    expect(extracted.issues).toEqual([]);
+    const result = typecheckSnippets(extracted.snippets);
+    const codes = new Set(result.diagnostics.map((d) => d.code));
+    expect(codes.has('TS2395')).toBe(true);
+    expect(codes.has('TS2307')).toBe(true);
+    for (const diagnostic of result.diagnostics) {
+      expect(diagnostic.text.startsWith('src/pages/merged.astro:')).toBe(true);
+    }
+  });
+
+  it('enforces verbatimModuleSyntax by rejecting non-type imports of type-only symbols in .astro snippets', () => {
+    const typeImportAstro = [
+      '---',
+      "const bad = `import { Reporter } from 'e2e';",
+      'export type CustomReporter = Reporter;`;',
+      '---',
+      '<Code code={bad} lang="ts" title="tests/type-import.ts" />',
+    ].join('\n');
+
+    const extracted = extractAstroTsSnippets(
+      'src/pages/type-import.astro',
+      typeImportAstro,
+    );
+    expect(extracted.issues).toEqual([]);
+    const result = typecheckSnippets(extracted.snippets);
+    expect(result.diagnostics.map((d) => d.code)).toContain('TS1484');
+    expect(
+      result.diagnostics.every((d) =>
+        d.text.startsWith('src/pages/type-import.astro:'),
+      ),
+    ).toBe(true);
   });
 });

@@ -5,7 +5,7 @@
   "packageManager": "pnpm@10.8.0",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && pagefind --site dist",
+    "build": "astro build && pagefind --site dist && node scripts/check-dist-links.mjs",
     "preview": "wrangler dev",
     "cf:deploy": "wrangler deploy",
     "check": "astro check && tsc -p tsconfig.solutions.json && biome check .",

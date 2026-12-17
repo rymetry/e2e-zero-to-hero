@@ -2,14 +2,21 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import {
+  astroPageRoute,
+  collectTransitiveAstroFiles,
+  collectTransitiveAstroIds,
+  extractInternalLinks,
+  findNode22Issues,
+  markdownHeadingIds,
+  parseNode22FloorVersion,
+} from './site-guards';
 
 const ROOT_DIR = fileURLToPath(new URL('../../', import.meta.url));
 
 const IGNORED_LOCAL_DIRS = new Set(['.vscode', '.idea']);
 const IGNORED_LOCAL_FILE = /^(?:\.DS_Store|Thumbs\.db)$|\.(?:swp|swo)$|~$/;
 
-// .gitignore にある OS・エディタの一時ファイルだけを除き、
-// .github/workflows/... や .env.example のようなドット始まりファイルは残す。
 function isIgnoredLocalPath(path: string): boolean {
   const parts = path.split('/');
   const fileName = parts.at(-1) ?? '';
@@ -19,7 +26,6 @@ function isIgnoredLocalPath(path: string): boolean {
   );
 }
 
-// Windows では区切りが `\` になるので、frontmatter の sourcePath と同じ `/` にそろえる。
 function filesUnder(dir: string): string[] {
   const base = join(ROOT_DIR, dir);
   return readdirSync(base, { recursive: true, withFileTypes: true })
@@ -43,12 +49,9 @@ function forbiddenDashLines(source: string): number[] {
   );
 }
 
-// .svg は XML テキストとして検査対象に残し、ラスター画像とフォント等のバイナリだけを除く。
 const BINARY_ASSET_EXTENSION =
   /\.(?:png|jpe?g|webp|avif|gif|ico|bmp|woff2?|ttf|otf)$/i;
 
-// 章本文はコードブロックも、解答例はファイル全体も、そのままサイトの HTML に出る。
-// src/ のうちテスト以外は、どこが HTML・<title>・UI コピーに届くかを区別せずに見る。
 function isSiteTextSource(path: string): boolean {
   return (
     !BINARY_ASSET_EXTENSION.test(path) &&
@@ -62,8 +65,6 @@ const SITE_SOURCES = [
 ].filter(isSiteTextSource);
 
 const FRONTMATTER_BLOCK = /^---\r?\n((?:[\s\S]*?\r?\n)??)---(?=\r?\n|$)/;
-// ブロック形式の単一行 sourcePath（クォート有無・行末コメント付き）のみ対象とする。
-// YAML の flow 形式（`{ sourcePath: ... }`）やクォート内エスケープは対象外。
 const SOURCE_PATH_LINE =
   /^[ \t]*(?:-[ \t]+)?sourcePath:[ \t]*(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^"'#\s][^\r\n]*?))(?:[ \t]+#[^\r\n]*|[ \t]*)\r?$/gm;
 
@@ -277,6 +278,153 @@ describe('site sources', () => {
         forbiddenDashLines(read(path)).map((line) => `${path}:${line}`),
       ),
     ).toEqual([]);
+  });
+
+  it('qualifies every Node.js 22.x floor version mention and keeps it aligned with e2e engines.node', () => {
+    const e2ePkg = JSON.parse(read('node_modules/e2e/package.json')) as {
+      readonly engines?: { readonly node?: string };
+    };
+    const floorVersion = parseNode22FloorVersion(e2ePkg.engines?.node ?? '');
+    if (!floorVersion) {
+      throw new Error(
+        'node_modules/e2e/package.json engines.node must specify a 22.x floor version',
+      );
+    }
+
+    const hits = SITE_SOURCES.flatMap((path) =>
+      findNode22Issues(read(path), floorVersion).map(
+        (issue) => `${path}:${issue.line} (${issue.kind}: ${issue.version})`,
+      ),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it('resolves every internal site link and same-page hash anchor in chapters and Astro files', () => {
+    const chapterFiles = filesUnder('src/content/chapters').filter((file) =>
+      file.endsWith('.mdx'),
+    );
+    const astroFiles = filesUnder('src').filter((file) =>
+      file.endsWith('.astro'),
+    );
+    const astroSources = new Map(
+      astroFiles.map((file) => [`src/${file}`, read(`src/${file}`)]),
+    );
+    const astroPageFiles = filesUnder('src/pages').filter((file) =>
+      file.endsWith('.astro'),
+    );
+    const publicFiles = filesUnder('public').filter(
+      (file) => !file.startsWith('_'),
+    );
+
+    const routeAnchors = new Map<string, Set<string>>();
+    const pageIdsByEntry = new Map<string, Set<string>>();
+    const importingPagesByFile = new Map<string, Set<string>>();
+
+    for (const file of astroPageFiles) {
+      const entry = `src/pages/${file}`;
+      const ids = collectTransitiveAstroIds(entry, astroSources);
+      pageIdsByEntry.set(entry, ids);
+      for (const used of collectTransitiveAstroFiles(entry, astroSources)) {
+        const users = importingPagesByFile.get(used) ?? new Set<string>();
+        users.add(entry);
+        importingPagesByFile.set(used, users);
+      }
+
+      const route = astroPageRoute(file);
+      if (route) {
+        routeAnchors.set(route, ids);
+      }
+    }
+
+    const chapterLayoutIds =
+      pageIdsByEntry.get('src/pages/chapters/[slug].astro') ?? new Set();
+    for (const file of chapterFiles) {
+      const slug = file.replace(/\.mdx$/, '');
+      const ids = new Set([
+        ...chapterLayoutIds,
+        ...markdownHeadingIds(read(`src/content/chapters/${file}`)),
+      ]);
+      routeAnchors.set(`/chapters/${slug}/`, ids);
+    }
+    for (const file of publicFiles) {
+      routeAnchors.set(`/${file}`, new Set());
+    }
+
+    const broken: string[] = [];
+    let checkedLinks = 0;
+    let checkedSamePageAnchors = 0;
+
+    for (const file of chapterFiles) {
+      const slug = file.replace(/\.mdx$/, '');
+      const rel = `src/content/chapters/${file}`;
+      const ownAnchors = routeAnchors.get(`/chapters/${slug}/`) ?? new Set();
+      for (const link of extractInternalLinks('mdx', read(rel))) {
+        checkedLinks += 1;
+        if (link.invalidHash) {
+          broken.push(`${rel}:${link.line} -> malformed hash #${link.hash}`);
+          continue;
+        }
+        if (link.path === '') {
+          checkedSamePageAnchors += 1;
+          if (!ownAnchors.has(link.hash)) {
+            broken.push(
+              `${rel}:${link.line} -> missing local anchor #${link.hash}`,
+            );
+          }
+          continue;
+        }
+        const anchors = routeAnchors.get(link.path);
+        if (!anchors) {
+          broken.push(`${rel}:${link.line} -> unknown route ${link.path}`);
+        } else if (link.hash !== '' && !anchors.has(link.hash)) {
+          broken.push(
+            `${rel}:${link.line} -> missing anchor #${link.hash} on ${link.path}`,
+          );
+        }
+      }
+    }
+
+    for (const file of astroFiles) {
+      const rel = `src/${file}`;
+      const importingPages = importingPagesByFile.get(rel);
+      for (const link of extractInternalLinks('astro', read(rel))) {
+        checkedLinks += 1;
+        if (link.invalidHash) {
+          broken.push(`${rel}:${link.line} -> malformed hash #${link.hash}`);
+          continue;
+        }
+        if (link.path === '') {
+          checkedSamePageAnchors += 1;
+          const pageEntries =
+            importingPages && importingPages.size > 0
+              ? [...importingPages]
+              : [rel];
+          for (const entry of pageEntries) {
+            const ids =
+              pageIdsByEntry.get(entry) ??
+              collectTransitiveAstroIds(entry, astroSources);
+            if (!ids.has(link.hash)) {
+              broken.push(
+                `${rel}:${link.line} -> missing local anchor #${link.hash} on ${entry}`,
+              );
+            }
+          }
+          continue;
+        }
+        const anchors = routeAnchors.get(link.path);
+        if (!anchors) {
+          broken.push(`${rel}:${link.line} -> unknown route ${link.path}`);
+        } else if (link.hash !== '' && !anchors.has(link.hash)) {
+          broken.push(
+            `${rel}:${link.line} -> missing anchor #${link.hash} on ${link.path}`,
+          );
+        }
+      }
+    }
+
+    expect(checkedLinks).toBeGreaterThan(100);
+    expect(checkedSamePageAnchors).toBeGreaterThan(0);
+    expect(broken).toEqual([]);
   });
 });
 

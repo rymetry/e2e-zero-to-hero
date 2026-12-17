@@ -28,7 +28,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | Search | Pagefind | `astro build && pagefind --site dist`、動的 `/* @vite-ignore */` import、`SolutionReveal` は `data-pagefind-ignore` |
 | Data | Astro Content Collections (`src/content/chapters/*.mdx`) + `solutions/<slug>/*` + `localStorage` | 解答コードは `src/` 外に隔離し `tsconfig`/`biome`/`mutator` から除外 |
 | Lint / Format | Biome + `astro check` + `tsc` | Biome は `.ts/.mts/.js/.mjs/.json/.jsonc/.css`（Tailwind v4 directives 対応）、`.astro` は `astro check` に責務分離。解答例は `tsc -p tsconfig.solutions.json` で型検査 |
-| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）とリリース追従の判定（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト。主要 3 パッケージについて `devDependencies` と主要文書（README・AGENTS・環境セットアップ・第 01 章・第 16 章・付録 A）の版がロックと一致すること、同梱の `docs/reference/errors.mdx` とエラー逆引きの照合、公式ドキュメントのリンク・見出しアンカー・`tracking/docs-map.json` の参照先と同梱 docs の照合、`src/`・`solutions/` に em ダッシュとスペース付き en ダッシュがないこと、章の `solutionFiles` と `solutions/<slug>/` のファイルの一致、章 MDX 内のファイル名 `title=` 付き TypeScript コード例のインメモリ `strict` 型検査、および章 MDX・`solutions/` の e2e イディオム AST 検査も実施 |
+| Test | Vitest 5 + `@mizchi/mutator` | 純粋ロジック層（`src/lib/**/*.ts`、`chapters.ts` 除外）と運用・検証スクリプトの純粋ロジック（`scripts/lib/**/*.mjs`）を対象に単体・変異テスト。主要 3 パッケージについて `devDependencies` と主要文書（README・AGENTS・環境セットアップ・第 01 章・第 16 章・付録 A）の版がロックと一致すること、同梱の `docs/reference/errors.mdx` とエラー逆引きの照合、公式ドキュメントのリンク・見出しアンカー・`tracking/docs-map.json` の参照先と同梱 docs の照合、`src/`・`solutions/` の em ダッシュ・スペース付き en ダッシュ・`engines.node` 基準の未限定 Node.js 22 系表記の禁止、`src/lib/site-guards.ts` によるサイト内部リンクと同一ページアンカーの実在、章の `solutionFiles` と `solutions/<slug>/` の一致、章 MDX の `title=` 付き TS コード例と `.astro` 内 `<Code lang="ts">` のインメモリ `strict` 型検査、章 MDX・`.astro`・`solutions/` の e2e イディオム AST 検査、および章内 `ファイル:行` 参照の整合を実施。さらに `pnpm build` 末尾の `scripts/check-dist-links.mjs` で生成済み `dist/**/*.html` の全内部リンク・末尾スラッシュ・アンカーを実物検証 |
 
 ### 層と入口
 
@@ -39,6 +39,7 @@ Astro（完全 SSG）+ Tailwind CSS v4（`@tailwindcss/vite`）+ Pagefind によ
 | 解答例 raw 読込 | `src/lib/` | `src/lib/solutions.ts` | `solutions/<slug>/*` のビルド時ファイル読込・パストラバーサル防止・存在検証を 1 箇所に閉じ込める | なし |
 | 基準リリース読込 | `src/lib/` | `src/lib/release-lock.ts` | `tracking/release.lock.json` のビルド時読込と、主要 3 パッケージのタグの検証・版の取り出しを 1 箇所に閉じ込め、トップとフッターへ版を渡す（ロックの書き込みはリリース追従 CLI が担う） | なし |
 | リリース追従 CLI | `scripts/` | `scripts/release-diff.mjs`、`scripts/release-issue.mjs` | `gh` による上流 `e2e-inc/e2e` の読み出し、`tracking/release.lock.json` の読み書き、追従 Issue の作成・更新・通知を入口に閉じ込め、リリースの選別・docs ツリーの比較・レポートの整形・Issue 操作の計画は `scripts/lib/*.mjs` の純粋関数として Vitest / mutator で直接テスト可能に保つ（ビルド成果物とは独立した運用スクリプト） | なし |
+| ビルド成果物検証 CLI | `scripts/` | `scripts/check-dist-links.mjs` | `dist/` のファイル読込を入口に閉じ込め、生成済み HTML の内部リンク・末尾スラッシュ・アンカー照合は `scripts/lib/dist-links.mjs` の純粋関数として Vitest / mutator でテスト可能に保つ | なし |
 
 守り方:
 - `tsconfig.json` / `biome.json` / `mutator.config.ts` で `solutions/**` を除外し（解答例の型検査は `tsconfig.solutions.json` だけが担う）、`mutator.config.ts` で `src/lib/chapters.ts`（`astro:content` 依存）を除外する。
