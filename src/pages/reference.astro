@@ -25,10 +25,9 @@ describe('todos seeded by API', () => {
   });
 });`;
 
-const fixtureSnippet = `// tests/fixtures.ts（worker フィクスチャは共有モジュールへ分ける）
-import { test as base } from '@e2e-dev/web';
+const fixturesModuleSnippet = `import { test as base } from '@e2e-dev/web';
 
-// テストスコープのフィクスチャは第 1 型引数、worker フィクスチャは第 2 型引数へ定義
+// テストスコープのフィクスチャは第 1 型引数、worker フィクスチャは第 2 型引数へ定義（worker フィクスチャは共有モジュールへ分ける）
 export const test = base.extend<{ seed: void }, { apiToken: string }>({
   apiToken: [
     async ({}, use) => {
@@ -40,9 +39,9 @@ export const test = base.extend<{ seed: void }, { apiToken: string }>({
     async ({ app, screen, browser, request }, use) => {
       // base.step は test.step と同じ。準備をステップにまとめ、use() はステップの外で呼ぶ（中で呼ぶと STEP_NOT_AWAITED）
       await base.step('Reset the todos', async () => {
-        // sid cookie はページが最初に API を呼んだ後に付くので、一覧の表示を待ってから読む
+        // sid cookie はページが最初に API を呼んだ後に付くので、残件数の表示を待ってから読む
         await app.open('/todos');
-        await screen.getByRole('list', 'Todos').waitFor();
+        await screen.getByRole('status').filter({ hasText: /^0 remaining$/ }).waitFor();
         const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
         if (!sid) throw new Error('sid cookie is missing');
         // request は cookie を送らないので、ブラウザの sid をヘッダーで渡す
@@ -53,10 +52,9 @@ export const test = base.extend<{ seed: void }, { apiToken: string }>({
     },
     { auto: true },
   ],
-});
+});`;
 
-// tests/todos.e2e.ts（上の fixtures.ts から test を読み込む）
-import { expect } from 'e2e';
+const fixtureTestSnippet = `import { expect } from 'e2e';
 import { test } from './fixtures';
 
 test.describe('todos', { platforms: ['web'] }, () => {
@@ -419,7 +417,8 @@ const tocItems = [
           </p>
 
           <div class="code-grid">
-            <Code code={fixtureSnippet} lang="ts" title="フィクスチャ・test.step と platforms 指定" />
+            <Code code={fixturesModuleSnippet} lang="ts" title="tests/fixtures.ts" />
+            <Code code={fixtureTestSnippet} lang="ts" title="tests/todos.e2e.ts" />
             <Code code={reporterSnippet} lang="ts" title="レポーター設定（list / dot / line / json / junit / markdown / ctrf / htmlReporter）" />
           </div>
         </section>
