@@ -1,4 +1,21 @@
+import { scanChapterTsFences } from './chapter-ts-snippets';
+
 export type LineRefKind = 'test-selector' | 'code-line';
+
+const ACTION_NEEDLES = {
+  'app.open': '.open(',
+  'locator.fill': '.fill(',
+  'locator.tap': '.tap(',
+  'locator.click': '.click(',
+  'locator.waitFor': '.waitFor(',
+  'agent.act': '.act(',
+  'agent.assert': '.assert(',
+  'expect.toBeVisible': '.toBeVisible(',
+  'expect.toHaveText': '.toHaveText(',
+  'expect.toContainText': '.toContainText(',
+} as const satisfies Record<string, string>;
+
+export type LineRefAction = keyof typeof ACTION_NEEDLES;
 
 export interface ChapterLineRef {
   readonly chapterSlug: string;
@@ -7,7 +24,7 @@ export interface ChapterLineRef {
   readonly targetLine: number;
   readonly targetColumn?: number;
   readonly kind: LineRefKind;
-  readonly expectedAction?: string;
+  readonly expectedAction?: LineRefAction;
 }
 
 export type LineRefIssueKind =
@@ -24,25 +41,31 @@ export interface LineRefIssue {
   readonly detail: string;
 }
 
+export interface LineRefCorpus {
+  readonly byChapter: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  readonly solutions: ReadonlyMap<string, string>;
+}
+
 const FILE_LINE_REF_PATTERN =
-  /(?<![A-Za-z0-9._/-])((?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:e2e\.)?m?ts):(\d+)(?::(\d+))?(?![A-Za-z0-9._/-])/g;
+  /(?<![A-Za-z0-9._/-])((?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.m?ts):(\d+)(?::(\d+))?(?![A-Za-z0-9._/-])/g;
+
+const PATH_QUALIFIED_TEST_FILE_PATTERN =
+  /(?<![A-Za-z0-9._/-])((?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+\.e2e\.m?ts)(?![A-Za-z0-9._/-])/g;
 
 const TEST_DECLARATION_PATTERN =
   /^\s*test(?:\.(?:only|skip|fixme|fail|todo|setup))?\(/;
 
+const TOP_LEVEL_TEST_DECLARATION_PATTERN =
+  /^test(?:\.(?:only|skip|fixme|fail|todo|setup))?\(/;
+
 const COMMENT_OR_BLANK_PATTERN = /^\s*(?:$|\/\/|\/\*|\*)/;
 
-const ACTION_NEEDLES: Readonly<Record<string, string>> = {
-  'app.open': '.open(',
-  'locator.fill': '.fill(',
-  'locator.tap': '.tap(',
-  'locator.waitFor': '.waitFor(',
-  'expect.toBeVisible': '.toBeVisible(',
-  'expect.toHaveText': '.toHaveText(',
-};
-
-const ACTION_TAG_PATTERN =
-  /`(app\.open|locator\.fill|locator\.tap|locator\.waitFor|expect\.toBeVisible|expect\.toHaveText)`|\b(locator\.fill|locator\.tap|locator\.waitFor|app\.open)\b/;
+const ACTION_TAG_PATTERN = new RegExp(
+  `(?<![A-Za-z0-9._])\`?(${Object.keys(ACTION_NEEDLES)
+    .map((key) => key.replace('.', '\\.'))
+    .join('|')})\`?(?![A-Za-z0-9._])`,
+  'g',
+);
 
 function classifyRefKind(lineText: string, matchedText: string): LineRefKind {
   const escaped = matchedText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -60,11 +83,14 @@ function detectExpectedAction(
   lineText: string,
   refIndex: number,
   kind: LineRefKind,
-): string | undefined {
+): LineRefAction | undefined {
   if (kind !== 'code-line') return undefined;
   const before = lineText.slice(0, refIndex);
-  const match = before.match(ACTION_TAG_PATTERN);
-  return match?.[1] ?? match?.[2];
+  let lastAction: LineRefAction | undefined;
+  for (const match of before.matchAll(ACTION_TAG_PATTERN)) {
+    lastAction = match[1] as LineRefAction;
+  }
+  return lastAction;
 }
 
 export function extractChapterLineRefs(
@@ -99,83 +125,128 @@ export function extractChapterLineRefs(
   return refs;
 }
 
-const FENCE_OPEN = /^(`{3,})(.*)/;
-const FENCE_CLOSE = /^(`{3,})$/;
-
-export function joinTitledAndUntitledTestBlocks(
-  mdxSource: string,
-  titledFilePath: string,
-): string | undefined {
-  const lines = mdxSource.split(/\r?\n/);
-  const blocks: string[] = [];
-  let openFence:
-    | { readonly len: number; readonly info: string; readonly body: string[] }
-    | undefined;
-  let started = false;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!openFence) {
-      const open = trimmed.match(FENCE_OPEN);
-      if (!open) continue;
-      openFence = {
-        len: open[1].length,
-        info: open[2].trim(),
-        body: [],
-      };
-      continue;
+function firstCodeLine(code: string): string | undefined {
+  for (const line of code.split(/\r?\n/)) {
+    if (!COMMENT_OR_BLANK_PATTERN.test(line)) {
+      return line;
     }
-
-    const close = trimmed.match(FENCE_CLOSE);
-    if (close && close[1].length >= openFence.len) {
-      const code = openFence.body.join('\n');
-      if (!started) {
-        if (openFence.info.includes(`title="${titledFilePath}"`)) {
-          blocks.push(code);
-          started = true;
-        }
-      } else if (
-        openFence.info === 'ts' &&
-        TEST_DECLARATION_PATTERN.test(code)
-      ) {
-        blocks.push(code);
-      }
-      openFence = undefined;
-      continue;
-    }
-
-    openFence.body.push(line);
   }
-
-  return started ? blocks.join('\n\n') : undefined;
+  return undefined;
 }
 
-function resolveTargetCode(
-  ref: ChapterLineRef,
+function mentionsOtherTestFile(
+  lines: readonly string[],
+  fromLine: number,
+  toLine: number,
+  activeFilePath: string,
+): boolean {
+  const segment = lines.slice(fromLine, toLine - 1).join('\n');
+  for (const match of segment.matchAll(PATH_QUALIFIED_TEST_FILE_PATTERN)) {
+    if (match[1] !== activeFilePath) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function assembleChapterFiles(mdxSource: string): Map<string, string> {
+  const fences = scanChapterTsFences(mdxSource);
+  const lines = mdxSource.split(/\r?\n/);
+  const files = new Map<string, string>();
+
+  for (let i = 0; i < fences.length; i += 1) {
+    const start = fences[i];
+    if (start.normalizedPath === undefined) continue;
+
+    const blocks = [start.code];
+    let prevEndLine = start.endLine;
+
+    for (let j = i + 1; j < fences.length; j += 1) {
+      const next = fences[j];
+      if (next.rawTitle !== undefined) break;
+      if (
+        mentionsOtherTestFile(
+          lines,
+          prevEndLine,
+          next.fenceLine,
+          start.normalizedPath,
+        )
+      ) {
+        break;
+      }
+
+      const first = firstCodeLine(next.code);
+      if (
+        first !== undefined &&
+        TOP_LEVEL_TEST_DECLARATION_PATTERN.test(first)
+      ) {
+        blocks.push(next.code);
+        prevEndLine = next.endLine;
+      }
+    }
+
+    files.set(start.normalizedPath, blocks.join('\n\n'));
+  }
+
+  return files;
+}
+
+function resolveInMap(
+  filePath: string,
+  chapterSlug: string,
   files: ReadonlyMap<string, string>,
 ): string | undefined {
-  const direct = files.get(ref.filePath);
+  const direct = files.get(filePath);
   if (direct !== undefined) return direct;
-  if (ref.filePath.includes('/')) return undefined;
+  if (filePath.includes('/')) return undefined;
 
-  const chapterMatch = files.get(`tests/${ref.chapterSlug}/${ref.filePath}`);
+  const chapterMatch = files.get(`tests/${chapterSlug}/${filePath}`);
   if (chapterMatch !== undefined) return chapterMatch;
 
-  const suffix = `/${ref.filePath}`;
+  const suffix = `/${filePath}`;
   const matches = [...files.entries()].filter(([path]) =>
     path.endsWith(suffix),
   );
   return matches.length === 1 ? matches[0][1] : undefined;
 }
 
+function resolveTargetCode(
+  ref: ChapterLineRef,
+  corpus: LineRefCorpus,
+): string | undefined {
+  const chapterFiles = corpus.byChapter.get(ref.chapterSlug);
+  if (chapterFiles) {
+    const local = resolveInMap(ref.filePath, ref.chapterSlug, chapterFiles);
+    if (local !== undefined) return local;
+  }
+
+  const fromSolution = resolveInMap(
+    ref.filePath,
+    ref.chapterSlug,
+    corpus.solutions,
+  );
+  if (fromSolution !== undefined) return fromSolution;
+
+  if (!ref.filePath.includes('/')) return undefined;
+
+  const crossChapterMatches: string[] = [];
+  for (const files of corpus.byChapter.values()) {
+    const hit = files.get(ref.filePath);
+    if (hit !== undefined) {
+      crossChapterMatches.push(hit);
+    }
+  }
+  return crossChapterMatches.length === 1 ? crossChapterMatches[0] : undefined;
+}
+
 export function verifyChapterLineRefs(
   refs: readonly ChapterLineRef[],
-  files: ReadonlyMap<string, string>,
+  corpus: LineRefCorpus,
 ): LineRefIssue[] {
   const issues: LineRefIssue[] = [];
 
   for (const ref of refs) {
-    const code = resolveTargetCode(ref, files);
+    const code = resolveTargetCode(ref, corpus);
     if (code === undefined) {
       issues.push({
         kind: 'missing-file',
@@ -209,7 +280,7 @@ export function verifyChapterLineRefs(
       if (
         ref.targetColumn < 1 ||
         ref.targetColumn > lineText.length ||
-        lineText[ref.targetColumn - 1] === ' '
+        /\s/.test(lineText[ref.targetColumn - 1])
       ) {
         issues.push({
           kind: 'invalid-column',
@@ -234,7 +305,7 @@ export function verifyChapterLineRefs(
 
     if (ref.expectedAction !== undefined) {
       const needle = ACTION_NEEDLES[ref.expectedAction];
-      if (needle && !lineText.includes(needle)) {
+      if (!lineText.includes(needle)) {
         issues.push({
           kind: 'action-mismatch',
           ref,

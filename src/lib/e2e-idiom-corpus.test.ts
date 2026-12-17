@@ -246,27 +246,32 @@ describe('e2e idiom checks on curriculum and solutions', () => {
     const issues: E2eIdiomIssue[] = [];
 
     for (const relPath of astroFiles) {
+      const sourcePath = `src/${relPath}`;
       const source = readFileSync(join(SRC_DIR, relPath), 'utf8');
       const { snippets, issues: extractIssues } = extractAstroTsSnippets(
-        relPath,
+        sourcePath,
         source,
       );
-      expect(extractIssues, relPath).toEqual([]);
+      expect(extractIssues, sourcePath).toEqual([]);
 
       for (const snippet of snippets) {
-        const label = `${relPath}:${snippet.normalizedPath}`;
+        const label = `${sourcePath}:${snippet.normalizedPath}`;
         checkedFiles.push(label);
         issues.push(...checkE2eIdioms(label, snippet.code));
       }
     }
 
-    expect(checkedFiles).toContain('pages/reference.astro:tests/fixtures.ts');
-    expect(checkedFiles).toContain('pages/reference.astro:tests/todos.e2e.ts');
     expect(checkedFiles).toContain(
-      'components/HeroStage.astro:tests/02-locators/todo.e2e.ts',
+      'src/pages/reference.astro:tests/fixtures.ts',
     );
     expect(checkedFiles).toContain(
-      'components/HeroStage.astro:tests/07-replay-cache/todo-agent.e2e.ts',
+      'src/pages/reference.astro:tests/todos.e2e.ts',
+    );
+    expect(checkedFiles).toContain(
+      'src/components/HeroStage.astro:tests/02-locators/todo.e2e.ts',
+    );
+    expect(checkedFiles).toContain(
+      'src/components/HeroStage.astro:tests/07-replay-cache/todo-agent.e2e.ts',
     );
     expect(issues).toEqual([]);
   });

@@ -1371,4 +1371,46 @@ describe('formatSnippetDiagnostics', () => {
       },
     ]);
   });
+
+  it('uses sourceFilePath in diagnostic text when provided on a snippet', () => {
+    const plan = planVirtualWorkspace(
+      [
+        {
+          chapterSlug: 'src/pages/reference.astro',
+          sourceFilePath: 'src/pages/reference.astro',
+          rawTitle: 'tests/broken.ts',
+          normalizedPath: 'tests/broken.ts',
+          bodyStartLine: 10,
+          code: 'const x: number = "bad";',
+        },
+      ],
+      { virtualRoot: '/repo/__virtual__', shimCode: '' },
+    );
+
+    const formatted = formatSnippetDiagnostics(
+      [
+        {
+          code: 2322,
+          message: "Type 'string' is not assignable to type 'number'.",
+          filePath:
+            '/repo/__virtual__/src/pages/reference.astro/tests/broken.ts',
+          line: 0,
+          character: 6,
+        },
+      ],
+      plan.files,
+    );
+
+    expect(formatted).toStrictEqual([
+      {
+        code: 'TS2322',
+        chapter: 'src/pages/reference.astro',
+        file: 'tests/broken.ts',
+        line: 10,
+        column: 7,
+        message: "Type 'string' is not assignable to type 'number'.",
+        text: "src/pages/reference.astro:10:7 (tests/broken.ts) [TS2322]: Type 'string' is not assignable to type 'number'.",
+      },
+    ]);
+  });
 });

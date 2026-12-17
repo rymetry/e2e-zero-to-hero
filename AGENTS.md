@@ -5,7 +5,7 @@
 ## コマンド
 
 - Dev: `pnpm dev`（`astro dev`）
-- Build: `pnpm build`（`astro build && pagefind --site dist`）
+- Build: `pnpm build`（`astro build && pagefind --site dist && node scripts/check-dist-links.mjs`）
 - Preview (Workers ローカル): `pnpm preview`（`wrangler dev`）
 - Deploy (手動): `pnpm cf:deploy`（`wrangler deploy`）
 - Check (型・Astro・解答例・Biome): `pnpm check`（`astro check && tsc -p tsconfig.solutions.json && biome check .`）
