@@ -111,17 +111,26 @@ cache: no replay: nothing recorded for this step yet; recording not saved: no ch
 
 同じテストで複数の `act` を実行した場合は、最後に結果をまとめて確認できます。たとえば、空の一覧に 2 回の `act` で Todo を 1 件ずつ追加し、末尾の `expect` で結果を確かめると、`read-write` モードでは両方の `act` が記録されます。また、準備の `act` の直後に `locator.waitFor()` や `browser.waitForURL()` を置いておけば（[第 06 章](/chapters/06-agent-steps/)第 3 節）、その後のステップでテストが失敗しても、確認済みの準備ステップは記録されたまま残ります。
 
-`.e2e/cache/` に、`act` 1 つにつき 1 つの JSON ができます。`npx e2e cache ls` や `npx e2e cache stats` で一覧とサイズを確認でき、中身もそのまま読めます。
+確認が通って記録された `act` 1 つにつき、保存先（既定は `.e2e/cache/`、`E2E_CACHE_DIR` 設定時はそのディレクトリ）に 1 つの JSON ができます。`npx e2e cache ls` や `npx e2e cache stats` で一覧とサイズを確認でき、中身もそのまま読めます。
 
 ```bash
 npx e2e cache ls
 npx e2e cache stats
 ```
 
-JSON の中身も少しだけ覗いてみます。
+JSON の中身も少しだけ覗いてみます。`E2E_CACHE_DIR` が設定されていればそのディレクトリ、未設定なら `.e2e/cache` から、1 つ目のテスト（`a checked act ...`）の記録を取り出します（`recordedFor.testId` は URL エンコードされているため、`decodeURIComponent` で戻してから探します）。
 
 ```bash
-node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.stringify(require('./.e2e/cache/'+f).payload, null, 1).slice(0, 900))"
+node -e "
+const fs = require('node:fs');
+const path = require('node:path');
+const dir = process.env.E2E_CACHE_DIR || '.e2e/cache';
+const entry = fs.readdirSync(dir)
+  .filter((f) => f.endsWith('.json'))
+  .map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).payload)
+  .find((p) => decodeURIComponent(p?.recordedFor?.testId ?? '').includes('a checked act'));
+console.log(JSON.stringify(entry, null, 1).slice(0, 900));
+"
 ```
 
 ```json
@@ -132,7 +141,7 @@ node -e "const f=require('fs').readdirSync('.e2e/cache')[0]; console.log(JSON.st
   { "name": "tap", "summary": "tap button \"Add\"",
     "target": { "role": "button", "name": "Add", "testId": "add-todo" } }
  ],
- "recordedFor": { "testId": "tests/07-replay-cache/cache.e2e.ts::replay cache::a checked act ...", "targetId": "web", "instructionDigest": "...", "paramsDigest": "...", "agent": "default" },
+ "recordedFor": { "testId": "tests/07-replay-cache/cache.e2e.ts::replay%20cache::a%20checked%20act%20...", "targetId": "web", "instructionDigest": "...", "paramsDigest": "...", "agent": "default" },
  "recordedBy": { "provider": "chatgpt.responses", "model": "gpt-6-luna" },
  "startPath": "/todos", "endPath": "/todos"
 }
