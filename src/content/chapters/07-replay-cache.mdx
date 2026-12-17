@@ -126,11 +126,11 @@ const { execSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const stats = execSync("npx e2e cache stats", { encoding: "utf8" });
-const dir = stats.match(/^directory +(.+)$/m)?.[1]?.trim();
+const dir = stats.match(/^directory +(.+)$/m)?.[1]?.replace(/\r$/, "");
 const target = "tests/07-replay-cache/cache.e2e.ts::replay%20cache::a%20checked%20act%20is%20recorded%2C%20then%20replayed";
 const entry = (dir && fs.existsSync(dir) ? fs.readdirSync(dir) : [])
   .filter((f) => /^[a-f0-9]{64}\.json$/.test(f))
-  .map((f) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")).payload; } catch { return null; } })
+  .map((f) => { try { const d = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); return d?.schemaVersion === "trace-1" ? d.payload : null; } catch { return null; } })
   .find((p) => p?.recordedFor?.testId === target);
 if (!entry) {
   console.log("記録が見つかりません。第 1 節のテスト（npx e2e run tests/07-replay-cache）を実行してください。");
