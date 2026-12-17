@@ -166,7 +166,7 @@ npx e2e run tests/a1-appendix-tools-and-settings
 
 - `[tooled]` がテスト名に付きます。`agent:` で選んだ agent の名前です。
 - 画面を 1 件ずつ入力すると 10 回前後のモデル呼び出しになる作業が、**3 回**で終わりました。ツール 1 回、確認 1 回、完了の判断 1 回です。
-- もう一度走らせても `Cache 1 missed · 1 not saved` のままです。`mutates: true` のツールはキャッシュに記録できないので、このステップは**毎回ライブ**です。ツールで準備する部分は短く保ち、画面の操作は別の `act` に分けると、そちらはリプレイできます。
+- もう一度走らせても `Cache 1 missed · 1 not saved` のままです。この例で `1 not saved` になるのは、指示どおり画面もルートも変化しないためです（`no-change`）。画面操作と組み合わせたステップでも、`mutates: true` のツール呼び出しはトレース内に `gap` として記録されリプレイできないため、その地点からは**毎回ライブ**実行になります。ツールで準備する部分は短く保ち、画面の操作は別の `act` に分けると、画面操作のステップはリプレイできます。
 - ツール名には予約名（文法の動詞 `tap`・`screenshot` など、および `complete_step`、`locate`、`test_lines`、`run_code`、`start_recording`、`stop_recording`、`report_finding`）は使えません（`INVALID_CONFIG`）。
 - ツールの中では `getToolContext(executionOptions)` で画面観察（`observe()`）、証拠スクショ添付（`attachScreenshot()`）、Web 要素の計算済み CSS プロパティ読み取り（`context.read({ id }, { style: ['color', 'opacity'] })`）が使えます。このうち `observe()` と `read()` は読むだけのツール（`mutates: false`）専用で、`mutates: true` のツールから呼ぶと `POLICY_DENIED` になります。`attachScreenshot()` はどちらのツールからでも呼べます。
 - `params` に渡した値は、指示と一緒にモデルへのプロンプトに入ります。ここでは `sid`（HttpOnly cookie の値）をそのまま渡していますが、練習アプリのセッションなので許容しています。実務では、セッションを特定する値をモデルに渡さないようにしてください。ツールの入力には、操作に必要なデータだけを渡すのが安全です。
@@ -199,7 +199,7 @@ agents: {
 | --- | --- |
 | `navigate` が無い | URL はテストコード側（`app.open`）。画面内の移動はリンクの `tap` |
 | `minProbability` / `minConfidence` | 既定は無効。弱い判断を止めるしきい値。自分のテストで精度を測ってから設定する |
-| 3 回続けて失敗するか、何も変わらない | `AUTOMATION_UNSUPPORTED` でステップが止まる |
+| 3 回続けて失敗するか、何も変わらない | ステップが `blocked` として止まる |
 | `maxModelCalls` | 判断の 1 問 1 問も、文字入力のテキストモデル呼び出しも回数に数えられる |
 
 同じパッケージの `decisionFilter()` は、PR の変更に関係するテストだけを選ぶフィルタです（第 12 章の 8 で触れました）。

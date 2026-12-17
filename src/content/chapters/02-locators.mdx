@@ -103,7 +103,7 @@ stdout | |web| tests/02-locators/locators.e2e.ts > prints the screen tree
 - `button "Add"`: ボタン。名前はボタンの文字です。
 - `radio "All" [checked]`: ラジオボタンで、今チェックされています。
 - `list "Todos"`: todo の一覧。まだ todo が無いので、中に `listitem` はありません。
-- `status "0 remaining"`: 状態を知らせる領域（`role="status"`）。
+- `status "0 remaining"`: 状態を知らせる領域（`role="status"`）です。
 - `testid="…"` は、アプリが `data-testid` 属性で付けた ID です。
 
 ロケータとは、このツリーの中の 1 行を指す書き方です。**`getBy*` には、このツリーに出てくる言葉だけが使える**、と覚えてください。HTML のクラス名や構造は出てきません（CSS セレクタで指すなら `browser.locator()` を使います）。

@@ -4,6 +4,7 @@ import { expect } from 'e2e';
 
 test('todos page opens', async ({ app, browser }) => {
   await app.open('/todos');
+
   await expect(browser).toHaveURL('/todos');
   await expect(browser.locator('body')).toBeVisible();
 });

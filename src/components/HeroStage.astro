@@ -225,7 +225,7 @@ test('adds a todo item', async ({ app, screen }) => {
       ],
       [
         { text: 'strict', kind: 'muted' },
-        { text: '  未記録ステップはライブ実行、壊れたキャッシュのみ REPLAY_STALE で停止', kind: 'muted' },
+        { text: '  未記録ステップはライブ実行、古い・壊れたキャッシュは REPLAY_STALE で停止', kind: 'muted' },
       ],
     ],
   },
