@@ -20,10 +20,10 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'NODE_UNSUPPORTED',
     category: 'setup',
     symptom:
-      'CLI 起動直後または設定読み込み時に実行環境非対応エラーで終了します。',
+      'CLI 起動直後または `e2e/runner` の API 呼び出し時に実行環境非対応エラーで終了します。',
     cause:
-      'Node.js が ^22.22.3 または >=24.8.0 の要件を満たしていない、もしくは未対応のランタイムで実行しています。',
-    fix: 'Node.js 22 系の 22.22.3 以降、または 24.8.0 以降へ切り替え（23 系は対象外）、`node -v` と `npx e2e doctor` で確認します。',
+      'Node.js が ^22.22.3 または >=24.8.0 の要件を満たしていない、Bun が 1.4.3 未満、Deno など未対応のランタイムで実行した、または Bun 上で `e2e/runner`（`run` / `list` / `explore` / `openHost`）を呼び出しました。',
+    fix: 'Node.js 22 系の 22.22.3 以降または 24.8.0 以降へ切り替え（23 系は対象外）、Bun を使う場合は 1.4.3 以降かつ CLI 実行にします（`e2e/runner` は Node.js で実行します）。`node -v` と `npx e2e doctor` で確認します。',
     chapterSlug: '01-setup-and-first-run',
     chapterLabel: '第 01 章 セットアップと初回実行',
   },
@@ -98,8 +98,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     symptom:
       '認証情報を使うステップや `credentials.user()` 呼び出しで即座に失敗します。',
     cause:
-      '`config.credentials` に指定名が存在しない、ランナー外から呼んだ、またはパスワードが 6 文字未満になっています。',
-    fix: '`e2e.config.ts` の `credentials` 定義と対応する環境変数を確認し、6 文字以上のパスワードを設定します。',
+      '`config.credentials` に指定名が存在しない、ランナー外から呼んだ、またはパスワードのプロバイダ関数が 6 文字未満（もしくは文字列以外）を返しました（静的な値が 6 文字未満の場合は `INVALID_CONFIG` になります）。',
+    fix: '`e2e.config.ts` の `credentials` 定義と対応する環境変数を確認し、プロバイダ関数を使う場合は 6 文字以上の文字列を返すようにします。',
     chapterSlug: '09-authentication',
     chapterLabel: '第 09 章 認証と秘密情報',
   },

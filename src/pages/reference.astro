@@ -25,8 +25,8 @@ describe('todos seeded by API', () => {
   });
 });`;
 
-const fixtureSnippet = `import { test as base } from '@e2e-dev/web';
-import { expect } from 'e2e';
+const fixtureSnippet = `// tests/fixtures.ts（worker フィクスチャは共有モジュールへ分ける）
+import { test as base } from '@e2e-dev/web';
 
 // テストスコープのフィクスチャは第 1 型引数、worker フィクスチャは第 2 型引数へ定義
 export const test = base.extend<{ seed: void }, { apiToken: string }>({
@@ -54,6 +54,10 @@ export const test = base.extend<{ seed: void }, { apiToken: string }>({
     { auto: true },
   ],
 });
+
+// tests/todos.e2e.ts（上の fixtures.ts から test を読み込む）
+import { expect } from 'e2e';
+import { test } from './fixtures';
 
 test.describe('todos', { platforms: ['web'] }, () => {
   test('runs only on web', async ({ app, screen }) => {
@@ -210,8 +214,8 @@ const tocItems = [
                   <td>完全一致または部分一致テキスト</td>
                 </tr>
                 <tr>
-                  <td class="mono-cell">toHaveValue() / toBeChecked() / toBeDisabled()</td>
-                  <td>入力値（ARIA ウィジェット含む）・チェック・活性状態</td>
+                  <td class="mono-cell">toHaveValue() / toBeChecked() / toBeEnabled() / toBeDisabled()</td>
+                  <td>入力値（ARIA ウィジェット含む）・チェック・活性 / 非活性状態</td>
                 </tr>
                 <tr>
                   <td class="mono-cell">toHaveCount(n) / toBeEmpty()</td>

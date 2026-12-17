@@ -29,7 +29,7 @@ solutionFiles:
 
 ### 1. `request` フィクスチャで API を呼んで形を検査する
 
-テスト本体・`beforeEach`・`afterEach` では組み込みの `request` フィクスチャが使えます。`tests/10-api-testing/api.e2e.ts` を作ります。
+テスト本体・`beforeEach`・`afterEach` では組み込みの `request` フィクスチャが使えます。第 06〜08 章を飛ばして `zod` がまだ入っていない場合は、先に `npm install -D zod` を実行してください。`tests/10-api-testing/api.e2e.ts` を作ります。
 
 ```ts title="tests/10-api-testing/api.e2e.ts"
 import { describe, expect, test } from 'e2e';
@@ -156,6 +156,8 @@ test('returns 404 when deleting a missing todo', async ({ request }) => {
 
 ### 3. サインインも API で
 
+同じく `api.e2e.ts` の `describe('todos and auth API', ...)` の中に、サインインと認可を確かめる 2 つのテストを追加します。
+
 ```ts
 test('rejects wrong credentials and keeps /api/billing gated', async ({ request }) => {
   const headers = await startSession(request);
@@ -196,7 +198,7 @@ test('signs in and upgrades billing through the API', async ({ request }) => {
 
 ### 4. 後から揃う値を待つ: `expect.poll`
 
-API が「受け付けました」と答えた後に、非同期で書き込みが反映される設計では、`expect.poll` で揃うまで読み直します。
+API が「受け付けました」と答えた後に、非同期で書き込みが反映される設計では、`expect.poll` で揃うまで読み直します。同じく `api.e2e.ts` の `describe('todos and auth API', ...)` の末尾に追加します。
 
 ```ts
 test('poll a value that settles later', async ({ request }) => {

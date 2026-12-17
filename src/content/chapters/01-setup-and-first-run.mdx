@@ -34,7 +34,7 @@ solutionFiles:
 
 ### 1. 入っているものを確認する
 
-`my-e2e-hands-on/` ディレクトリでバージョンを確認します（Web テストは Node.js 24.8 以上 / 22.22.3 以上に加え、Bun 1.4.3 以上でも動作します）。
+`my-e2e-hands-on/` ディレクトリでバージョンを確認します（Web テストは Node.js 24.8 以上または Node.js 22 系の 22.22.3 以上に加え、Bun 1.4.3 以上でも動作します）。
 
 ```bash
 node --version        # v24.8 以上（Node.js 22 なら 22.22.3 以上。Bun なら 1.4.3 以上）
@@ -263,7 +263,7 @@ npx e2e run tests/01-setup-and-first-run/example.e2e.ts:4
 | --- | --- | --- |
 | `NO_TESTS` | ファイル名が `*.e2e.ts` でない、または `tests/` の外に置いた | `tests/01-setup-and-first-run/<名前>.e2e.ts` に置く |
 | `APP_UNREACHABLE` | `APP_URL` の指す先にアプリがいない | URL を確認する。公開 URL なら `APP_URL` を外す |
-| `NODE_UNSUPPORTED` | Node.js のバージョンが古い | Node.js 24.8 以上（または 22.22.3 以上）へ上げる |
+| `NODE_UNSUPPORTED` | Node.js / Bun のバージョンが要件外（23 系は対象外） | Node.js 24.8 以上（または Node.js 22 系の 22.22.3 以上）、あるいは Bun 1.4.3 以上へ切り替える |
 | `MODEL_UNAVAILABLE` | `agent` フィクスチャを使ったが、選んだエージェントに必要なパッケージ・モデル・判定手段が無い（`ai` パッケージの未導入、`agents` や `model` の未設定、アカウント未提供モデルの指定、カスタム executor の判定手段不足など） | この章では `agent` を使わない。使うときは `ai` パッケージとモデルを設定・変更するか、`agents` のエントリにモデルなしで ACP の `executor` を置く。詳細は[第 06 章](/chapters/06-agent-steps/)や[エラーコード逆引き](/errors/)で確認する |
 | `:行番号` を付けたら `NO_TESTS` になる | 指定した行が `test(` の行でない（上の行を編集してずれた） | `test(` の行番号を数え直す。`NO_TESTS` のメッセージにテストのある行が出る |
 

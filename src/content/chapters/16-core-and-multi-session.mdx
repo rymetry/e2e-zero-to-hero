@@ -8,7 +8,7 @@ modelRequirement: "optional"
 estimatedMinutes: 35
 prerequisites:
   - "第 14 章までを終えていること（ローカルの Testing Sandbox を用意しない場合は第 15 章の実習をスキップして進むことが可能）"
-  - "Node.js 24.8 以上（または 22.22.3 以上。await using の別例は Node.js 24.8 以上、createAgent の任意演習はモデルが必要）"
+  - "Node.js 24.8 以上（または Node.js 22 系の 22.22.3 以上。await using の別例は Node.js 24.8 以上、createAgent の任意演習はモデルが必要）"
 solutionFiles:
   - filename: "scripts/identity-and-cancel.ts"
     lang: "ts"
@@ -29,14 +29,14 @@ solutionFiles:
 - `@e2e-dev/core` を使う 2 つの場面（テスト内で 2 つ目の独立したセッションを開く場面と、テストランナーなしで単体の自動化スクリプトを動かす場面）。
 - 公開練習用アプリの `/practice/collab` で、`launch` と `web()`（`@e2e-dev/web/engine`）により 2 セッション間のチャット同期と承認ハンドオフを検証するテスト。
 - テストレポートと `trace.md` で、第 2 セッションのステップが `launch-1` にまとまる仕組み。
-- テストランナーなしの単体実行で、`SessionState` を 32 バイト鍵で暗号化保存・復元し、`isE2EError` でエラーコードを判定する手順（Node.js 22.22.3 以上と 24.8 以上で共通に動く `try / finally` と、24.8 以上向けの `await using` 別例）。
+- テストランナーなしの単体実行で、`SessionState` を 32 バイト鍵で暗号化保存・復元し、`isE2EError` でエラーコードを判定する手順（Node.js 22 系の 22.22.3 以上と 24.8 以上で共通に動く `try / finally` と、24.8 以上向けの `await using` 別例）。
 - 単体セッションへ `createAgent`（`@e2e-dev/core/agent`）とリプレイキャッシュ（`cacheKey`）を組み合わせる手順（モデル任意）。
 - `app.identity` による異なるベースパス間での `SessionState` 復元（`SESSION_MISMATCH` の検証と回避）と、`AbortSignal` による操作中断（`CANCELLED`）の手順。
 
 ## 前提
 
 - [第 14 章](/chapters/14-coding-agents-mcp-bug-bash/)までを終えていること（ローカルの Testing Sandbox を用意しない場合は、[第 15 章](/chapters/15-services/)を読むだけにしてこの章の実習へ進めます）。
-- **Node.js 24.8 以上**（または **22.22.3 以上**）。この章は公開練習用アプリ（`https://testing-sandbox.rymetry.workers.dev/`）に対してそのまま実行できます。第 5 節の `await using` の別例だけは Node.js 24.8 以上が必要です。
+- **Node.js 24.8 以上**（または **Node.js 22 系の 22.22.3 以上**）。この章は公開練習用アプリ（`https://testing-sandbox.rymetry.workers.dev/`）に対してそのまま実行できます。第 5 節の `await using` の別例だけは Node.js 24.8 以上が必要です。
 - 決定論的な協調テスト（第 2〜3 節）、単体スクリプト（第 4〜5 節）、および章末の決定論的な演習課題にモデルは不要です。第 6 節と章末の任意課題（`createAgent`）を試す場合のみモデルを使います。
 
 ## 一緒にやってみる
@@ -108,7 +108,7 @@ describe('shared room across two sessions', () => {
   test('syncs chat messages between two independent sessions', async ({ app, screen }) => {
     const { roomId, chat: aliceChat } = await openAndJoinRoom(app, screen, 'Alice');
 
-    // Node.js 22.22.3 以上と 24.8 以上の両方でそのまま動くよう try / finally で後始末する
+    // Node.js 22 系の 22.22.3 以上と 24.8 以上の両方でそのまま動くよう try / finally で後始末する
     const host = await launch(web(), { app: { url: app.baseUrl } });
     try {
       const peer = await host.newSession();
@@ -360,7 +360,7 @@ try {
 }
 ```
 
-Node.js 22.22.3 以上または 24.8 以上では、ビルド手順なしで `.ts` ファイルをそのまま実行できます。`package.json` に `"type": "module"` がない場合は `MODULE_TYPELESS_PACKAGE_JSON` 警告が出ることがありますが、そのまま動作します（気になる場合は `package.json` に `"type": "module"` を追加します）。
+Node.js 22 系の 22.22.3 以上または 24.8 以上では、ビルド手順なしで `.ts` ファイルをそのまま実行できます。`package.json` に `"type": "module"` がない場合は `MODULE_TYPELESS_PACKAGE_JSON` 警告が出ることがありますが、そのまま動作します（気になる場合は `package.json` に `"type": "module"` を追加します）。
 
 ```bash title="ターミナル"
 node scripts/session-state.ts
@@ -440,7 +440,7 @@ node scripts/using-cleanup.ts
 
 `createAgent` に `cache` を渡すと、[第 07 章](/chapters/07-replay-cache/)と同じく確認済みの `agent.act` をファイルへ記録し、2 回目以降はモデル呼び出し 0 回でリプレイできます。`cache` を有効にした場合、すべての `agent.act` 呼び出しに **`cacheKey`**（記録の名前）または **`cache: false`**（記録・再生せずライブ実行）のどちらかを必ず渡します。
 
-Node.js 22.22.3 以上・24.8 以上共通の `scripts/core-agent.ts` の例です（Google Gemini を使う例を示しています。別のプロバイダを使う場合は `import` と `model` の行を差し替えます）。
+Node.js 22 系の 22.22.3 以上・24.8 以上共通の `scripts/core-agent.ts` の例です（Google Gemini を使う例を示しています。別のプロバイダを使う場合は `import` と `model` の行を差し替えます）。
 
 ```ts title="scripts/core-agent.ts"
 import { google } from '@ai-sdk/google';
@@ -567,7 +567,7 @@ try {
 
 - `@e2e-dev/core` は、テスト内で 2 つ目の独立したセッションを開く用途と、テストランナーなしでブラウザ・端末を自動操作する用途の両方を担います。エンジンは必ず `@e2e-dev/web/engine` のような `/engine` サブパスから読み込みます。
 - テスト内で `launch(web(), { app: { url: app.baseUrl } })` と `host.newSession()` を使うと、別 `sid` のセッションとしてチャット同期や承認ハンドオフを検証でき、レポートと `trace.md` では `launch-1` にまとまります。
-- 単体スクリプトでは `expect` の代わりに `waitFor()` と読み取りを使い、`try / finally` + `await host.close()` で後始末すると Node.js 22.22.3 以上と 24.8 以上の双方でそのまま動きます。`await using` は Node.js 24.8 以上向けの別ファイルへ分けます。
+- 単体スクリプトでは `expect` の代わりに `waitFor()` と読み取りを使い、`try / finally` + `await host.close()` で後始末すると Node.js 22 系の 22.22.3 以上と 24.8 以上の双方でそのまま動きます。`await using` は Node.js 24.8 以上向けの別ファイルへ分けます。
 - `SessionState` は 32 バイト鍵で暗号化保存・復元でき、秘密情報は `launch({ secrets })` と `host.secret()` で伏せ字を保てます。エラー分岐は `instanceof` ではなく `isE2EError` で `error.code` を見ます。
 - 単体セッションに AI ステップを組み合わせる場合は `@e2e-dev/core/agent` の `createAgent` にモデルと `cache` を渡し、`agent.act` の `cacheKey` と後続の画面確認を対にしてリプレイを有効にします。
 

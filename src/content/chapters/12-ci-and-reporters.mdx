@@ -109,7 +109,7 @@ npx e2e run tests/04-test-structure/fixtures.e2e.ts --reporter list,junit,markdo
 
 出力ストリームの契約は次のとおりです。
 
-- **`--reporter list,json`（や `dot,json`、`line,json`）が併用可能**になりました。`json` と並べた場合、インタラクティブレポーター（`list` / `dot` / `line`）は自動的に `stderr` に出力を逃がすため、`stdout` には純粋な JSON ドキュメントだけが出ます。
+- **`--reporter list,json`（や `dot,json`、`line,json`）を併用できます**。`json` と並べた場合、インタラクティブレポーター（`list` / `dot` / `line`）は自動的に `stderr` に出力を逃がすため、`stdout` には純粋な JSON ドキュメントだけが出ます。
 - インタラクティブレポーターが無い場合（例: `--reporter json` のみ）、テスト内の `console.log` や config 読み込み時の出力はすべて `stderr` に出ます。
 - なお、`list` と `dot` のように**インタラクティブレポーターを 2 つ同時に指定**したり、`json` と並べつつ `list({ stream: 'stdout' })` を明示したりすると `INVALID_CONFIG` になります。
 
@@ -128,11 +128,12 @@ npm install -D @e2e-dev/github @e2e-dev/html-reporter
 
 ```ts
 // e2e.config.ts（抜粋）
+import { defineConfig } from 'e2e';
 import { junit, ctrf, list } from 'e2e/reporters';
 import { github } from '@e2e-dev/github';
 import { htmlReporter } from '@e2e-dev/html-reporter';
 
-export default {
+export default defineConfig({
   // ...
   reporters: [
     list(),
@@ -141,7 +142,7 @@ export default {
     htmlReporter({ media: 'link' }), // 'link'（既定）| 'embed'（1ファイル完結）| 'none'
     github(),
   ],
-};
+});
 ```
 
 `htmlReporter()` が生成した `.e2e/report.html` は、次のコマンドでそのまま既定のブラウザに開けます。
@@ -547,7 +548,7 @@ e2e merge-reports: missing shard 2 of 3; download the output of every shard from
 - `CI=1` にすると、再試行 1 回、並列 1、キャッシュ `read-only`、`.only` の禁止、`reuseExisting` の無視に切り替わります。
 - タグやシャードで CI の対象を選び、`e2e list` で事前に確かめます。
 - シャードの出力は、失敗したシャードと 0 件のシャードを含めて同じ試行の全シャード分を集め、集約ジョブの `e2e merge-reports` で統合します。1 つでも欠けると統合は終了コード 2 で失敗します。PR コメントの `github()` と書き込み権限は、集約ジョブにだけ置きます。
-- `--reporter list,json` を併用できるようになり、`dot`・`line`・`ctrf`・`htmlReporter()`（`npx e2e report`）など用途に合ったレポーターを選べます。
+- `--reporter list,json` は併用でき、`dot`・`line`・`ctrf`・`htmlReporter()`（`npx e2e report`）など用途に合ったレポーターを選べます。
 - ワークフローは `e2e init --ci` で生成でき、GitHub Actions や Vercel Previews とも連携できます。
 
 次の[第 13 章: explore](/chapters/13-explore/)では、テストを書かずにゴールだけ渡してアプリを探索させる `e2e explore` と、PR 差分を狙う `--changed-since` を扱います。

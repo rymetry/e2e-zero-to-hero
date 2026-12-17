@@ -142,8 +142,8 @@ import { expect } from 'e2e';
 describe('browser fixture', () => {
   test('reads page metadata, DOM values, and scoped cookies', async ({ app, browser, screen }) => {
     await app.open('/todos');
-    // title() などの読み取りは待たない。見出しの描画完了を待ってから読む（第 02・03 章）
-    await screen.getByRole('heading', 'Todos').waitFor();
+    // title() などの読み取りは待たない。sid cookie も初期 API 応答後に付くため、残件数の表示を待ってから読む（第 02・03 章）
+    await screen.getByRole('status').filter({ hasText: /^0 remaining$/ }).waitFor();
     const url = await browser.url();
     const title = await browser.title();
     const lang = await browser.evaluate(() => document.documentElement.lang);
@@ -162,7 +162,7 @@ describe('browser fixture', () => {
 
 **観察ポイント**
 
-- `browser.title()` を `app.open` の直後に読むと、まだ古いタイトルが返ることがあります（アプリがタイトルを後から変える場合）。[第 03 章](/chapters/03-expect/)の「読み取りは待たない」と同じ仕組みのため、見出しの表示を `.waitFor()` で待ってから読んでいます。タイトル自体を検証したいだけなら、読み取りではなく末尾で `await expect(browser).toHaveTitle(...)` を使います。
+- `browser.title()` や `browser.cookies()` を `app.open` の直後に読むと、まだ古いタイトルが返ったり、初期 API 応答で付与される `sid` cookie が未発行だったりすることがあります。[第 03 章](/chapters/03-expect/)の「読み取りは待たない」と同じ仕組みのため、`status` に `0 remaining` が表示されるのを `.waitFor()` で待ってから読んでいます。タイトル自体を検証したいだけなら、読み取りではなく末尾で `await expect(browser).toHaveTitle(...)` を使います。
 - `browser.evaluate(関数)` はページの中でその関数を動かし、戻り値を返します。関数はページ側に送られるので、テストの変数は使えません（第 2 引数で JSON 値を渡します）。
 - `browser.cookies(urls?)` は、相対パス（`'/api/todos'`）や URL 配列（`['/api/todos', 'https://auth.example.com']`）を受け取り、domain・path・`Secure` 属性に一致してそのリクエストへ実際に送られる cookie だけを絞り込めます。[第 10 章](/chapters/10-api-testing/)でブラウザのセッション cookie を API リクエストへ引き継ぐときにも役立ちます。
 

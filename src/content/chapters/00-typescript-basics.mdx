@@ -8,7 +8,7 @@ modelRequirement: "none"
 estimatedMinutes: 15
 prerequisites:
   - "環境セットアップ（my-e2e-hands-on/）が完了していること"
-  - "Node.js 24.8 以上（または 22.22.3 以上）"
+  - "Node.js 24.8 以上（または Node.js 22 系の 22.22.3 以上）"
 solutionFiles:
   - filename: "06-exercise.mjs"
     lang: "js"
@@ -202,7 +202,7 @@ e2e のテストでは、型はほとんど自動で付きます。`{ app, brows
 
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
-| `await is only valid in async functions` | `async` の無い関数の中で `await` した | その関数に `async` を付ける |
+| `SyntaxError: Unexpected reserved word`（`.mjs` 実行時） / `await is only valid in async functions` | `async` の無い関数の中で `await` した | その関数に `async` を付ける |
 | `Cannot read properties of undefined` | `undefined` の先をさらに読んだ（`todos[5].title` など。`todo.titel` のように無いキーを読むだけなら `undefined` になり、エラーは出ない） | 添字やキーの綴りを確認する |
 | 待つはずの処理が一瞬で終わる | `await` の付け忘れ | 時間のかかる呼び出しに `await` を付ける |
 
