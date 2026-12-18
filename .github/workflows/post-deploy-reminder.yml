@@ -1,0 +1,64 @@
+name: Post-deploy reminder
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '45 * * * *' # 毎時 45 分（GITHUB_TOKEN マージによる push イベント欠落時の補完）
+  workflow_dispatch:
+    inputs:
+      since_sha:
+        description: '確認開始 SHA（省略時は vars.POST_DEPLOY_START_SHA を使用）'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+  checks: read
+
+concurrency:
+  group: post-deploy-reminder
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Ensure the post-deploy-check label
+        run: gh label create post-deploy-check --force --color fbca04 --description '配信後の公開環境確認（観点 18）'
+
+      - name: Post Viewpoint 18 reminders
+        env:
+          INPUT_SINCE_SHA: ${{ inputs.since_sha }}
+          POST_DEPLOY_START_SHA: ${{ vars.POST_DEPLOY_START_SHA }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          since_sha="${INPUT_SINCE_SHA:-${POST_DEPLOY_START_SHA:-}}"
+          if [ -z "$since_sha" ]; then
+            if [ "$EVENT_NAME" = "push" ] && [ -n "$EVENT_BEFORE" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+              since_sha="$EVENT_BEFORE"
+              echo "::notice::vars.POST_DEPLOY_START_SHA が未設定のため push 前の SHA（${since_sha}）を起点にします。bot マージや部分失敗の自動補完を有効にするには vars.POST_DEPLOY_START_SHA を設定してください。"
+            else
+              echo "::notice::vars.POST_DEPLOY_START_SHA が未設定のため HEAD~1 を起点にします。bot マージや連続マージの自動補完を有効にするには vars.POST_DEPLOY_START_SHA を設定してください。"
+            fi
+          fi
+          if [ -n "$since_sha" ]; then
+            node scripts/post-deploy-remind.mjs --since-sha "$since_sha"
+          else
+            node scripts/post-deploy-remind.mjs
+          fi
