@@ -1,15 +1,20 @@
-name: Dependabot Auto-Merge
+name: Dependabot Skill Sync
 
-on: pull_request
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
-  auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+  prepare-skill-sync:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      has_diff: ${{ steps.prepare.outputs.has-diff }}
 
     steps:
       - name: Fetch Dependabot metadata
@@ -18,29 +23,23 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # このジョブは書き込み権限を持つため、判定には PR 側ではなくベースブランチのスクリプトを使う。
-      - name: Checkout base scripts
+      - name: Checkout trusted base scripts
+        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .base
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            .github/scripts
           persist-credentials: false
 
-      # 教材が追従する e2e と @e2e-dev/* の更新は、教材との差分を人が確認してからマージする。
-      - name: Detect release-tracked dependencies
-        id: release-tracked
-        run: node .base/scripts/dependabot-release-tracked.mjs
-        env:
-          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
-
-      # スキルを同梱するパッケージの更新では、.agents/skills/ の写しを PR ブランチ上で直す。
-      - name: Checkout PR branch
+      - name: Checkout PR head (read-only)
         if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.head_ref }}
-          # トークンは push する手順にだけ渡す。
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .pr
           persist-credentials: false
 
       - name: Set up pnpm
@@ -54,39 +53,72 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Sync bundled skills
+      - name: Install dependencies without lifecycle scripts
         if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        run: |
-          # このジョブは書き込み権限を持つため、更新直後のパッケージのスクリプトは実行しない。
-          pnpm install --frozen-lockfile --ignore-scripts
-          bash .github/scripts/sync-skills.sh
+        run: pnpm --dir .pr install --frozen-lockfile --ignore-scripts
 
-      - name: Commit synced skills
+      - name: Prepare skill sync bundle
+        id: prepare
         if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        run: |
-          git add .agents/skills .claude/skills
-          if ! git diff --cached --quiet; then
-            # [dependabot skip] を付けると、Dependabot はこのコミットがあってもリベースを続けられる。
-            git -c user.name='github-actions[bot]' \
-              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -m 'chore: スキルの写しを更新 [dependabot skip]'
-            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${HEAD_REF}"
-          fi
         env:
-          HEAD_REF: ${{ github.head_ref }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_DIR: .pr
+          SYNC_SCRIPT: .base/.github/scripts/sync-skills.sh
+          BUNDLE_OUT: skill-sync-bundle.json
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node .base/scripts/prepare-skill-sync.mjs
 
-      # スキル(エージェントへの指示)を変える更新は、写しの差分を人が確認してからマージする。
-      - name: Approve PR
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major' && !contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator') && steps.release-tracked.outputs.release-tracked != 'true'
-        run: gh pr review "$PR_URL" --approve
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload skill sync bundle
+        if: steps.prepare.outputs.has-diff == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skill-sync-bundle
+          path: skill-sync-bundle.json
+          retention-days: 1
+          if-no-files-found: error
 
-      - name: Enable auto-merge
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major' && !contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator') && steps.release-tracked.outputs.release-tracked != 'true'
-        run: gh pr merge "$PR_URL" --auto --squash
+  apply-skill-sync:
+    needs: prepare-skill-sync
+    if: needs.prepare-skill-sync.outputs.has_diff == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+      checks: read
+
+    steps:
+      - name: Checkout trusted base scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .base
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Download skill sync bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: skill-sync-bundle
+          path: .bundle
+
+      - name: Checkout PR head without running PR code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .pr
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Validate and apply skill sync bundle
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
+          BUNDLE_PATH: .bundle/skill-sync-bundle.json
+          PR_DIR: .pr
+          GITHUB_REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .base/scripts/apply-skill-sync.mjs
