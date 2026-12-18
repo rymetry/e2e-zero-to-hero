@@ -76,6 +76,17 @@ if ! gh label create docs-sync --repo "$REPO" --force --color 0075ca --descripti
 fi
 echo "  Label docs-sync: ready"
 
+for label_spec in \
+  "release-gate|d93f0b|Release Gate 状態台帳" \
+  "post-deploy-check|fbca04|配信後の公開環境確認（観点 18）"; do
+  IFS='|' read -r label_name label_color label_desc <<<"$label_spec"
+  if ! gh label create "$label_name" --repo "$REPO" --force --color "$label_color" --description "$label_desc" >/dev/null; then
+    echo "❌ $label_name ラベルを作成できませんでした。上の gh のエラーを直してから、このスクリプトを再実行してください" >&2
+    exit 1
+  fi
+  echo "  Label $label_name: ready"
+done
+
 # ---------------------------------------------------------------------------
 # 3. Dependabot alerts
 # ---------------------------------------------------------------------------
