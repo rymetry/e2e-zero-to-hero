@@ -8,9 +8,9 @@
 
 ## 確認事項
 
-確認手順と公開可否の基準は [docs/release-checklist.md](../docs/release-checklist.md)、記録様式は [docs/curriculum-verification-matrix.md](../docs/curriculum-verification-matrix.md) を参照します。日常の軽微な変更では、該当する項目だけを記入します。
+確認手順と公開可否の基準は [docs/release-checklist.md](https://github.com/rymetry/e2e-zero-to-hero/blob/main/docs/release-checklist.md)、記録様式は [docs/curriculum-verification-matrix.md](https://github.com/rymetry/e2e-zero-to-hero/blob/main/docs/curriculum-verification-matrix.md) を参照します。日常の軽微な変更では、該当する項目だけを記入します。
 
-- [ ] `pnpm check`・`pnpm test`・`pnpm build` が通る
+- [ ] `pnpm check`・`pnpm test`・`pnpm build` の成功を確認した
 - [ ] `src/lib/` または `scripts/lib/` を変更した場合は `pnpm mutate` を確認した
 - [ ] 変更に応じたローカル動作確認を実施した
 - [ ] 破壊的変更がある場合は明記した
@@ -19,7 +19,7 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 基準 SHA・対象 SHA | <!-- 比較元の基準 SHA とコミット確定後の対象 SHA --> |
+| 基準 SHA・比較元 SHA・対象 SHA | <!-- 前回公開判定の基準 SHA、base の比較元 SHA、コミット確定後の対象 SHA --> |
 | 影響範囲と選定理由 | <!-- 変更箇所、影響する章・機能・経路と選定理由 --> |
 | 確認結果・証跡リンク | <!-- 実施した確認結果と PR コメント等の証跡リンク --> |
 | 未検証の必須項目と理由 | <!-- なし、または未検証の必須項目と理由 --> |
