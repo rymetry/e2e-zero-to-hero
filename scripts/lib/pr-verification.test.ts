@@ -1,0 +1,3260 @@
+import { describe, expect, it } from 'vitest';
+import {
+  analyzeImpact,
+  type ChapterOrderEntry,
+  COMMENT_BODY_LIMIT,
+  DEFAULT_BOT_LOGIN,
+  evaluateVerificationRecords,
+  extractChapterMetadata,
+  findBotGuideComments,
+  GUIDE_MARKER_PREFIX,
+  isAuthorizedSource,
+  isBotSource,
+  matchSha,
+  type PullRequestComment,
+  type PullRequestMeta,
+  parseVerificationRecord,
+  planVerificationGuide,
+  renderVerificationGuide,
+} from './pr-verification.mjs';
+
+const BASE_A = '3d0513c000000000000000000000000000000001';
+const BASE_B = 'a5b813f000000000000000000000000000000002';
+const HEAD_1 = 'd9bea8e000000000000000000000000000000011';
+const HEAD_2 = 'f12c49a000000000000000000000000000000022';
+const HEAD_3 = 'c44e88b000000000000000000000000000000033';
+const MERGE_SHA = '99aa77b000000000000000000000000000000099';
+const COLLIDING_HEAD_OTHER = 'd9bea8e999999999999999999999999999999999';
+const COLLIDING_BASE_OTHER = '3d0513c888888888888888888888888888888888';
+
+const CHAPTER_ORDER: readonly ChapterOrderEntry[] = [
+  { slug: 'setup', label: '環境セットアップ' },
+  { slug: '00-typescript-basics', label: '第 00 章' },
+  { slug: '01-setup-and-first-run', label: '第 01 章' },
+  { slug: '02-locators', label: '第 02 章' },
+  { slug: '03-expect', label: '第 03 章' },
+  { slug: '04-test-structure', label: '第 04 章' },
+  { slug: '05-app-and-browser', label: '第 05 章' },
+  { slug: '06-agent-steps', label: '第 06 章' },
+  { slug: '11-page-objects-and-visual', label: '第 11 章' },
+  { slug: '12-ci-and-reporters', label: '第 12 章' },
+  { slug: 'a1-appendix-tools-and-settings', label: '付録 A' },
+];
+
+const EMPTY_PR_TEMPLATE = `## 変更内容
+
+<!-- 何を変更したか簡潔に説明 -->
+
+## 確認事項
+
+- [ ] \`pnpm check\`・\`pnpm test\`・\`pnpm build\` の成功を確認した
+
+### 差分検証メモ
+
+| 項目 | 内容 |
+| --- | --- |
+| 基準 SHA・比較元 SHA・対象 SHA | <!-- 前回の公開判定記録の対象 SHA を今回の基準 SHA として使用（初回・基準喪失・運用開始前の先行反映時は「なし」）、base の比較元 SHA、コミット確定後の対象 SHA --> |
+| 影響範囲と選定理由 | <!-- 変更箇所、影響する章・機能・経路と選定理由 --> |
+| 確認結果・証跡リンク | <!-- 実施した確認結果と PR コメント等の証跡リンク --> |
+| 未検証の必須項目と理由 | <!-- なし、または未検証の必須項目と理由 --> |
+| 該当する公開判定記録へのリンク | <!-- 該当する公開判定記録の URL や参照先 --> |
+`;
+
+const UNFILLED_MATRIX_TEMPLATE = `### PR 差分検証記録
+
+| 項目 | 記入内容 |
+| --- | --- |
+| 基準 SHA（前回公開判定） | \`<前回公開判定 SHA（初回・検証基準の喪失・運用開始前の先行反映時は「なし」）>\` |
+| 比較元 SHA（base） | \`<base SHA>\` |
+| 対象 SHA（head） | \`<head SHA>\` |
+| 統合候補 SHA（マージ前） | \`<統合候補 SHA（PR 作成時は未記入）>\` |
+
+#### 影響先と選定理由
+
+| 影響先（章・ページ・共通機能・横断項目） | 選定理由 | 過去の「対象外」の見直し |
+| --- | --- | --- |
+| \`<対象>\` | \`<直接変更・前後章接続・共通設定波及などの理由>\` | なし・あり（変更内容） |
+
+#### 再検証対象と実施結果
+
+| 対象 | 観点・項目 ID | 検証方法 | 実施結果の要約 | 判定 | 証跡 ID |
+| --- | --- | --- | --- | --- | --- |
+| リポジトリ全体 | X-01・X-02・X-03 | 実行確認 | \`pnpm check\`・\`pnpm test\`・\`pnpm build\` | 未検証 | \`<EV-xxxx>\` |
+| \`<変更対象>\` | \`<観点 ID>\` | \`<検証方法>\` | \`<結果の要約>\` | 未検証 | \`<EV-xxxx>\` |
+
+#### 証跡の要約と保管先
+
+| 証跡 ID | 要約 | 原本の保管先と保持期限 | 秘密情報除外確認 |
+| --- | --- | --- | --- |
+| \`<EV-xxxx>\` | \`<実行条件・コマンド・終了コード・主要な出力要約>\` | \`<保管先と保持期限（.verify/ や期限付き成果物のみに依存しない）>\` | 未確認 |
+
+#### 未検証の必須項目と理由
+
+| 対象・観点・項目 ID | 区分 | 未検証の理由 | PR レビュー可否と公開への影響 |
+| --- | --- | --- | --- |
+| \`<公開前必須の対象・観点・項目 ID（例 X-11）>\` | 必須 | \`<理由（本 PR 範囲外の引き継ぎ、実機未実施など）>\` | PR レビュー可。公開前判定は公開保留、配信後状態は未配信 |
+| 公開環境（配信版）・観点 18・X-14 | 公開時必須 | 公開前必須はすべて充足し、デプロイ後の確認待ちのみ | PR レビュー可。公開前判定は公開可能、配信後状態は未配信（配信後の確認中は配信済み・未検証） |
+
+#### レビュー・追加コミット・統合候補の更新ログ
+
+| 日時 | 段階・担当 | 対象 SHA | 追加した影響先・更新内容 |
+| --- | --- | --- | --- |
+| \`<日時>\` | PR 作成前（実装者） | \`<head SHA>\` | 初回記入 |
+| \`<日時>\` | 追加コミット（実装者・レビュアー） | \`<新 head SHA>\` | 指摘修正・\`main\` 取り込みに伴う影響箇所の再検証結果を追記 |
+`;
+
+function makeMatrixRecord({
+  baseSha = BASE_A,
+  headSha = HEAD_1,
+  headingSuffix = '',
+  evidenceId = 'EV-7601',
+  unverifiedSection = `| 対象・観点・項目 ID | 区分 | 未検証の理由 | PR レビュー可否と公開への影響 |
+| --- | --- | --- | --- |
+| X-11（実機 GitHub Actions） | 必須 | 本 PR 範囲外の引き継ぎ事項 | PR レビュー可。公開前判定は公開保留、配信後状態は未配信 |`,
+  updateLogRows,
+}: {
+  baseSha?: string;
+  headSha?: string;
+  headingSuffix?: string;
+  evidenceId?: string;
+  unverifiedSection?: string;
+  updateLogRows?: string;
+} = {}) {
+  const logRows =
+    updateLogRows ??
+    `| 2026-12-18 | PR 作成前（実装者） | \`${headSha}\` | 初回記入 |`;
+  return `### PR 差分検証記録${headingSuffix}
+
+| 項目 | 記入内容 |
+| --- | --- |
+| 基準 SHA（前回公開判定） | なし（運用開始前の先行反映） |
+| 比較元 SHA（base） | \`${baseSha}\` |
+| 対象 SHA（head） | \`${headSha}\` |
+| 統合候補 SHA（マージ前） | 未記入 |
+| 対象バージョン | \`e2e@0.26.1\` / \`@e2e-dev/web@0.17.2\` / \`@e2e-dev/core@0.26.1\` |
+
+#### 影響先と選定理由
+
+| 影響先（章・ページ・共通機能・横断項目） | 選定理由 | 過去の「対象外」の見直し |
+| --- | --- | --- |
+| \`.agents/skills/pr-verification/SKILL.md\`・\`docs/release-checklist.md\` | 直接変更（スキルと運用文書の整合） | なし |
+| リポジトリ全体（X-01〜X-03） | 必須の自動検査 | なし |
+
+#### 再検証対象と実施結果
+
+| 対象 | 観点・項目 ID | 検証方法 | 実施結果の要約 | 判定 | 証跡 ID |
+| --- | --- | --- | --- | --- | --- |
+| リポジトリ全体 | X-01・X-02・X-03 | 実行確認 | \`pnpm check\`・\`pnpm test\`・\`pnpm build\` すべて終了コード 0 | 合格 | \`${evidenceId}\` |
+| \`src/lib/\`・\`scripts/lib/\` | X-04 | 対象外確認 | \`src/lib/\`・\`scripts/lib/\` の変更・移動なし | 対象外 | なし |
+
+#### 証跡の要約と保管先
+
+| 証跡 ID | 要約 | 原本の保管先と保持期限 | 秘密情報除外確認 |
+| --- | --- | --- | --- |
+| \`${evidenceId}\` | \`pnpm check\`・\`pnpm test\`・\`pnpm build\` 終了コード 0 | GitHub Actions CI ログおよび本コメント要約 | 確認済み |
+
+#### 再利用した過去明細と根拠
+
+該当なし
+
+#### 未検証の必須項目と理由
+
+${unverifiedSection}
+
+#### レビュー・追加コミット・統合候補の更新ログ
+
+| 日時 | 段階・担当 | 対象 SHA | 追加した影響先・更新内容 |
+| --- | --- | --- | --- |
+${logRows}
+`;
+}
+
+function makePrTemplateBody({
+  shaCell = `基準: なし / base: \`${BASE_A}\` / head: \`${HEAD_1}\``,
+  impactCell = '`docs/release-checklist.md` の直接変更と相対リンク確認',
+  resultCell = '`pnpm check`・`pnpm test`・`pnpm build` 合格（EV-01）',
+  unverifiedCell = 'なし',
+} = {}) {
+  return `## 変更内容
+
+文書を更新しました。
+
+### 差分検証メモ
+
+| 項目 | 内容 |
+| --- | --- |
+| 基準 SHA・比較元 SHA・対象 SHA | ${shaCell} |
+| 影響範囲と選定理由 | ${impactCell} |
+| 確認結果・証跡リンク | ${resultCell} |
+| 未検証の必須項目と理由 | ${unverifiedCell} |
+| 該当する公開判定記録へのリンク | 該当なし |
+`;
+}
+
+function makePr(overrides: Partial<PullRequestMeta> = {}): PullRequestMeta {
+  return {
+    number: 76,
+    baseSha: BASE_A,
+    headSha: HEAD_1,
+    mergeCandidateSha: MERGE_SHA,
+    user: { login: 'author-user', type: 'User' },
+    authorAssociation: 'OWNER',
+    body: '',
+    ...overrides,
+  };
+}
+
+function makeComment(
+  overrides: Partial<PullRequestComment> = {},
+): PullRequestComment {
+  return {
+    id: 101,
+    body: '',
+    user: { login: 'author-user', type: 'User' },
+    authorAssociation: 'OWNER',
+    createdAt: '2026-12-18T10:00:00Z',
+    ...overrides,
+  };
+}
+
+describe('isBotSource and isAuthorizedSource', () => {
+  it('excludes Bot user types, [bot] logins, and bot-prefixed comment bodies', () => {
+    expect(
+      isBotSource({ authorLogin: 'helper', authorType: 'Bot', body: 'text' }),
+    ).toBe(true);
+    expect(
+      isBotSource({
+        authorLogin: 'dependabot[bot]',
+        authorType: 'User',
+        body: 'text',
+      }),
+    ).toBe(true);
+    expect(
+      isBotSource({
+        authorLogin: 'author-user',
+        authorType: 'User',
+        body: `${GUIDE_MARKER_PREFIX} {"version":1} -->\n### PR 差分検証記録`,
+      }),
+    ).toBe(true);
+    expect(
+      isBotSource({
+        authorLogin: 'author-user',
+        authorType: 'User',
+        body: '<!-- release-gate:summary -->\n### PR 差分検証記録',
+      }),
+    ).toBe(true);
+    expect(
+      isBotSource({
+        authorLogin: 'author-user',
+        authorType: 'User',
+        body: '<!-- post-deploy-check:v1 -->\n### PR 差分検証記録',
+      }),
+    ).toBe(true);
+    expect(
+      isBotSource({
+        authorLogin: 'author-user',
+        authorType: 'User',
+        body: '### PR 差分検証記録',
+      }),
+    ).toBe(false);
+  });
+
+  it('authorizes human PR bodies, PR author comments, maintainers, and explicit verifierLogins, while rejecting unauthorized third parties and bots', () => {
+    const forkPrBody = {
+      kind: 'pr-body' as const,
+      id: 0,
+      authorLogin: 'fork-contributor',
+      authorType: 'User',
+      authorAssociation: 'FIRST_TIME_CONTRIBUTOR',
+      body: makePrTemplateBody(),
+    };
+    expect(
+      isAuthorizedSource(forkPrBody, { prAuthorLogin: 'fork-contributor' }),
+    ).toBe(true);
+
+    const dependabotBody = {
+      ...forkPrBody,
+      authorLogin: 'dependabot[bot]',
+      authorType: 'Bot',
+    };
+    expect(
+      isAuthorizedSource(dependabotBody, { prAuthorLogin: 'dependabot[bot]' }),
+    ).toBe(false);
+
+    for (const association of ['OWNER', 'MEMBER', 'COLLABORATOR']) {
+      expect(
+        isAuthorizedSource(
+          {
+            kind: 'comment',
+            id: 1,
+            authorLogin: 'reviewer',
+            authorType: 'User',
+            authorAssociation: association,
+            body: 'ok',
+          },
+          { prAuthorLogin: 'fork-contributor' },
+        ),
+      ).toBe(true);
+    }
+
+    expect(
+      isAuthorizedSource(
+        {
+          kind: 'comment',
+          id: 2,
+          authorLogin: 'fork-contributor',
+          authorType: 'User',
+          authorAssociation: 'FIRST_TIME_CONTRIBUTOR',
+          body: 'ok',
+        },
+        { prAuthorLogin: 'fork-contributor' },
+      ),
+    ).toBe(true);
+
+    expect(
+      isAuthorizedSource(
+        {
+          kind: 'comment',
+          id: 3,
+          authorLogin: 'designated-qa',
+          authorType: 'User',
+          authorAssociation: 'NONE',
+          body: 'ok',
+        },
+        {
+          prAuthorLogin: 'fork-contributor',
+          verifierLogins: ['designated-qa'],
+        },
+      ),
+    ).toBe(true);
+
+    for (const association of [
+      'NONE',
+      'CONTRIBUTOR',
+      'FIRST_TIME_CONTRIBUTOR',
+    ]) {
+      expect(
+        isAuthorizedSource(
+          {
+            kind: 'comment',
+            id: 4,
+            authorLogin: 'random-stranger',
+            authorType: 'User',
+            authorAssociation: association,
+            body: 'ok',
+          },
+          { prAuthorLogin: 'fork-contributor' },
+        ),
+      ).toBe(false);
+    }
+  });
+
+  it('normalizes whitespace and case, handles null fields, and requires bot markers at body start', () => {
+    expect(
+      isBotSource({ authorLogin: null, authorType: null, body: null }),
+    ).toBe(false);
+    expect(
+      isBotSource({
+        authorLogin: '  Dependabot[BOT]  ',
+        authorType: 'User',
+        body: '',
+      }),
+    ).toBe(true);
+    expect(
+      isBotSource({
+        authorLogin: 'author-user',
+        authorType: 'User',
+        body: '\n  <!-- release-gate:summary -->\nbody',
+      }),
+    ).toBe(true);
+    expect(
+      isBotSource({
+        authorLogin: 'author-user',
+        authorType: 'User',
+        body: 'ordinary text\n<!-- release-gate:summary -->',
+      }),
+    ).toBe(false);
+
+    expect(
+      isAuthorizedSource(
+        {
+          kind: 'pr-body',
+          id: 0,
+          authorLogin: null,
+          authorType: 'User',
+          body: 'body',
+        },
+        { prAuthorLogin: 'someone-else' },
+      ),
+    ).toBe(true);
+    expect(
+      isAuthorizedSource(
+        {
+          kind: 'comment',
+          id: 5,
+          authorLogin: null,
+          authorType: 'User',
+          authorAssociation: 'NONE',
+          body: 'ok',
+        },
+        { prAuthorLogin: '' },
+      ),
+    ).toBe(false);
+    expect(
+      isAuthorizedSource(
+        {
+          kind: 'comment',
+          id: 6,
+          authorLogin: '  Author-User  ',
+          authorType: 'User',
+          authorAssociation: 'NONE',
+          body: 'ok',
+        },
+        { prAuthorLogin: '  author-user  ' },
+      ),
+    ).toBe(true);
+    expect(
+      isAuthorizedSource(
+        {
+          kind: 'comment',
+          id: 7,
+          authorLogin: 'designated-qa',
+          authorType: 'User',
+          authorAssociation: 'NONE',
+          body: 'ok',
+        },
+        {
+          prAuthorLogin: 'pr-owner',
+          verifierLogins: ['other-qa', '  Designated-QA  '],
+        },
+      ),
+    ).toBe(true);
+    expect(
+      isAuthorizedSource(
+        {
+          kind: 'comment',
+          id: 8,
+          authorLogin: 'unrelated-user',
+          authorType: 'User',
+          authorAssociation: 'NONE',
+          body: 'ok',
+        },
+        {
+          prAuthorLogin: 'pr-owner',
+          verifierLogins: ['other-qa'],
+        },
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('matchSha', () => {
+  it('matches exact 40-char SHAs and rejects mismatched 40-char SHAs', () => {
+    expect(matchSha(HEAD_1, HEAD_1, [BASE_A, HEAD_1])).toEqual({
+      state: 'match',
+      resolvedSha: HEAD_1,
+      candidates: [HEAD_1],
+      usedShortSha: false,
+    });
+    expect(matchSha(HEAD_2, HEAD_1, [BASE_A, HEAD_1, HEAD_2])).toEqual({
+      state: 'mismatch',
+      resolvedSha: HEAD_2,
+      candidates: [],
+      usedShortSha: false,
+    });
+  });
+
+  it('accepts unambiguous short SHAs of length 7 to 39 and rejects length 6 or length 41', () => {
+    expect(matchSha(HEAD_1.slice(0, 6), HEAD_1, [BASE_A, HEAD_1])).toEqual({
+      state: 'invalid',
+      resolvedSha: null,
+      candidates: [],
+      usedShortSha: false,
+    });
+    expect(matchSha(`${HEAD_1}a`, HEAD_1, [BASE_A, HEAD_1])).toEqual({
+      state: 'invalid',
+      resolvedSha: null,
+      candidates: [],
+      usedShortSha: false,
+    });
+    expect(matchSha(HEAD_1.slice(0, 7), HEAD_1, [BASE_A, HEAD_1])).toEqual({
+      state: 'match',
+      resolvedSha: HEAD_1,
+      candidates: [HEAD_1],
+      usedShortSha: true,
+    });
+    expect(matchSha(HEAD_1.slice(0, 39), HEAD_1, [BASE_A, HEAD_1])).toEqual({
+      state: 'match',
+      resolvedSha: HEAD_1,
+      candidates: [HEAD_1],
+      usedShortSha: true,
+    });
+  });
+
+  it('flags ambiguous short SHAs when 2+ distinct known SHAs share the prefix', () => {
+    expect(
+      matchSha(HEAD_1.slice(0, 7), HEAD_1, [
+        BASE_A,
+        HEAD_1,
+        COLLIDING_HEAD_OTHER,
+      ]),
+    ).toEqual({
+      state: 'ambiguous',
+      resolvedSha: null,
+      candidates: [HEAD_1, COLLIDING_HEAD_OTHER],
+      usedShortSha: true,
+    });
+  });
+
+  it('normalizes whitespace and case, rejects malformed targets, ignores non-40-char knownShas, and resolves mismatched short SHAs', () => {
+    expect(matchSha(`  ${HEAD_1.toUpperCase()}  `, `  ${HEAD_1}  `)).toEqual({
+      state: 'match',
+      resolvedSha: HEAD_1,
+      candidates: [HEAD_1],
+      usedShortSha: false,
+    });
+    expect(matchSha(`  ${HEAD_1.slice(0, 7).toUpperCase()}  `, HEAD_1)).toEqual(
+      {
+        state: 'match',
+        resolvedSha: HEAD_1,
+        candidates: [HEAD_1],
+        usedShortSha: true,
+      },
+    );
+
+    for (const badTarget of [
+      HEAD_1.slice(0, 39),
+      `${HEAD_1}a`,
+      `x${HEAD_1}`,
+      `${HEAD_1}x`,
+      'z'.repeat(40),
+    ]) {
+      expect(matchSha(HEAD_1, badTarget)).toEqual({
+        state: 'invalid',
+        resolvedSha: null,
+        candidates: [],
+        usedShortSha: false,
+      });
+    }
+
+    expect(
+      matchSha(HEAD_1.slice(0, 7), HEAD_1, [
+        null,
+        undefined,
+        HEAD_1.slice(0, 7),
+        'not-a-sha',
+      ]),
+    ).toEqual({
+      state: 'match',
+      resolvedSha: HEAD_1,
+      candidates: [HEAD_1],
+      usedShortSha: true,
+    });
+
+    expect(
+      matchSha(HEAD_1.slice(0, 7), HEAD_1, [
+        null,
+        `  ${COLLIDING_HEAD_OTHER.toUpperCase()}  `,
+      ]),
+    ).toEqual({
+      state: 'ambiguous',
+      resolvedSha: null,
+      candidates: [HEAD_1, COLLIDING_HEAD_OTHER],
+      usedShortSha: true,
+    });
+
+    expect(matchSha(HEAD_2.slice(0, 7), HEAD_1, [HEAD_1, HEAD_2])).toEqual({
+      state: 'mismatch',
+      resolvedSha: HEAD_2,
+      candidates: [HEAD_2],
+      usedShortSha: true,
+    });
+    expect(matchSha(HEAD_2.slice(0, 7), HEAD_1, [HEAD_1])).toEqual({
+      state: 'mismatch',
+      resolvedSha: null,
+      candidates: [],
+      usedShortSha: true,
+    });
+    expect(
+      matchSha(HEAD_1.slice(0, 7), HEAD_2, [HEAD_1, COLLIDING_HEAD_OTHER]),
+    ).toEqual({
+      state: 'mismatch',
+      resolvedSha: null,
+      candidates: [HEAD_1, COLLIDING_HEAD_OTHER],
+      usedShortSha: true,
+    });
+  });
+});
+
+describe('parseVerificationRecord', () => {
+  it('parses official Matrix PR comment template with suffix, results, evidence, unverified items, and update log', () => {
+    const parsed = parseVerificationRecord({
+      kind: 'comment',
+      id: 200,
+      authorLogin: 'author-user',
+      authorType: 'User',
+      authorAssociation: 'OWNER',
+      body: makeMatrixRecord({
+        headingSuffix: '（d9bea8e 更新版）',
+        updateLogRows: [
+          `| 2026-12-18 | PR 作成前（実装者） | \`${HEAD_1}\` | 初回記入 |`,
+          `| 2026-12-19 | 追加コミット（実装者） | \`${HEAD_2}\` | 指摘修正後に再実行して合格 |`,
+          `| 2026-12-19 | マージ前（公開担当） | \`${HEAD_2}\` | base \`${BASE_B}\` 取り込み後の統合候補で再確認・合格 |`,
+        ].join('\n'),
+      }),
+    });
+
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({
+      format: 'matrix',
+      sourceKind: 'comment',
+      sourceId: 200,
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      verifiedResultCount: 1,
+      hasConcreteEvidence: true,
+      hasUnverifiedItems: true,
+    });
+    expect(parsed[0].coverageEntries).toEqual([
+      {
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        mergeCandidateSha: null,
+        entryIndex: 0,
+        fromUpdateLog: false,
+      },
+      {
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        mergeCandidateSha: null,
+        entryIndex: 1,
+        fromUpdateLog: true,
+        date: '2026-12-18',
+        stage: 'PR 作成前（実装者）',
+        description: '初回記入',
+      },
+      {
+        baseSha: BASE_A,
+        headSha: HEAD_2,
+        mergeCandidateSha: null,
+        entryIndex: 2,
+        fromUpdateLog: true,
+        date: '2026-12-19',
+        stage: '追加コミット（実装者）',
+        description: '指摘修正後に再実行して合格',
+      },
+      {
+        baseSha: BASE_B,
+        headSha: HEAD_2,
+        mergeCandidateSha: null,
+        entryIndex: 3,
+        fromUpdateLog: true,
+        date: '2026-12-19',
+        stage: 'マージ前（公開担当）',
+        description: `base ${BASE_B} 取り込み後の統合候補で再確認・合格`,
+      },
+    ]);
+  });
+
+  it('parses filled PR template compact table (### 差分検証メモ) even when HTML comments remain beside values', () => {
+    const body = makePrTemplateBody({
+      shaCell: `<!-- note --> 基準: なし / 比較元: \`${BASE_A}\` / 対象: \`${HEAD_1}\``,
+      impactCell: '<!-- hint --> `docs/release-checklist.md` の誤記修正',
+      resultCell:
+        '<!-- hint --> `pnpm check`/`pnpm test`/`pnpm build` 合格（CI run）',
+      unverifiedCell: '<!-- hint --> なし',
+    });
+
+    const parsed = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body,
+    });
+
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({
+      format: 'pr-template',
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      hasConcreteEvidence: true,
+      hasUnverifiedItems: false,
+    });
+  });
+
+  it('accepts a Matrix record appended below an unfilled PR template in the same PR body', () => {
+    const combinedBody = `${EMPTY_PR_TEMPLATE}\n\n${makeMatrixRecord()}`;
+    const parsed = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body: combinedBody,
+    });
+
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].format).toBe('matrix');
+    expect(parsed[0].baseSha).toBe(BASE_A);
+    expect(parsed[0].headSha).toBe(HEAD_1);
+  });
+
+  it('rejects empty PR templates, unfilled matrix templates, placeholder evidence, bare SHA quotes, fenced/quoted templates, and incomplete records', () => {
+    const rejectedBodies = [
+      ['empty PR template with HTML comments only', EMPTY_PR_TEMPLATE],
+      ['unfilled matrix template with placeholders', UNFILLED_MATRIX_TEMPLATE],
+      [
+        'matrix template with <EV-xxxx> placeholder left in evidence',
+        makeMatrixRecord({
+          evidenceId: '<EV-xxxx>',
+          unverifiedSection: '該当なし',
+        }),
+      ],
+      [
+        'bare SHA mention in ordinary comment',
+        `\`${HEAD_1}\` 確認しました。base \`${BASE_A}\` head \`${HEAD_1}\` LGTM`,
+      ],
+      [
+        'matrix record inside fenced code block',
+        `以下は記入例です。\n\`\`\`markdown\n${makeMatrixRecord()}\n\`\`\``,
+      ],
+      [
+        'matrix record inside blockquote',
+        makeMatrixRecord()
+          .split('\n')
+          .map((line) => `> ${line}`)
+          .join('\n'),
+      ],
+      [
+        'PR template with missing impact scope',
+        makePrTemplateBody({ impactCell: '<!-- empty -->' }),
+      ],
+      [
+        'PR template with no result and unverified = なし',
+        makePrTemplateBody({
+          resultCell: '<!-- empty -->',
+          unverifiedCell: 'なし',
+        }),
+      ],
+      [
+        'PR template with 6-char SHA (< 7 chars)',
+        makePrTemplateBody({
+          shaCell: `base: ${BASE_A.slice(0, 6)} / head: ${HEAD_1.slice(0, 6)}`,
+        }),
+      ],
+      [
+        'bot-prefixed guidance copied by a human',
+        `${GUIDE_MARKER_PREFIX} {"version":1} -->\n\n${makeMatrixRecord()}`,
+      ],
+      [
+        'matrix record with only なし in impact table',
+        makeMatrixRecord({ unverifiedSection: '該当なし' }).replace(
+          /\| `\.agents\/skills\/pr-verification\/SKILL\.md`[\s\S]*?\| 必須の自動検査 \| なし \|/,
+          '| なし | なし | なし |',
+        ),
+      ],
+      [
+        'matrix record with only 対象外 result rows and no unverified reason',
+        makeMatrixRecord({ unverifiedSection: '該当なし' }).replace(
+          /| リポジトリ全体 \| X-01・X-02・X-03 \| 実行確認 \| `pnpm check`・`pnpm test`・`pnpm build` すべて終了コード 0 \| 合格 \| `EV-7601` \|/,
+          '| `src/lib/` | X-04 | 対象外確認 | 変更なし | 対象外 | なし |',
+        ),
+      ],
+      [
+        'matrix record with untouched post-deploy boilerplate and zero verified results',
+        `### PR 差分検証記録
+
+| 項目 | 記入内容 |
+| --- | --- |
+| 比較元 SHA（base） | \`${BASE_A}\` |
+| 対象 SHA（head） | \`${HEAD_1}\` |
+
+#### 影響先と選定理由
+
+| 影響先 | 選定理由 | 過去の「対象外」の見直し |
+| --- | --- | --- |
+| docs/release-checklist.md | 直接変更 | なし |
+
+#### 再検証対象と実施結果
+
+| 対象 | 観点・項目 ID | 検証方法 | 実施結果の要約 | 判定 | 証跡 ID |
+| --- | --- | --- | --- | --- | --- |
+| リポジトリ全体 | X-01・X-02・X-03 | 実行確認 | \`pnpm check\` | 未検証 | \`<EV-xxxx>\` |
+
+#### 未検証の必須項目と理由
+
+| 対象・観点・項目 ID | 区分 | 未検証の理由 | PR レビュー可否と公開への影響 |
+| --- | --- | --- | --- |
+| 公開環境（配信版）・観点 18・X-14 | 公開時必須 | 公開前必須はすべて充足し、デプロイ後の確認待ちのみ | PR レビュー可 |
+`,
+      ],
+      [
+        'word containing base (database:) should not be misread as base SHA',
+        makePrTemplateBody({
+          shaCell: `database: ${BASE_A} / subhead: ${HEAD_1}`,
+        }),
+      ],
+    ];
+
+    for (const [label, body] of rejectedBodies) {
+      expect(
+        parseVerificationRecord({
+          kind: 'comment',
+          id: 500,
+          authorLogin: 'author-user',
+          authorType: 'User',
+          authorAssociation: 'OWNER',
+          body,
+        }),
+        label,
+      ).toEqual([]);
+    }
+  });
+
+  it('supports PR template variants (3-part ordered list, range syntax, commit links, CRLF) and Matrix ledger link + trailing placeholder update log rows', () => {
+    const ordered = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body: makePrTemplateBody({
+        shaCell: `なし / \`${BASE_A}\` / \`${HEAD_1}\``,
+      }).replaceAll('\n', '\r\n'),
+    });
+    expect(ordered).toHaveLength(1);
+    expect(ordered[0]).toMatchObject({ baseSha: BASE_A, headSha: HEAD_1 });
+
+    const ranged = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body: makePrTemplateBody({
+        shaCell: `\`${BASE_A}...${HEAD_1}\``,
+      }),
+    });
+    expect(ranged).toHaveLength(1);
+    expect(ranged[0]).toMatchObject({ baseSha: BASE_A, headSha: HEAD_1 });
+
+    const commitLinked = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body: makePrTemplateBody({
+        shaCell: `base: [3d0513c](https://github.com/rymetry/e2e-zero-to-hero/commit/${BASE_A}) / head: [d9bea8e](https://github.com/rymetry/e2e-zero-to-hero/commit/${HEAD_1})`,
+      }),
+    });
+    expect(commitLinked).toHaveLength(1);
+    expect(commitLinked[0]).toMatchObject({ baseSha: BASE_A, headSha: HEAD_1 });
+
+    const matrixWithLedgerAndPlaceholderLog = parseVerificationRecord({
+      kind: 'comment',
+      id: 505,
+      authorLogin: 'author-user',
+      body: makeMatrixRecord({
+        updateLogRows: [
+          `| 2026-12-18 | PR 作成前（実装者） | \`${HEAD_1}\` | 初回記入 |`,
+          '| `<日時>` | 追加コミット（実装者・レビュアー） | `<新 head SHA>` | 指摘修正結果を追記 |',
+          `| 2026-12-19 | マージ前（公開担当） | \`${BASE_B}..${HEAD_2}\` | 最新候補で再確認し合格 |`,
+        ].join('\n'),
+      }).replace(
+        /#### 証跡の要約と保管先[\s\S]*?#### 再利用した過去明細と根拠/,
+        '#### 証跡の要約と保管先\n\n証跡台帳: https://github.com/rymetry/e2e-zero-to-hero/issues/100（EV-7601）\n\n#### 再利用した過去明細と根拠',
+      ),
+    });
+    expect(matrixWithLedgerAndPlaceholderLog).toHaveLength(1);
+    expect(matrixWithLedgerAndPlaceholderLog[0].coverageEntries).toHaveLength(
+      3,
+    );
+    expect(
+      matrixWithLedgerAndPlaceholderLog[0].coverageEntries[2],
+    ).toMatchObject({
+      baseSha: BASE_B,
+      headSha: HEAD_2,
+      fromUpdateLog: true,
+    });
+  });
+
+  it('handles heading levels, sibling heading termination, multiple blocks, and fenced code nuances', () => {
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 510,
+        authorLogin: null,
+        body: null,
+      }),
+    ).toEqual([]);
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 511,
+        authorLogin: null,
+        body: '   \n\t  ',
+      }),
+    ).toEqual([]);
+
+    const h2Matrix = makeMatrixRecord({
+      unverifiedSection: '該当なし',
+    }).replace('### PR 差分検証記録', '## PR 差分検証記録');
+    const h4Template = makePrTemplateBody().replace(
+      '### 差分検証メモ',
+      '#### 差分検証メモ（補足）',
+    );
+    const multi = parseVerificationRecord({
+      kind: 'comment',
+      id: 512,
+      authorLogin: null,
+      body: `${h2Matrix}\n\n${h4Template}`,
+    });
+    expect(
+      multi.map((r) => ({ format: r.format, author: r.authorLogin })),
+    ).toEqual([
+      { format: 'matrix', author: '' },
+      { format: 'pr-template', author: '' },
+    ]);
+
+    for (const badHeading of [
+      '# PR 差分検証記録',
+      '##### PR 差分検証記録',
+      '### PR 差分検証記録テンプレート',
+    ]) {
+      expect(
+        parseVerificationRecord({
+          kind: 'comment',
+          id: 513,
+          authorLogin: 'author-user',
+          body: makeMatrixRecord().replace('### PR 差分検証記録', badHeading),
+        }),
+        badHeading,
+      ).toEqual([]);
+    }
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 514,
+        authorLogin: 'author-user',
+        body: makePrTemplateBody().replace(
+          '### 差分検証メモ',
+          '### 差分検証メモ帳',
+        ),
+      }),
+    ).toEqual([]);
+
+    const terminated = `### 差分検証メモ
+
+| 項目 | 内容 |
+| --- | --- |
+| 基準 SHA・比較元 SHA・対象 SHA | base: \`${BASE_A}\` / head: \`${HEAD_1}\` |
+
+### 別の節
+
+| 項目 | 内容 |
+| --- | --- |
+| 影響範囲と選定理由 | \`docs/release-checklist.md\` |
+| 確認結果・証跡リンク | 合格（EV-1） |
+`;
+    expect(
+      parseVerificationRecord({
+        kind: 'pr-body',
+        id: 0,
+        authorLogin: 'author-user',
+        body: terminated,
+      }),
+    ).toEqual([]);
+
+    for (const fenced of [
+      `~~~\n${makeMatrixRecord()}\n~~~`,
+      `   \`\`\`\n${makeMatrixRecord()}\n   \`\`\``,
+      `\`\`\`\`markdown\n\`\`\`\n${makeMatrixRecord()}\n\`\`\`\`md\n${makeMatrixRecord()}\n\`\`\`\``,
+      `\`\`\`\n~~~\n${makeMatrixRecord()}\n\`\`\``,
+    ]) {
+      expect(
+        parseVerificationRecord({
+          kind: 'comment',
+          id: 515,
+          authorLogin: 'author-user',
+          body: fenced,
+        }),
+      ).toEqual([]);
+    }
+
+    const withInnerFence = makeMatrixRecord({ unverifiedSection: '該当なし' })
+      .replace(
+        '#### 影響先と選定理由',
+        '```md\n### 別の節\n#### 偽サブ見出し\n```\n\n#### 影響先と選定理由',
+      )
+      .replace(
+        '#### 証跡の要約と保管先',
+        '```md\n#### 偽サブ見出し2\n```\n\n#### 証跡の要約と保管先',
+      );
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 516,
+        authorLogin: 'author-user',
+        body: withInnerFence,
+      }),
+    ).toHaveLength(1);
+  });
+
+  it('parses table/markdown formatting, commit URLs, merge SHA, separate SHA keys, range/3-part variants, and NONE boundaries', () => {
+    const richBody = [
+      '### 差分検証メモ',
+      '',
+      '項目 | 内容',
+      ':---|---:',
+      `基準 SHA・比較元 SHA・対象 SHA | <!-- a -->基準: なし<!-- b --><br>比較元 SHA: http://github.com/org/repo/commit/${BASE_A.toUpperCase()}#diff<BR />対象 SHA: https://github.com/org/repo/commit/${HEAD_1} / 統合候補 SHA=${MERGE_SHA.toUpperCase()}`,
+      '影響範囲と選定理由 | **__``docs/a.md``__** \\| 変更なしではない',
+      '確認結果・証跡リンク | 合格 <http://example.com/ci/123>',
+      '未検証の必須項目と理由 | N/A',
+      '| single-col-breaks-table |',
+      '項目 | 内容',
+      '--- | ---',
+      '未検証の必須項目と理由 | なし',
+    ].join('\r');
+    const richParsed = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body: richBody,
+    });
+    expect(richParsed).toHaveLength(1);
+    expect(richParsed[0]).toMatchObject({
+      format: 'pr-template',
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      mergeCandidateSha: MERGE_SHA,
+      impactEntries: ['docs/a.md | 変更なしではない'],
+      verifiedResultCount: 1,
+      hasConcreteEvidence: true,
+      hasUnverifiedItems: false,
+    });
+
+    const separatePr = `### 差分検証メモ
+
+| 項目 | 内容 |
+| --- | --- |
+| base SHA | \`${BASE_A.toUpperCase()}\` |
+| head SHA | \`${HEAD_1.toUpperCase()}\` |
+| 統合候補 SHA | \`${MERGE_SHA}\` |
+| 影響先 | \`docs/a.md\` |
+| 証跡 | CI run passed |
+| 未検証 | --- |
+`;
+    const parsedSeparate = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body: separatePr,
+    });
+    expect(parsedSeparate).toHaveLength(1);
+    expect(parsedSeparate[0]).toMatchObject({
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      mergeCandidateSha: MERGE_SHA,
+      hasUnverifiedItems: false,
+    });
+
+    const matrixCombined = makeMatrixRecord({
+      unverifiedSection: '該当なし',
+    }).replace(
+      `| 比較元 SHA（base） | \`${BASE_A}\` |\n| 対象 SHA（head） | \`${HEAD_1}\` |\n| 統合候補 SHA（マージ前） | 未記入 |`,
+      `| 基準 SHA・比較元 SHA・対象 SHA | 比較元: [3D0513C](https://github.com/org/repo/commit/${BASE_A.toUpperCase()}?w=1) / 対象: \`${HEAD_1.toUpperCase()}\` |\n| 統合候補 SHA（マージ前） | \`${MERGE_SHA}\` |`,
+    );
+    const parsedMatrixCombined = parseVerificationRecord({
+      kind: 'comment',
+      id: 520,
+      authorLogin: 'author-user',
+      body: matrixCombined,
+    });
+    expect(parsedMatrixCombined).toHaveLength(1);
+    expect(parsedMatrixCombined[0]).toMatchObject({
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      mergeCandidateSha: MERGE_SHA,
+    });
+
+    const dotThreePart = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body: makePrTemplateBody({
+        shaCell: `なし・・${BASE_A.toUpperCase()}・${HEAD_1.toUpperCase()}`,
+      }),
+    });
+    expect(dotThreePart[0]).toMatchObject({ baseSha: BASE_A, headSha: HEAD_1 });
+
+    const spacedRange = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body: makePrTemplateBody({
+        shaCell: `${BASE_A.toUpperCase()} ... ${HEAD_1.toUpperCase()}`,
+      }),
+    });
+    expect(spacedRange[0]).toMatchObject({ baseSha: BASE_A, headSha: HEAD_1 });
+
+    for (const badBody of [
+      makePrTemplateBody({ shaCell: 'base: <base SHA> / head: <head SHA>' }),
+      makePrTemplateBody({
+        shaCell: `base: https://github.com/org/repo/commit/${BASE_A}a / head: ${HEAD_1}`,
+      }),
+      makePrTemplateBody({
+        shaCell: `base: [x](https://github.com/org/repo/commit/${BASE_A}a) / head: ${HEAD_1}`,
+      }),
+      makePrTemplateBody({ shaCell: `foo${BASE_A}..${HEAD_1}` }),
+      makePrTemplateBody({ shaCell: `${BASE_A}..${HEAD_1}z` }),
+      makePrTemplateBody({ shaCell: `${BASE_A} / ${HEAD_1}` }),
+      makePrTemplateBody({ shaCell: `なし / ${BASE_A} / not-a-sha` }),
+      makePrTemplateBody({ resultCell: '未検証', unverifiedCell: 'none' }),
+      makePrTemplateBody({ resultCell: '特になし', unverifiedCell: '未記入' }),
+      makePrTemplateBody({ impactCell: '---' }),
+    ]) {
+      expect(
+        parseVerificationRecord({
+          kind: 'pr-body',
+          id: 0,
+          authorLogin: 'author-user',
+          body: badBody,
+        }),
+        badBody,
+      ).toEqual([]);
+    }
+  });
+
+  it('validates Matrix sections (impact bullets, evidence fallback, placeholder guard, 5-col results, unverified variants, update log edges) and PR template update log', () => {
+    const bulletImpactAnd5Col = `### PR 差分検証記録
+
+| 項目 | 記入内容 |
+| --- | --- |
+| 比較元 SHA（base） | \`${BASE_A}\` |
+| 対象 SHA（head） | \`${HEAD_1}\` |
+
+#### 影響範囲と選定理由
+
+- \`docs/a.md\` 直接変更
+* \`docs/b.md\` 参照確認
+- 該当なし
+
+#### 再検証対象と実施結果
+
+| 対象 | 観点 | 実施結果の要約 | 判定 | 証跡 ID |
+| --- | --- | --- | --- | --- |
+| 短い行 | 観点 | 要約 | 合格 |
+|  | X-01 | 要約 | 合格 | EV-1 |
+| リポジトリ全体 | X-01 | 未実施 | 未検証 | EV-1 |
+| リポジトリ全体 | X-01 | すべて合格 | 合格 | なし |
+
+#### 証跡の要約と保管先
+
+| 証跡 ID | 要約 | 原本の保管先と保持期限 | 秘密情報除外確認 |
+| --- | --- | --- | --- |
+| なし | 空 | なし | 未確認 |
+| EV-10 | CI 実行ログ終了コード 0 | GitHub Actions | 確認済み |
+
+#### 未検証の必須項目と理由
+
+| 対象 | 理由 |
+| --- | --- |
+| なし | なし |
+| X-11 | 実機未実施 |
+`;
+    const parsedBullet = parseVerificationRecord({
+      kind: 'comment',
+      id: 530,
+      authorLogin: 'author-user',
+      body: bulletImpactAnd5Col,
+    });
+    expect(parsedBullet).toHaveLength(1);
+    expect(parsedBullet[0]).toMatchObject({
+      impactEntries: ['docs/a.md 直接変更', 'docs/b.md 参照確認'],
+      verifiedResultCount: 1,
+      hasConcreteEvidence: true,
+      hasUnverifiedItems: true,
+      unverifiedItems: ['X-11（実機未実施）'],
+    });
+    expect(parsedBullet[0].coverageEntries).toHaveLength(1);
+
+    const strippedUnverified = bulletImpactAnd5Col.slice(
+      0,
+      bulletImpactAnd5Col.indexOf('#### 未検証の必須項目と理由'),
+    );
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 531,
+        authorLogin: 'author-user',
+        body: strippedUnverified.replace(
+          '| EV-10 | CI 実行ログ終了コード 0 | GitHub Actions | 確認済み |',
+          '| EV-10 |  | GitHub Actions | 確認済み |',
+        ),
+      }),
+    ).toEqual([]);
+
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 5315,
+        authorLogin: 'author-user',
+        body: strippedUnverified.replace(
+          /#### 証跡の要約と保管先[\s\S]*/,
+          '#### 証跡の要約と保管先\n\n独立した証跡台帳で管理している場合は、本表の代わりに証跡台帳へのリンクと参照する証跡 ID 一覧を記入しても構いません。\n\n証跡台帳: https://example.com/ledger（EV-10）\n',
+        ),
+      }),
+    ).toHaveLength(1);
+
+    const rowEvidenceOnly = `### PR 差分検証記録
+
+| 項目 | 記入内容 |
+| --- | --- |
+| 比較元 SHA（base） | \`${BASE_A}\` |
+| 対象 SHA（head） | \`${HEAD_1}\` |
+
+#### 影響先と選定理由
+
+| 影響先 | 選定理由 |
+| --- | --- |
+| docs/a.md | 直接変更 |
+
+#### 再検証対象と実施結果
+
+| 対象 | 観点・項目 ID | 検証方法 | 実施結果の要約 | 判定 | 証跡 ID |
+| --- | --- | --- | --- | --- | --- |
+| リポジトリ全体 | X-01 | 実行確認 | 合格 | 合格 | EV-99 |
+`;
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 5316,
+        authorLogin: 'author-user',
+        body: rowEvidenceOnly,
+      }),
+    ).toHaveLength(1);
+
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 5317,
+        authorLogin: 'author-user',
+        body: rowEvidenceOnly.replace(
+          `| 比較元 SHA（base） | \`${BASE_A}\` |\n`,
+          '',
+        ),
+      }),
+    ).toEqual([]);
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 5318,
+        authorLogin: 'author-user',
+        body: rowEvidenceOnly.replace(
+          `| 対象 SHA（head） | \`${HEAD_1}\` |\n`,
+          '',
+        ),
+      }),
+    ).toEqual([]);
+
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 5319,
+        authorLogin: 'author-user',
+        body: rowEvidenceOnly.replace(
+          `\`${BASE_A}\``,
+          `\`${BASE_A}\` <base SHA>`,
+        ),
+      }),
+    ).toEqual([]);
+    expect(
+      parseVerificationRecord({
+        kind: 'pr-body',
+        id: 0,
+        authorLogin: 'author-user',
+        body: makePrTemplateBody({
+          shaCell: `base: \`${BASE_A}\` / head: \`${HEAD_1}\` <placeholder>`,
+        }),
+      }),
+    ).toEqual([]);
+
+    const unverifiedTableOnly = `### PR 差分検証記録
+
+| 項目 | 記入内容 |
+| --- | --- |
+| 比較元 SHA（base） | \`${BASE_A}\` |
+| 対象 SHA（head） | \`${HEAD_1}\` |
+
+#### 影響先と選定理由
+
+| 影響先 | 選定理由 |
+| --- | --- |
+| docs/a.md | 直接変更 |
+
+#### 未検証の必須項目と理由
+
+| 対象・観点・項目 ID | 区分 | 未検証の理由 | PR レビュー可否と公開への影響 |
+| --- | --- | --- | --- |
+| X-11 | 必須 | 実機 GitHub Actions 未実施 | PR レビュー可 |
+`;
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 53191,
+        authorLogin: 'author-user',
+        body: unverifiedTableOnly,
+      }),
+    ).toHaveLength(1);
+
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 532,
+        authorLogin: 'author-user',
+        body: strippedUnverified.replace(
+          /#### 証跡の要約と保管先[\s\S]*/,
+          '#### 証跡の要約と保管先\n\n独立した証跡台帳で管理している場合は、本表の代わりに証跡台帳へのリンクと参照する証跡 ID 一覧を記入しても構いません。\n',
+        ),
+      }),
+    ).toEqual([]);
+
+    expect(
+      parseVerificationRecord({
+        kind: 'comment',
+        id: 533,
+        authorLogin: 'author-user',
+        body: strippedUnverified.replace(
+          '| リポジトリ全体 | X-01 | すべて合格 | 合格 | なし |',
+          '| リポジトリ全体 | X-01 | すべて合格 | 合格 | `<EV-xxxx>` |',
+        ),
+      }),
+    ).toEqual([]);
+
+    const bulletUnverifiedOnly = `### PR 差分検証記録
+
+| 項目 | 記入内容 |
+| --- | --- |
+| 比較元 SHA（base） | \`${BASE_A}\` |
+| 対象 SHA（head） | \`${HEAD_1}\` |
+
+#### 影響先と選定理由
+
+| 影響先 | 選定理由 |
+| --- | --- |
+| docs/a.md | なし |
+| docs/b.md | 直接変更 |
+
+#### 未検証の必須項目と理由
+
+- 該当なし
+- X-11: 実機 GitHub Actions 未実施
+`;
+    const parsedUnverifiedOnly = parseVerificationRecord({
+      kind: 'comment',
+      id: 534,
+      authorLogin: 'author-user',
+      body: bulletUnverifiedOnly,
+    });
+    expect(parsedUnverifiedOnly).toHaveLength(1);
+    expect(parsedUnverifiedOnly[0]).toMatchObject({
+      impactEntries: ['docs/b.md: 直接変更'],
+      verifiedResultCount: 0,
+      hasConcreteEvidence: false,
+      hasUnverifiedItems: true,
+      unverifiedItems: ['X-11: 実機 GitHub Actions 未実施'],
+    });
+
+    const templateWithLog = `${makePrTemplateBody()}
+#### 更新ログ
+
+| 日時 | 段階 | 対象 SHA | 更新内容 |
+| --- | --- | --- | --- |
+| 2026-12-18 | 短い行 | \`${HEAD_1}\` |
+| 未定 | 追加 | \`${HEAD_2}\` | 日付に数字なし |
+| 2026-12-19 | 追加 | なし | SHA なし |
+| 2026-12-19 | base 更新 | base: \`${BASE_B}\` | 統合候補: \`${MERGE_SHA}\` で確認 |
+`;
+    const parsedTemplateLog = parseVerificationRecord({
+      kind: 'pr-body',
+      id: 0,
+      authorLogin: 'author-user',
+      body: templateWithLog,
+    });
+    expect(parsedTemplateLog).toHaveLength(1);
+    expect(parsedTemplateLog[0].coverageEntries).toEqual([
+      {
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        mergeCandidateSha: null,
+        entryIndex: 0,
+        fromUpdateLog: false,
+      },
+      {
+        baseSha: BASE_B,
+        headSha: HEAD_1,
+        mergeCandidateSha: MERGE_SHA,
+        entryIndex: 1,
+        fromUpdateLog: true,
+        date: '2026-12-19',
+        stage: 'base 更新',
+        description: `統合候補: ${MERGE_SHA} で確認`,
+      },
+    ]);
+  });
+});
+
+describe('evaluateVerificationRecords', () => {
+  it('tracks full PR lifecycle: CLI PR without record -> missing -> valid body or comment clears -> edit/delete restores missing', () => {
+    const cliPr = makePr({
+      body: 'CLI で作成した PR です。テンプレートなし。',
+    });
+
+    const initial = evaluateVerificationRecords({ pr: cliPr, comments: [] });
+    expect(initial.status).toBe('missing');
+    expect(initial.recordValid).toBe(false);
+    expect(initial.releaseApproved).toBe(false);
+
+    const withBodyRecord = evaluateVerificationRecords({
+      pr: makePr({ body: makePrTemplateBody() }),
+      comments: [],
+    });
+    expect(withBodyRecord.status).toBe('current');
+    expect(withBodyRecord.recordValid).toBe(true);
+    expect(withBodyRecord.matchedRecord?.sourceKind).toBe('pr-body');
+
+    const validComment = makeComment({
+      id: 301,
+      body: makeMatrixRecord({ unverifiedSection: '該当なし' }),
+    });
+    const withCommentRecord = evaluateVerificationRecords({
+      pr: cliPr,
+      comments: [validComment],
+    });
+    expect(withCommentRecord.status).toBe('current');
+    expect(withCommentRecord.recordValid).toBe(true);
+    expect(withCommentRecord.hasUnverifiedItems).toBe(false);
+    expect(withCommentRecord.matchedRecord?.sourceId).toBe(301);
+
+    const afterInvalidEdit = evaluateVerificationRecords({
+      pr: cliPr,
+      comments: [{ ...validComment, body: '削除しました' }],
+    });
+    expect(afterInvalidEdit.status).toBe('missing');
+
+    const afterDelete = evaluateVerificationRecords({
+      pr: cliPr,
+      comments: [],
+    });
+    expect(afterDelete.status).toBe('missing');
+  });
+
+  it('handles base-only update (#52 scenario: same head, base advances from 3d0513c to a5b813f) and clears via update log in the same guide comment', () => {
+    const initialPr = makePr({ number: 52, baseSha: BASE_A, headSha: HEAD_1 });
+    const recordComment = makeComment({
+      id: 401,
+      body: makeMatrixRecord({ baseSha: BASE_A, headSha: HEAD_1 }),
+    });
+
+    const impact = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/content/chapters/05-app-and-browser.mdx' },
+        { status: 'M', path: 'src/pages/reference.astro' },
+        { status: 'A', path: 'solutions/05-app-and-browser/mock-me.e2e.ts' },
+        { status: 'M', path: 'tracking/docs-map.json' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+
+    const eval1 = evaluateVerificationRecords({
+      pr: initialPr,
+      comments: [recordComment],
+    });
+    expect(eval1.status).toBe('current');
+    const plan1 = planVerificationGuide({
+      pr: initialPr,
+      comments: [recordComment],
+      evaluation: eval1,
+      impact,
+    });
+    expect(plan1.kind).toBe('create');
+    if (plan1.kind !== 'create') throw new Error('expected create');
+    const botComment: PullRequestComment = {
+      id: 900,
+      user: { login: DEFAULT_BOT_LOGIN, type: 'Bot' },
+      body: plan1.body,
+    };
+
+    const rebasedBasePr = makePr({
+      number: 52,
+      baseSha: BASE_B,
+      headSha: HEAD_1,
+    });
+    const eval2 = evaluateVerificationRecords({
+      pr: rebasedBasePr,
+      comments: [recordComment, botComment],
+    });
+    expect(eval2.status).toBe('stale-base');
+    expect(eval2.recordValid).toBe(false);
+    expect(eval2.lastRecordedBaseSha).toBe(BASE_A);
+    expect(eval2.lastRecordedHeadSha).toBe(HEAD_1);
+    expect(eval2.latestRecord?.sourceId).toBe(401);
+
+    const plan2 = planVerificationGuide({
+      pr: rebasedBasePr,
+      comments: [recordComment, botComment],
+      evaluation: eval2,
+      impact,
+    });
+    expect(plan2.kind).toBe('edit');
+    if (plan2.kind !== 'edit') throw new Error('expected edit');
+    expect(plan2.commentId).toBe(900);
+    expect(plan2.body).toContain('base 更新に伴う最新候補の再確認待ち');
+    expect(plan2.body).toContain(`前回の有効な記録 | コメント #401`);
+    expect(plan2.body).toContain(BASE_A);
+    expect(plan2.body).toContain(BASE_B);
+    const staleBaseBotComment: PullRequestComment = {
+      ...botComment,
+      body: plan2.body,
+    };
+
+    const updatedRecordComment = makeComment({
+      id: 401,
+      body: makeMatrixRecord({
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        updateLogRows: [
+          `| 2026-12-18 | PR 作成前（実装者） | \`${HEAD_1}\` | 初回記入 |`,
+          `| 2026-12-19 | マージ前（公開担当） | \`${HEAD_1}\` | base \`${BASE_B}\` の最新統合候補で再確認し合格 |`,
+        ].join('\n'),
+      }),
+    });
+    const eval3 = evaluateVerificationRecords({
+      pr: rebasedBasePr,
+      comments: [updatedRecordComment, staleBaseBotComment],
+    });
+    expect(eval3.status).toBe('current');
+    expect(eval3.recordValid).toBe(true);
+    expect(eval3.matchedRecord?.fromUpdateLog).toBe(true);
+
+    const plan3 = planVerificationGuide({
+      pr: rebasedBasePr,
+      comments: [updatedRecordComment, staleBaseBotComment],
+      evaluation: eval3,
+      impact,
+    });
+    expect(plan3.kind).toBe('edit');
+    if (plan3.kind !== 'edit') throw new Error('expected edit');
+    expect(plan3.commentId).toBe(900);
+    expect(plan3.body).toContain('有効な記録を確認済み');
+    expect(
+      findBotGuideComments([
+        updatedRecordComment,
+        { ...staleBaseBotComment, body: plan3.body },
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it('detects stale-head after additional commit push, preserves lastRecordedHeadSha, and clears when update log records the new head', () => {
+    const prAfterPush = makePr({ baseSha: BASE_A, headSha: HEAD_2 });
+    const oldComment = makeComment({
+      id: 501,
+      body: makeMatrixRecord({ baseSha: BASE_A, headSha: HEAD_1 }),
+    });
+
+    const stale = evaluateVerificationRecords({
+      pr: prAfterPush,
+      comments: [oldComment],
+      prCommitShas: [HEAD_1, HEAD_2],
+    });
+    expect(stale.status).toBe('stale-head');
+    expect(stale.lastRecordedHeadSha).toBe(HEAD_1);
+    expect(stale.lastRecordedBaseSha).toBe(BASE_A);
+
+    const updatedComment = makeComment({
+      id: 501,
+      body: makeMatrixRecord({
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        updateLogRows: [
+          `| 2026-12-18 | PR 作成前（実装者） | \`${HEAD_1}\` | 初回記入 |`,
+          `| 2026-12-19 | 追加コミット（実装者） | \`${HEAD_2}\` | 修正後に再確認して合格 |`,
+        ].join('\n'),
+      }),
+    });
+    const cleared = evaluateVerificationRecords({
+      pr: prAfterPush,
+      comments: [updatedComment],
+      prCommitShas: [HEAD_1, HEAD_2],
+    });
+    expect(cleared.status).toBe('current');
+    expect(cleared.recordValid).toBe(true);
+    expect(cleared.lastRecordedHeadSha).toBe(HEAD_2);
+
+    const prAtHead3 = makePr({
+      baseSha: BASE_A,
+      headSha: HEAD_3,
+      body: makePrTemplateBody({
+        shaCell: `base: \`${BASE_A}\` / head: \`${HEAD_2}\``,
+      }),
+    });
+    const staleAtHead3 = evaluateVerificationRecords({
+      pr: prAtHead3,
+      comments: [oldComment],
+      prCommitShas: [HEAD_1, HEAD_2, HEAD_3],
+    });
+    expect(staleAtHead3.status).toBe('stale-head');
+    expect(staleAtHead3.lastRecordedHeadSha).toBe(HEAD_2);
+  });
+
+  it('ignores unauthorized third-party verification records and bot comments', () => {
+    const pr = makePr({
+      user: { login: 'pr-owner', type: 'User' },
+      authorAssociation: 'OWNER',
+      body: EMPTY_PR_TEMPLATE,
+    });
+    const strangerComment = makeComment({
+      id: 601,
+      user: { login: 'external-driveby', type: 'User' },
+      authorAssociation: 'NONE',
+      body: makeMatrixRecord(),
+    });
+    const botComment = makeComment({
+      id: 602,
+      user: { login: 'some-helper[bot]', type: 'Bot' },
+      authorAssociation: 'NONE',
+      body: makeMatrixRecord(),
+    });
+
+    const result = evaluateVerificationRecords({
+      pr,
+      comments: [strangerComment, botComment],
+    });
+    expect(result.status).toBe('missing');
+    expect(result.validRecords).toEqual([]);
+    expect(result.rejectedSources).toContainEqual({
+      sourceKind: 'comment',
+      sourceId: 601,
+      reason: 'unauthorized-author',
+    });
+    expect(result.rejectedSources).toContainEqual({
+      sourceKind: 'comment',
+      sourceId: 602,
+      reason: 'bot-source',
+    });
+  });
+
+  it('accepts valid record with unverified reason while keeping release approval strictly separate', () => {
+    const pr = makePr({
+      body: makePrTemplateBody({
+        resultCell: '',
+        unverifiedCell:
+          'X-11: 実機 GitHub Actions 未実施（公開担当へ引き継ぎ）',
+      }),
+    });
+    const evaluation = evaluateVerificationRecords({ pr, comments: [] });
+    expect(evaluation.status).toBe('current');
+    expect(evaluation.recordValid).toBe(true);
+    expect(evaluation.hasUnverifiedItems).toBe(true);
+    expect(evaluation.releaseApproved).toBe(false);
+
+    const impact = analyzeImpact({
+      prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const guide = renderVerificationGuide({ pr, evaluation, impact });
+    expect(guide).toContain('有効な記録を確認済み');
+    expect(guide).toContain('未検証の必須項目 | あり（理由の記載を確認済み）');
+    expect(guide).toContain('公開可否の承認とは別管理');
+  });
+
+  it('handles ambiguous vs unambiguous short SHAs and rejects < 7 char SHAs', () => {
+    const shortBody = makePrTemplateBody({
+      shaCell: `base: \`${BASE_A.slice(0, 7)}\` / head: \`${HEAD_1.slice(0, 7)}\``,
+    });
+    const pr = makePr({ body: shortBody });
+
+    const unambiguous = evaluateVerificationRecords({
+      pr,
+      comments: [],
+      prCommitShas: [HEAD_1],
+    });
+    expect(unambiguous.status).toBe('current');
+    expect(unambiguous.usedShortSha).toBe(true);
+    expect(unambiguous.ambiguousSha).toBe(false);
+
+    const ambiguousHead = evaluateVerificationRecords({
+      pr,
+      comments: [],
+      prCommitShas: [HEAD_1, COLLIDING_HEAD_OTHER],
+    });
+    expect(ambiguousHead.status).toBe('ambiguous-sha');
+    expect(ambiguousHead.ambiguousSha).toBe(true);
+    expect(ambiguousHead.recordValid).toBe(false);
+
+    const ambiguousBase = evaluateVerificationRecords({
+      pr,
+      comments: [],
+      prCommitShas: [HEAD_1],
+      extraKnownShas: [COLLIDING_BASE_OTHER],
+    });
+    expect(ambiguousBase.status).toBe('ambiguous-sha');
+    expect(ambiguousBase.ambiguousSha).toBe(true);
+
+    const impact = analyzeImpact({
+      prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const ambiguousGuide = renderVerificationGuide({
+      pr,
+      evaluation: ambiguousHead,
+      impact,
+    });
+    expect(ambiguousGuide).toContain('短縮 SHA が一意に特定できません');
+    expect(ambiguousGuide).toContain('40 文字の完全な SHA');
+
+    const tooShortPr = makePr({
+      body: makePrTemplateBody({
+        shaCell: `base: \`${BASE_A.slice(0, 6)}\` / head: \`${HEAD_1.slice(0, 6)}\``,
+      }),
+    });
+    expect(
+      evaluateVerificationRecords({ pr: tooShortPr, comments: [] }).status,
+    ).toBe('missing');
+  });
+
+  it('returns exact missing shape, tracks invalid vs empty rejectedSources, supports snake_case associations, verifierLogins, mergeCandidateSha collisions, short-SHA flags, and commit ordering', () => {
+    const missing = evaluateVerificationRecords({
+      pr: makePr({ body: null, mergeCandidateSha: null }),
+      comments: [
+        { id: 701, user: null, body: null, author_association: 'NONE' },
+        { id: 702, user: { login: 'author-user', type: 'User' }, body: '   ' },
+        {
+          id: 703,
+          user: { login: 'author-user', type: 'User' },
+          body: 'これは通常のコメントです。',
+        },
+      ],
+    });
+    expect(missing).toEqual({
+      status: 'missing',
+      recordValid: false,
+      releaseApproved: false,
+      ambiguousSha: false,
+      usedShortSha: false,
+      hasUnverifiedItems: false,
+      matchedRecord: null,
+      latestRecord: null,
+      lastRecordedHeadSha: null,
+      lastRecordedBaseSha: null,
+      validRecords: [],
+      rejectedSources: [
+        { sourceKind: 'comment', sourceId: 701, reason: 'unauthorized-author' },
+        {
+          sourceKind: 'comment',
+          sourceId: 703,
+          reason: 'invalid-or-incomplete-record',
+        },
+      ],
+    });
+
+    const viaSnakeAssoc = evaluateVerificationRecords({
+      pr: makePr({ body: '' }),
+      comments: [
+        {
+          id: 710,
+          user: { login: 'maintainer-user', type: 'User' },
+          author_association: 'MEMBER',
+          body: makeMatrixRecord(),
+        },
+      ],
+    });
+    expect(viaSnakeAssoc.status).toBe('current');
+    expect(viaSnakeAssoc.matchedRecord?.unverifiedItems).toEqual([
+      'X-11（実機 GitHub Actions）（本 PR 範囲外の引き継ぎ事項）',
+    ]);
+
+    const viaVerifier = evaluateVerificationRecords({
+      pr: makePr({ body: '' }),
+      comments: [
+        {
+          id: 711,
+          user: { login: 'qa-verifier', type: 'User' },
+          author_association: 'NONE',
+          body: makePrTemplateBody(),
+        },
+      ],
+      verifierLogins: ['qa-verifier'],
+    });
+    expect(viaVerifier.status).toBe('current');
+    expect(viaVerifier.matchedRecord?.sourceId).toBe(711);
+
+    const collidingMerge = evaluateVerificationRecords({
+      pr: makePr({
+        mergeCandidateSha: COLLIDING_HEAD_OTHER,
+        body: makePrTemplateBody({
+          shaCell: `base: \`${BASE_A}\` / head: \`${HEAD_1.slice(0, 7)}\``,
+        }),
+      }),
+      comments: [],
+    });
+    expect(collidingMerge.status).toBe('ambiguous-sha');
+    expect(collidingMerge.usedShortSha).toBe(true);
+
+    const trimmedExtraCollision = evaluateVerificationRecords({
+      pr: makePr({
+        body: makePrTemplateBody({
+          shaCell: `base: \`${BASE_A.slice(0, 7)}\` / head: \`${HEAD_1}\``,
+        }),
+      }),
+      comments: [],
+      extraKnownShas: [`  ${COLLIDING_BASE_OTHER.toUpperCase()}  `],
+    });
+    expect(trimmedExtraCollision.status).toBe('ambiguous-sha');
+    expect(trimmedExtraCollision.usedShortSha).toBe(true);
+
+    const onlyShortBase = evaluateVerificationRecords({
+      pr: makePr({
+        body: makePrTemplateBody({
+          shaCell: `base: \`${BASE_A.slice(0, 7)}\` / head: \`${HEAD_1}\``,
+        }),
+      }),
+      comments: [],
+    });
+    expect(onlyShortBase.status).toBe('current');
+    expect(onlyShortBase.usedShortSha).toBe(true);
+
+    const onlyShortHead = evaluateVerificationRecords({
+      pr: makePr({
+        body: makePrTemplateBody({
+          shaCell: `base: \`${BASE_A}\` / head: \`${HEAD_1.slice(0, 7)}\``,
+        }),
+      }),
+      comments: [],
+    });
+    expect(onlyShortHead.status).toBe('current');
+    expect(onlyShortHead.usedShortSha).toBe(true);
+
+    const ambHeadBadBase = evaluateVerificationRecords({
+      pr: makePr({
+        baseSha: BASE_B,
+        headSha: HEAD_1,
+        body: makePrTemplateBody({
+          shaCell: `base: \`${BASE_A}\` / head: \`${HEAD_1.slice(0, 7)}\``,
+        }),
+      }),
+      comments: [],
+      prCommitShas: [HEAD_1, COLLIDING_HEAD_OTHER],
+    });
+    expect(ambHeadBadBase.status).toBe('ambiguous-sha');
+
+    const ambBaseOldHead = evaluateVerificationRecords({
+      pr: makePr({
+        baseSha: BASE_A,
+        headSha: HEAD_2,
+        body: makePrTemplateBody({
+          shaCell: `base: \`${BASE_A.slice(0, 7)}\` / head: \`${HEAD_1}\``,
+        }),
+      }),
+      comments: [],
+      extraKnownShas: [COLLIDING_BASE_OTHER],
+    });
+    expect(ambBaseOldHead.status).toBe('stale-head');
+    expect(ambBaseOldHead.lastRecordedBaseSha).toBe(BASE_A.slice(0, 7));
+    expect(ambBaseOldHead.lastRecordedHeadSha).toBe(HEAD_1);
+
+    const bothStale = evaluateVerificationRecords({
+      pr: makePr({
+        baseSha: BASE_B,
+        headSha: HEAD_2,
+        body: makePrTemplateBody({
+          shaCell: `base: \`${BASE_A}\` / head: \`${HEAD_1}\``,
+        }),
+      }),
+      comments: [],
+    });
+    expect(bothStale.status).toBe('stale-head');
+    expect(bothStale.lastRecordedBaseSha).toBe(BASE_A);
+    expect(bothStale.lastRecordedHeadSha).toBe(HEAD_1);
+
+    const earlierCommentNewerCommit = makeComment({
+      id: 720,
+      body: makePrTemplateBody({
+        shaCell: `base: \`${BASE_A}\` / head: \`${HEAD_2}\``,
+      }),
+    });
+    const laterCommentOlderCommit = makeComment({
+      id: 721,
+      body: makePrTemplateBody({
+        shaCell: `base: \`${BASE_A}\` / head: \`${HEAD_1}\``,
+      }),
+    });
+    const orderedByCommit = evaluateVerificationRecords({
+      pr: makePr({ baseSha: BASE_A, headSha: HEAD_3, body: '' }),
+      comments: [earlierCommentNewerCommit, laterCommentOlderCommit],
+      prCommitShas: [HEAD_1, HEAD_2, HEAD_3],
+    });
+    expect(orderedByCommit.status).toBe('stale-head');
+    expect(orderedByCommit.lastRecordedHeadSha).toBe(HEAD_2);
+    expect(orderedByCommit.latestRecord?.sourceId).toBe(720);
+
+    const unknownShortA = makeComment({
+      id: 730,
+      body: makePrTemplateBody({
+        shaCell: `base: \`${BASE_A}\` / head: \`1111111\``,
+      }),
+    });
+    const unknownShortB = makeComment({
+      id: 731,
+      body: makePrTemplateBody({
+        shaCell: `base: \`${BASE_A}\` / head: \`2222222\``,
+      }),
+    });
+    const orderedBySeq = evaluateVerificationRecords({
+      pr: makePr({ baseSha: BASE_A, headSha: HEAD_3, body: '' }),
+      comments: [unknownShortA, unknownShortB],
+      prCommitShas: [HEAD_1, HEAD_2, HEAD_3],
+    });
+    expect(orderedBySeq.status).toBe('stale-head');
+    expect(orderedBySeq.lastRecordedHeadSha).toBe('2222222');
+    expect(orderedBySeq.latestRecord?.sourceId).toBe(731);
+
+    const knownBeatsUnknown = evaluateVerificationRecords({
+      pr: makePr({ baseSha: BASE_A, headSha: HEAD_3, body: '' }),
+      comments: [laterCommentOlderCommit, unknownShortB],
+      prCommitShas: [HEAD_1, HEAD_2, HEAD_3],
+    });
+    expect(knownBeatsUnknown.lastRecordedHeadSha).toBe(HEAD_1);
+    expect(knownBeatsUnknown.latestRecord?.sourceId).toBe(721);
+
+    const knownAfterUnknown = evaluateVerificationRecords({
+      pr: makePr({ baseSha: BASE_A, headSha: HEAD_3, body: '' }),
+      comments: [unknownShortA, laterCommentOlderCommit],
+      prCommitShas: [HEAD_1, HEAD_2, HEAD_3],
+    });
+    expect(knownAfterUnknown.lastRecordedHeadSha).toBe(HEAD_1);
+    expect(knownAfterUnknown.latestRecord?.sourceId).toBe(721);
+  });
+});
+
+describe('analyzeImpact', () => {
+  it('maps PR #49 diff (02-locators.mdx + reference.astro) to Chapter 02, adjacent chapters, learning path, UI checks, and X-04 not-applicable with reason', () => {
+    const impact = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/content/chapters/02-locators.mdx' },
+        { status: 'M', path: 'src/pages/reference.astro' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+
+    expect(impact.diffIndeterminate).toBe(false);
+    expect(impact.x04).toEqual({
+      status: 'not-applicable',
+      reason: '`src/lib/`・`scripts/lib/` の変更・移動なし（理由付き対象外）',
+      paths: [],
+    });
+    expect(impact.chapters).toEqual([
+      {
+        slug: '02-locators',
+        label: '第 02 章',
+        prev: { slug: '01-setup-and-first-run', label: '第 01 章' },
+        next: { slug: '03-expect', label: '第 03 章' },
+        sources: ['src/content/chapters/02-locators.mdx'],
+      },
+    ]);
+    expect(impact.requiresUiVerification).toBe(true);
+    const chapterItem = impact.items.find(
+      (i) => i.id === 'chapter:02-locators',
+    );
+    expect(chapterItem?.checks).toContain(
+      '前後章との接続（前: 第 01 章 / 次: 第 03 章）',
+    );
+    expect(chapterItem?.checks).toContain('学習経路（観点 08・09）');
+    expect(
+      impact.items.find((i) => i.id === 'ui-verification')?.checks[0],
+    ).toContain('X-05・X-06');
+    expect(impact.unclassifiedPaths).toEqual([]);
+  });
+
+  it('maps PR #52 diff (chapter 05 + solutions + reference page + tracking/docs-map.json) to Chapter 05, prev/next, X-05/X-06, X-07/X-08, and X-04 not-applicable', () => {
+    const impact = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/content/chapters/05-app-and-browser.mdx' },
+        { status: 'M', path: 'src/pages/reference.astro' },
+        { status: 'M', path: 'solutions/05-app-and-browser/mock-me.e2e.ts' },
+        { status: 'M', path: 'tracking/docs-map.json' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+
+    expect(impact.x04.status).toBe('not-applicable');
+    expect(impact.chapters).toEqual([
+      {
+        slug: '05-app-and-browser',
+        label: '第 05 章',
+        prev: { slug: '04-test-structure', label: '第 04 章' },
+        next: { slug: '06-agent-steps', label: '第 06 章' },
+        sources: [
+          'solutions/05-app-and-browser/mock-me.e2e.ts',
+          'src/content/chapters/05-app-and-browser.mdx',
+        ],
+      },
+    ]);
+    expect(
+      impact.items.find((i) => i.id === 'chapter:05-app-and-browser')?.checks,
+    ).toContain('解答例（観点 10）');
+    expect(impact.items.find((i) => i.id === 'ui-verification')).toBeDefined();
+    expect(impact.items.find((i) => i.id === 'tracking-deps')?.checks).toEqual([
+      '`pnpm release:diff` 採否判断',
+      'X-07・X-08（公式仕様準拠確認）',
+      '影響章の再検証',
+    ]);
+  });
+
+  it('maps PR #71 diff (src/lib/*) to X-04 required', () => {
+    const impact = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/lib/chapter-ts-snippets.ts' },
+        { status: 'M', path: 'src/lib/chapter-ts-snippets.test.ts' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+
+    expect(impact.x04).toEqual({
+      status: 'required',
+      reason:
+        '`src/lib/` または `scripts/lib/` に変更・移動があるため `pnpm mutate`（X-04）を実行する',
+      paths: [
+        'src/lib/chapter-ts-snippets.test.ts',
+        'src/lib/chapter-ts-snippets.ts',
+      ],
+    });
+  });
+
+  it('keeps PR #76 doc/skill diff concise: includes docs and skills checks, X-04 not-applicable, and NO X-05/X-06', () => {
+    const impact = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: '.agents/skills/pr-verification/SKILL.md' },
+        { status: 'M', path: 'docs/release-checklist.md' },
+        { status: 'M', path: 'docs/curriculum-verification-matrix.md' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+
+    expect(impact.x04.status).toBe('not-applicable');
+    expect(impact.requiresUiVerification).toBe(false);
+    expect(impact.items.map((item) => item.id)).toEqual([
+      'baseline',
+      'x04',
+      'skills-hooks',
+      'docs',
+    ]);
+  });
+
+  it('triggers X-04 when renaming into OR out of src/lib/ or scripts/lib/', () => {
+    const movedIn = analyzeImpact({
+      prFiles: [
+        { status: 'R', previousPath: 'docs/a.md', path: 'src/lib/a.ts' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(movedIn.x04.status).toBe('required');
+    expect(movedIn.x04.paths).toEqual(['src/lib/a.ts']);
+    expect(movedIn.items.find((i) => i.id === 'docs')).toBeDefined();
+
+    const movedOut = analyzeImpact({
+      prFiles: [
+        { status: 'R', previousPath: 'src/lib/a.ts', path: 'docs/a.md' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(movedOut.x04.status).toBe('required');
+    expect(movedOut.x04.paths).toEqual(['src/lib/a.ts']);
+    expect(movedOut.items.find((i) => i.id === 'docs')).toBeDefined();
+
+    const movedOutScriptsLib = analyzeImpact({
+      prFiles: [
+        {
+          status: 'renamed',
+          previousPath: 'scripts/lib/helper.mjs',
+          path: 'scripts/helper.mjs',
+        },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(movedOutScriptsLib.x04.status).toBe('required');
+    expect(movedOutScriptsLib.x04.paths).toEqual(['scripts/lib/helper.mjs']);
+  });
+
+  it('maps chapter images via imageToChapters, prefix fallback, and flags unresolved images as 要確認', () => {
+    const viaMap = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/assets/chapters/11/home-web-darwin.png' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+      imageToChapters: {
+        'src/assets/chapters/11/home-web-darwin.png': [
+          '11-page-objects-and-visual',
+        ],
+      },
+    });
+    expect(viaMap.requiresUiVerification).toBe(true);
+    expect(viaMap.items.find((i) => i.id === 'chapter-assets')).toMatchObject({
+      target: '章画像参照元（第 11 章（`11-page-objects-and-visual`））',
+      checks: ['画像表示確認', 'X-05（ローカル画面操作）'],
+      needsConfirmation: false,
+    });
+    expect(
+      viaMap.items.find((i) => i.id === 'chapter-assets-unresolved'),
+    ).toBeUndefined();
+
+    const viaFallback = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/assets/chapters/11/home-web-darwin.png' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(
+      viaFallback.items.find((i) => i.id === 'chapter-assets')?.target,
+    ).toContain('11-page-objects-and-visual');
+
+    const unresolved = analyzeImpact({
+      prFiles: [{ status: 'A', path: 'src/assets/chapters/99/orphan.png' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(
+      unresolved.items.find((i) => i.id === 'chapter-assets'),
+    ).toBeUndefined();
+    expect(
+      unresolved.items.find((i) => i.id === 'chapter-assets-unresolved'),
+    ).toMatchObject({
+      needsConfirmation: true,
+      paths: ['src/assets/chapters/99/orphan.png'],
+    });
+  });
+
+  it('expands special src/lib consumer ripples including progress-store.ts and notes setup chapter Node.js premise', () => {
+    const progressImpact = analyzeImpact({
+      prFiles: [{ status: 'M', path: 'src/lib/progress-store.ts' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(progressImpact.x04.status).toBe('required');
+    expect(progressImpact.requiresUiVerification).toBe(true);
+    const ripple = progressImpact.items.find(
+      (i) => i.id === 'lib-progress-store',
+    );
+    expect(ripple?.target).toContain('index.astro');
+    expect(ripple?.target).toContain('curriculum.astro');
+    expect(ripple?.target).toContain('ChapterLayout.astro');
+    expect(ripple?.target).toContain('ChapterProgressToggle.astro');
+    expect(ripple?.checks).toEqual([
+      '観点 13（データ保全）',
+      '進捗の保存・再開確認',
+      'X-05（ローカル画面操作）',
+    ]);
+
+    const otherLibRipples = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/lib/errors.ts' },
+        { status: 'M', path: 'src/lib/search-controller.ts' },
+        { status: 'M', path: 'src/lib/chapter-utils.ts' },
+        { status: 'M', path: 'src/lib/release-lock.ts' },
+        { status: 'M', path: 'src/lib/solutions.ts' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(otherLibRipples.items.map((i) => i.id)).toEqual(
+      expect.arrayContaining([
+        'lib-errors',
+        'lib-search-controller',
+        'lib-chapter-utils',
+        'lib-release-lock',
+        'lib-solutions',
+      ]),
+    );
+
+    const setupImpact = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/content/chapters/setup.mdx' },
+        { status: 'M', path: '.node-version' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(
+      setupImpact.items.find((i) => i.id === 'chapter:setup')?.checks,
+    ).toContain('第 00 章（Node.js 要件前提）および過去の「対象外」の見直し');
+    expect(
+      setupImpact.items.find((i) => i.id === 'common-config')?.checks,
+    ).toContain('第 00 章を含む Node.js 要件前提の再評価');
+  });
+
+  it('marks diff fetch failure and truncation as indeterminate (確認不能) and NEVER marks X-04 as not-applicable', () => {
+    for (const diffStatus of ['truncated', 'error'] as const) {
+      const impact = analyzeImpact({
+        prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+        diffStatus,
+        diffErrorMessage: 'API limit reached',
+        chapterOrder: CHAPTER_ORDER,
+      });
+
+      expect(impact.diffIndeterminate).toBe(true);
+      expect(impact.x04.status).toBe('needs-confirmation');
+      expect(impact.x04.reason).toContain('確認不能（要確認）');
+
+      const pr = makePr();
+      const evaluation = evaluateVerificationRecords({ pr, comments: [] });
+      const guide = renderVerificationGuide({ pr, evaluation, impact });
+      expect(guide).toContain('確認不能（要確認）');
+      expect(guide).not.toContain('影響なし');
+      expect(guide).not.toContain('対象外（理由を検証記録へ明記）');
+    }
+  });
+
+  it('flags unclassified paths as 要確認 and never silently treats them as 対象外', () => {
+    const impact = analyzeImpact({
+      prFiles: [{ status: 'A', path: 'custom-tool/settings.yaml' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+
+    expect(impact.unclassifiedPaths).toEqual(['custom-tool/settings.yaml']);
+    expect(impact.items.find((i) => i.id === 'unclassified')).toMatchObject({
+      target: '未分類パス（要確認）',
+      needsConfirmation: true,
+      paths: ['custom-tool/settings.yaml'],
+    });
+  });
+
+  it('unions prFiles and sinceLastReviewFiles so delta paths are included in impact analysis', () => {
+    const impact = analyzeImpact({
+      prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+      sinceLastReviewFiles: [
+        { status: 'M', path: 'scripts/lib/pr-verification.mjs' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+
+    expect(impact.sinceLastReviewPaths).toEqual([
+      'scripts/lib/pr-verification.mjs',
+    ]);
+    expect(impact.x04.status).toBe('required');
+  });
+
+  it('classifies workflows, operational scripts, sync-skills overlap, and boundary chapters (first/last)', () => {
+    const impact = analyzeImpact({
+      prFiles: [
+        { status: 'A', path: '.github/workflows/pr-verification.yml' },
+        { status: 'A', path: 'scripts/pr-verification-check.mjs' },
+        { status: 'M', path: '.github/scripts/sync-skills.sh' },
+        {
+          status: 'M',
+          path: 'src/content/chapters/a1-appendix-tools-and-settings.mdx',
+        },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+
+    expect(impact.x04.status).toBe('not-applicable');
+    expect(
+      impact.items.find((i) => i.id === 'workflows-scripts')?.paths,
+    ).toEqual([
+      '.github/scripts/sync-skills.sh',
+      '.github/workflows/pr-verification.yml',
+      'scripts/pr-verification-check.mjs',
+    ]);
+    expect(impact.items.find((i) => i.id === 'skills-hooks')?.paths).toEqual([
+      '.github/scripts/sync-skills.sh',
+    ]);
+    expect(impact.chapters).toEqual([
+      {
+        slug: 'a1-appendix-tools-and-settings',
+        label: '付録 A',
+        prev: { slug: '12-ci-and-reporters', label: '第 12 章' },
+        next: null,
+        sources: ['src/content/chapters/a1-appendix-tools-and-settings.mdx'],
+      },
+    ]);
+  });
+
+  it('classifies every common config, root doc, lib consumer ripple, and static rule path with exact ImpactItem fields and path normalization', () => {
+    const normalized = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: './docs\\release-checklist.md' },
+        { status: 'M', path: 'src\\lib\\custom.ts' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(normalized.touchedPaths).toEqual([
+      'docs/release-checklist.md',
+      'src/lib/custom.ts',
+    ]);
+    expect(normalized.unclassifiedPaths).toEqual([]);
+    expect(normalized.items[0]).toEqual({
+      id: 'baseline',
+      category: 'baseline',
+      target: 'リポジトリ全体（必須自動検査）',
+      checks: [
+        'X-01（`pnpm check`）',
+        'X-02（`pnpm test`）',
+        'X-03（`pnpm build`）',
+      ],
+      reason: 'すべての PR で必須',
+      paths: [],
+      needsConfirmation: false,
+    });
+    expect(normalized.items[1]).toEqual({
+      id: 'x04',
+      category: 'mutation',
+      target: '変異テスト（X-04: `pnpm mutate`）',
+      checks: ['X-04（`pnpm mutate`）を実行'],
+      reason:
+        '`src/lib/` または `scripts/lib/` に変更・移動があるため `pnpm mutate`（X-04）を実行する',
+      paths: ['src/lib/custom.ts'],
+      needsConfirmation: false,
+    });
+
+    const truncated = analyzeImpact({
+      prFiles: [],
+      diffStatus: 'truncated',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(truncated.items[1]).toEqual({
+      id: 'x04',
+      category: 'mutation',
+      target: '変異テスト（X-04: `pnpm mutate`）',
+      checks: ['確認不能（要確認）'],
+      reason:
+        '差分一覧が途中で打ち切られたため確認不能（要確認）。`src/lib/`・`scripts/lib/` の変更有無を手元の `git diff --name-status -M` で確認してください',
+      paths: [],
+      needsConfirmation: true,
+    });
+    const fetchErr = analyzeImpact({
+      prFiles: [],
+      diffStatus: 'error',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(fetchErr.items[1].reason).toBe(
+      '差分一覧を取得できなかったため確認不能（要確認）。`src/lib/`・`scripts/lib/` の変更有無を手元の `git diff --name-status -M` で確認してください',
+    );
+    const notApp = analyzeImpact({
+      prFiles: [{ status: 'M', path: 'README.md' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(notApp.items[1]).toMatchObject({
+      checks: ['対象外（理由を検証記録へ明記）'],
+      needsConfirmation: false,
+    });
+
+    const configPaths = [
+      'astro.config.mjs',
+      'ec.config.mjs',
+      'wrangler.jsonc',
+      'src/content.config.ts',
+      'biome.json',
+      'vitest.config.ts',
+      'mutator.config.ts',
+      'mutator.accepted.json',
+      'tsconfig.json',
+      'tsconfig.solutions.json',
+    ];
+    for (const path of configPaths) {
+      const result = analyzeImpact({
+        prFiles: [{ status: 'M', path }],
+        diffStatus: 'ok',
+        chapterOrder: CHAPTER_ORDER,
+      });
+      expect(result.unclassifiedPaths, path).toEqual([]);
+      expect(
+        result.items.find((i) => i.id === 'common-config'),
+        path,
+      ).toEqual({
+        id: 'common-config',
+        category: 'config',
+        target: '共通設定・ビルド・検証設定',
+        checks: ['共通設定の波及確認', '過去の「対象外」の見直し'],
+        reason: '共通設定ファイルの変更に伴う全体波及確認',
+        paths: [path],
+        needsConfirmation: false,
+      });
+    }
+
+    const docPaths = [
+      'AGENTS.md',
+      'CONTRIBUTING.md',
+      'README.md',
+      'GLOSSARY.md',
+      'SECURITY.md',
+      'CODE_OF_CONDUCT.md',
+      '.github/PULL_REQUEST_TEMPLATE.md',
+      '.github/ISSUE_TEMPLATE/bug.yml',
+    ];
+    for (const path of docPaths) {
+      const result = analyzeImpact({
+        prFiles: [{ status: 'M', path }],
+        diffStatus: 'ok',
+        chapterOrder: CHAPTER_ORDER,
+      });
+      expect(result.unclassifiedPaths, path).toEqual([]);
+      expect(
+        result.items.find((i) => i.id === 'docs'),
+        path,
+      ).toEqual({
+        id: 'docs',
+        category: 'docs',
+        target: '運用文書・ドキュメント',
+        checks: [
+          '相対リンク実在確認',
+          '禁止表記の確認',
+          '`docs/release-checklist.md` との整合確認',
+        ],
+        reason: 'ドキュメント・テンプレートの変更',
+        paths: [path],
+        needsConfirmation: false,
+      });
+    }
+
+    const expectedRipples = [
+      {
+        path: 'src/lib/progress-store.ts',
+        id: 'lib-progress-store',
+        target:
+          '進捗保存・再開（`index.astro`・`curriculum.astro`・`ChapterLayout.astro`・`ChapterProgressToggle.astro`）',
+        checks: [
+          '観点 13（データ保全）',
+          '進捗の保存・再開確認',
+          'X-05（ローカル画面操作）',
+        ],
+        reason: '`src/lib/progress-store.ts` の変更に伴う利用側への波及',
+        requiresUi: true,
+      },
+      {
+        path: 'src/lib/errors.ts',
+        id: 'lib-errors',
+        target: 'エラーコード逆引き（`/errors/`）',
+        checks: ['観点 05', 'X-05（ローカル画面操作）'],
+        reason: '`src/lib/errors.ts` の変更に伴う `/errors/` ページへの波及',
+        requiresUi: true,
+      },
+      {
+        path: 'src/lib/search-controller.ts',
+        id: 'lib-search-controller',
+        target: 'サイト内検索（`SearchModal.astro`）',
+        checks: ['サイト内検索の動作確認', 'X-05（ローカル画面操作）'],
+        reason:
+          '`src/lib/search-controller.ts` の変更に伴う検索モーダルへの波及',
+        requiresUi: true,
+      },
+      {
+        path: 'src/lib/chapter-utils.ts',
+        id: 'lib-chapter-utils',
+        target: 'カリキュラム一覧・学習経路',
+        checks: ['観点 09（学習経路）', 'X-05（ローカル画面操作）'],
+        reason: '`src/lib/chapter-utils.ts` の変更に伴う一覧・遷移への波及',
+        requiresUi: true,
+      },
+      {
+        path: 'src/lib/chapters.ts',
+        id: 'lib-chapters',
+        target: 'カリキュラム一覧・学習経路',
+        checks: ['観点 09（学習経路）', 'X-05（ローカル画面操作）'],
+        reason: '`src/lib/chapters.ts` の変更に伴う一覧・遷移への波及',
+        requiresUi: true,
+      },
+      {
+        path: 'src/lib/release-lock.ts',
+        id: 'lib-release-lock',
+        target: 'トップ・フッター版表示および基準リリース整合',
+        checks: ['トップ・フッター版表示の確認', 'X-07・X-08（公式仕様準拠）'],
+        reason:
+          '`src/lib/release-lock.ts` の変更に伴う版表示とロック参照への波及',
+        requiresUi: false,
+      },
+      {
+        path: 'src/lib/solutions.ts',
+        id: 'lib-solutions',
+        target: '解答例表示',
+        checks: ['観点 10（解答例表示・参照整合）'],
+        reason: '`src/lib/solutions.ts` の変更に伴う解答例読み込みへの波及',
+        requiresUi: false,
+      },
+    ];
+    for (const expected of expectedRipples) {
+      const result = analyzeImpact({
+        prFiles: [{ status: 'M', path: expected.path }],
+        diffStatus: 'ok',
+        chapterOrder: CHAPTER_ORDER,
+      });
+      expect(result.requiresUiVerification, expected.path).toBe(
+        expected.requiresUi,
+      );
+      expect(
+        result.items.find((i) => i.id === expected.id),
+        expected.path,
+      ).toEqual({
+        id: expected.id,
+        category: 'lib-ripple',
+        target: expected.target,
+        checks: expected.checks,
+        reason: expected.reason,
+        paths: [expected.path],
+        needsConfirmation: false,
+      });
+    }
+
+    const uiRes = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/components/Nav.astro' },
+        { status: 'M', path: 'src/layouts/Base.astro' },
+        { status: 'M', path: 'src/styles/app.css' },
+        { status: 'M', path: 'public/favicon.svg' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(uiRes.items.find((i) => i.id === 'ui-verification')).toEqual({
+      id: 'ui-verification',
+      category: 'ui',
+      target: 'サイト UI・ページ・共通部品',
+      checks: [
+        'X-05・X-06（`verify-e2e-zero-to-hero` ローカル画面操作・キーボード操作・アクセシビリティ）',
+      ],
+      reason:
+        'ページ・コンポーネント・レイアウト・スタイル・公開静的ファイルの変更・移動',
+      paths: [
+        'public/favicon.svg',
+        'src/components/Nav.astro',
+        'src/layouts/Base.astro',
+        'src/styles/app.css',
+      ],
+      needsConfirmation: false,
+    });
+
+    for (const depPath of ['package.json', 'pnpm-lock.yaml']) {
+      const depRes = analyzeImpact({
+        prFiles: [{ status: 'M', path: depPath }],
+        diffStatus: 'ok',
+        chapterOrder: CHAPTER_ORDER,
+      });
+      expect(depRes.items.find((i) => i.id === 'tracking-deps')).toEqual({
+        id: 'tracking-deps',
+        category: 'tracking',
+        target: '基準リリース・依存関係',
+        checks: [
+          '`pnpm release:diff` 採否判断',
+          'X-07・X-08（公式仕様準拠確認）',
+          '影響章の再検証',
+        ],
+        reason: '`tracking/`・`package.json`・`pnpm-lock.yaml` の変更',
+        paths: [depPath],
+        needsConfirmation: false,
+      });
+    }
+
+    for (const skillPath of [
+      '.agents/hooks/self-test.sh',
+      '.agents/hooks.json',
+      '.claude/skills/foo',
+      '.codex/config.toml',
+    ]) {
+      const skillRes = analyzeImpact({
+        prFiles: [{ status: 'M', path: skillPath }],
+        diffStatus: 'ok',
+        chapterOrder: CHAPTER_ORDER,
+      });
+      expect(skillRes.items.find((i) => i.id === 'skills-hooks')).toEqual({
+        id: 'skills-hooks',
+        category: 'skills',
+        target: 'スキル・hook 定義',
+        checks: [
+          '`bash .github/scripts/sync-skills.sh --check`',
+          '`bash .agents/hooks/self-test.sh`',
+          '相対リンク・`.claude/skills/` シンボリックリンク実在確認',
+        ],
+        reason: 'スキル・hook 関連ファイルの変更',
+        paths: [skillPath],
+        needsConfirmation: false,
+      });
+    }
+
+    const dependabotRes = analyzeImpact({
+      prFiles: [{ status: 'M', path: '.github/dependabot.yml' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(
+      dependabotRes.items.find((i) => i.id === 'workflows-scripts'),
+    ).toEqual({
+      id: 'workflows-scripts',
+      category: 'workflows',
+      target: 'ワークフロー・運用スクリプト',
+      checks: ['権限最小化の確認', '起動条件の確認', '運用手順との整合確認'],
+      reason: 'GitHub Actions ワークフロー・運用スクリプトの変更',
+      paths: ['.github/dependabot.yml'],
+      needsConfirmation: false,
+    });
+
+    const anchoredUnclassified = [
+      'nested/src/pages/a.astro',
+      'nested/tsconfig.json',
+      'tsconfig.json.bak',
+      'tsconfig/a.json',
+      'nested/scripts/check.mjs',
+      'scripts/check.mjs.bak',
+      'nested/src/content/chapters/01.mdx',
+      'src/content/chapters/01.mdx.bak',
+      'nested/solutions/01/a.ts',
+      'nested/src/assets/chapters/11/a.png',
+    ];
+    const anchorRes = analyzeImpact({
+      prFiles: anchoredUnclassified.map((path) => ({ status: 'A', path })),
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(anchorRes.unclassifiedPaths).toEqual(
+      [...anchoredUnclassified].sort(),
+    );
+    expect(anchorRes.items.find((i) => i.id === 'unclassified')).toEqual({
+      id: 'unclassified',
+      category: 'unclassified',
+      target: '未分類パス（要確認）',
+      checks: ['影響範囲と再検証対象を手動で特定（無断で対象外にしない）'],
+      reason: '影響範囲表の既定カテゴリに該当しないパスが含まれるため要確認',
+      paths: [...anchoredUnclassified].sort(),
+      needsConfirmation: true,
+    });
+  });
+
+  it('sorts known and unknown chapters, supports solution-only chapters, and splits resolved vs unresolved chapter assets', () => {
+    const multiChapter = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/content/chapters/z-unknown.mdx' },
+        { status: 'M', path: 'src/content/chapters/a-unknown.mdx' },
+        { status: 'M', path: 'src/content/chapters/04-test-structure.mdx' },
+        { status: 'M', path: 'solutions/03-expect/delayed-response.e2e.ts' },
+        { status: 'M', path: 'src/content/chapters/setup.mdx' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    expect(multiChapter.unclassifiedPaths).toEqual([]);
+    expect(multiChapter.chapters.map((c) => c.slug)).toEqual([
+      'setup',
+      '03-expect',
+      '04-test-structure',
+      'a-unknown',
+      'z-unknown',
+    ]);
+    expect(multiChapter.chapters[0].prev).toBeNull();
+    expect(multiChapter.chapters[0].next).toEqual({
+      slug: '00-typescript-basics',
+      label: '第 00 章',
+    });
+    expect(
+      multiChapter.items.find((i) => i.id === 'chapter:03-expect'),
+    ).toEqual({
+      id: 'chapter:03-expect',
+      category: 'chapter',
+      target: '第 03 章（`03-expect`）',
+      checks: [
+        '第 03 章（`03-expect`）の確認',
+        '前後章との接続（前: 第 02 章 / 次: 第 04 章）',
+        '学習経路（観点 08・09）',
+        '解答例（観点 10）',
+      ],
+      reason: '章本文または解答例の変更・移動',
+      paths: ['solutions/03-expect/delayed-response.e2e.ts'],
+      needsConfirmation: false,
+    });
+    expect(
+      multiChapter.items.find((i) => i.id === 'chapter:a-unknown'),
+    ).toEqual({
+      id: 'chapter:a-unknown',
+      category: 'chapter',
+      target: 'a-unknown（`a-unknown`）',
+      checks: [
+        'a-unknown（`a-unknown`）の確認',
+        '前後章との接続',
+        '学習経路（観点 08・09）',
+      ],
+      reason: '章本文または解答例の変更・移動',
+      paths: ['src/content/chapters/a-unknown.mdx'],
+      needsConfirmation: false,
+    });
+
+    const mixedAssets = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'src/assets/chapters/setup/intro.png' },
+        { status: 'M', path: 'src/assets/chapters/shared/multi.png' },
+        { status: 'M', path: 'src/assets/chapters/11/empty-map.png' },
+        { status: 'A', path: 'src/assets/chapters/top-level.png' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+      imageToChapters: {
+        'src/assets/chapters/shared/multi.png': ['unknown-ch', '02-locators'],
+        'src/assets/chapters/11/empty-map.png': [],
+      },
+    });
+    expect(mixedAssets.unclassifiedPaths).toEqual([]);
+    expect(mixedAssets.items.find((i) => i.id === 'chapter-assets')).toEqual({
+      id: 'chapter-assets',
+      category: 'chapter-assets',
+      target:
+        '章画像参照元（第 02 章（`02-locators`）・第 11 章（`11-page-objects-and-visual`）・環境セットアップ（`setup`）・`unknown-ch`）',
+      checks: ['画像表示確認', 'X-05（ローカル画面操作）'],
+      reason: '`src/assets/chapters/` の画像変更・移動',
+      paths: [
+        'src/assets/chapters/11/empty-map.png',
+        'src/assets/chapters/setup/intro.png',
+        'src/assets/chapters/shared/multi.png',
+      ],
+      needsConfirmation: false,
+    });
+    expect(
+      mixedAssets.items.find((i) => i.id === 'chapter-assets-unresolved'),
+    ).toEqual({
+      id: 'chapter-assets-unresolved',
+      category: 'chapter-assets',
+      target: '参照元の章が未特定の画像（要確認）',
+      checks: ['参照元の章を特定して画像表示確認', 'X-05（ローカル画面操作）'],
+      reason: '画像パスから参照元の章を自動特定できないため要確認',
+      paths: ['src/assets/chapters/top-level.png'],
+      needsConfirmation: true,
+    });
+  });
+});
+
+describe('extractChapterMetadata', () => {
+  it('sorts chapters by frontmatter order and extracts asset image references', () => {
+    const metadata = extractChapterMetadata([
+      {
+        slug: 'a1-appendix-tools-and-settings',
+        content: `---\nchapterNumber: "A"\norder: 17\npart: "appendix"\n---\n本文`,
+      },
+      {
+        slug: '11-page-objects-and-visual',
+        content: `---\nchapterNumber: "11"\norder: 11\npart: "part-1"\n---\n![home](../../assets/chapters/11/home-web-darwin.png)\n![nav](../../assets/chapters/11/navigation-web-darwin.png)`,
+      },
+      {
+        slug: 'setup',
+        content: `---\nchapterNumber: "準備"\norder: -1\npart: "setup"\n---\n準備`,
+      },
+    ]);
+
+    expect(metadata.chapterOrder).toEqual([
+      { slug: 'setup', label: '環境セットアップ' },
+      { slug: '11-page-objects-and-visual', label: '第 11 章' },
+      { slug: 'a1-appendix-tools-and-settings', label: '付録 A' },
+    ]);
+    expect(metadata.imageToChapters).toEqual({
+      'src/assets/chapters/11/home-web-darwin.png': [
+        '11-page-objects-and-visual',
+      ],
+      'src/assets/chapters/11/navigation-web-darwin.png': [
+        '11-page-objects-and-visual',
+      ],
+    });
+  });
+
+  it('handles missing frontmatter, non-numeric order, tied order tie-breakers, quotes, unknown part, shared assets, and relative/src asset paths', () => {
+    const metadata = extractChapterMetadata([
+      {
+        slug: 'no-frontmatter',
+        content: 'plain text ![a](src/assets/chapters/z/img.png)',
+      },
+      {
+        slug: 'bad-order',
+        content:
+          "---\norder: abc\npart: 'custom'\nchapterNumber: '99'\n---\n![b](./assets/chapters/a/shared.png)",
+      },
+      {
+        slug: 'tie-b',
+        content:
+          '---\norder: 5\npart: part-1\n  order: 0\n---\n![c](../assets/chapters/a/shared.png)',
+      },
+      {
+        slug: 'tie-a',
+        content:
+          '---\norder: 5\npart: part-1\nchapterNumber: 05\n---\n![d](../../assets/chapters/a/shared.png)',
+      },
+    ]);
+
+    expect(metadata.chapterOrder).toEqual([
+      { slug: 'tie-a', label: '第 05 章' },
+      { slug: 'tie-b', label: 'tie-b' },
+      { slug: 'bad-order', label: 'bad-order' },
+      { slug: 'no-frontmatter', label: 'no-frontmatter' },
+    ]);
+    expect(Object.keys(metadata.imageToChapters)).toEqual([
+      'src/assets/chapters/a/shared.png',
+      'src/assets/chapters/z/img.png',
+    ]);
+    expect(
+      metadata.imageToChapters['src/assets/chapters/a/shared.png'],
+    ).toEqual(['bad-order', 'tie-a', 'tie-b']);
+  });
+});
+
+describe('planVerificationGuide', () => {
+  const basePr = makePr();
+  const docImpact = analyzeImpact({
+    prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+    diffStatus: 'ok',
+    chapterOrder: CHAPTER_ORDER,
+  });
+
+  it('creates once, returns noop when unchanged, edits in place on state change, and ignores spoofed non-bot markers', () => {
+    const missingEval = evaluateVerificationRecords({
+      pr: basePr,
+      comments: [],
+    });
+
+    const spoofedComment: PullRequestComment = {
+      id: 700,
+      user: { login: 'author-user', type: 'User' },
+      body: `${GUIDE_MARKER_PREFIX} {"version":1,"pr":76} -->\n偽のガイド`,
+    };
+
+    const firstPlan = planVerificationGuide({
+      pr: basePr,
+      comments: [spoofedComment],
+      evaluation: missingEval,
+      impact: docImpact,
+    });
+    expect(firstPlan.kind).toBe('create');
+    if (firstPlan.kind !== 'create') throw new Error('expected create');
+    expect(firstPlan.body.split('\n', 1)[0]).toBe(
+      `${GUIDE_MARKER_PREFIX} {"version":1,"pr":76,"baseSha":"${BASE_A}","headSha":"${HEAD_1}","status":"missing"} -->`,
+    );
+    expect(firstPlan.body).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
+
+    const botComment: PullRequestComment = {
+      id: 701,
+      user: { login: DEFAULT_BOT_LOGIN, type: 'Bot' },
+      body: firstPlan.body,
+    };
+
+    const secondPlan = planVerificationGuide({
+      pr: basePr,
+      comments: [spoofedComment, botComment],
+      evaluation: missingEval,
+      impact: docImpact,
+    });
+    expect(secondPlan).toEqual({
+      kind: 'noop',
+      reason: 'unchanged',
+      commentId: 701,
+    });
+
+    const validComment = makeComment({
+      id: 702,
+      body: makeMatrixRecord({ unverifiedSection: '該当なし' }),
+    });
+    const currentEval = evaluateVerificationRecords({
+      pr: basePr,
+      comments: [spoofedComment, botComment, validComment],
+    });
+    const thirdPlan = planVerificationGuide({
+      pr: basePr,
+      comments: [spoofedComment, botComment, validComment],
+      evaluation: currentEval,
+      impact: docImpact,
+    });
+    expect(thirdPlan.kind).toBe('edit');
+    if (thirdPlan.kind !== 'edit') throw new Error('expected edit');
+    expect(thirdPlan.commentId).toBe(701);
+    expect(thirdPlan.body.split('\n', 1)[0]).toBe(
+      `${GUIDE_MARKER_PREFIX} {"version":1,"pr":76,"baseSha":"${BASE_A}","headSha":"${HEAD_1}","status":"current"} -->`,
+    );
+    expect(thirdPlan.body).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
+  });
+
+  it('skips update (noop stale-run) without regressing when livePr headSha or baseSha moved ahead', () => {
+    const missingEval = evaluateVerificationRecords({
+      pr: basePr,
+      comments: [],
+    });
+
+    expect(
+      planVerificationGuide({
+        pr: basePr,
+        livePr: { baseSha: BASE_A, headSha: HEAD_2 },
+        comments: [],
+        evaluation: missingEval,
+        impact: docImpact,
+      }),
+    ).toEqual({ kind: 'noop', reason: 'stale-run' });
+
+    expect(
+      planVerificationGuide({
+        pr: basePr,
+        livePr: { baseSha: BASE_B, headSha: HEAD_1 },
+        comments: [],
+        evaluation: missingEval,
+        impact: docImpact,
+      }),
+    ).toEqual({ kind: 'noop', reason: 'stale-run' });
+  });
+
+  it('keeps rendered comment body within GitHub COMMENT_BODY_LIMIT even on huge diffs', () => {
+    const hugeImpact = analyzeImpact({
+      prFiles: Array.from({ length: 1500 }, (_, i) => ({
+        status: 'M',
+        path: `src/content/chapters/chapter-${String(i).padStart(4, '0')}.mdx`,
+      })),
+      diffStatus: 'ok',
+      chapterOrder: Array.from({ length: 1500 }, (_, i) => ({
+        slug: `chapter-${String(i).padStart(4, '0')}`,
+        label: `第 ${i} 章`,
+      })),
+    });
+    const missingEval = evaluateVerificationRecords({
+      pr: basePr,
+      comments: [],
+    });
+    const rendered = renderVerificationGuide({
+      pr: basePr,
+      evaluation: missingEval,
+      impact: hugeImpact,
+    });
+    expect(rendered.length).toBeLessThanOrEqual(COMMENT_BODY_LIMIT);
+    expect(rendered).toContain('文字数上限のため一部を省略しました');
+  });
+
+  it('renders stale-head delta paths, missing mergeCandidateSha, short-SHA reminder, and zero forbidden dashes across all states', () => {
+    const prNoMerge = makePr({
+      headSha: HEAD_2,
+      mergeCandidateSha: null,
+    });
+    const staleHeadEval = evaluateVerificationRecords({
+      pr: prNoMerge,
+      comments: [makeComment({ id: 801, body: makeMatrixRecord() })],
+      prCommitShas: [HEAD_1, HEAD_2],
+    });
+    const deltaImpact = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'docs/release-checklist.md' },
+        { status: 'M', path: 'scripts/pr-verification-check.mjs' },
+      ],
+      sinceLastReviewFiles: [
+        { status: 'M', path: 'scripts/pr-verification-check.mjs' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const staleGuide = renderVerificationGuide({
+      pr: prNoMerge,
+      evaluation: staleHeadEval,
+      impact: deltaImpact,
+    });
+    expect(staleGuide).toContain('追加 push 後の旧記録');
+    expect(staleGuide).toContain('未生成（GitHub 側の統合候補確認待ち）');
+    expect(staleGuide).toContain(
+      `前回記録（\`${HEAD_1}\`）以降の追加変更: \`scripts/pr-verification-check.mjs\``,
+    );
+    expect(staleGuide).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
+
+    const shortCurrentPr = makePr({
+      body: makePrTemplateBody({
+        shaCell: `base: \`${BASE_A.slice(0, 7)}\` / head: \`${HEAD_1.slice(0, 7)}\``,
+      }),
+    });
+    const shortEval = evaluateVerificationRecords({
+      pr: shortCurrentPr,
+      comments: [],
+    });
+    const shortGuide = renderVerificationGuide({
+      pr: shortCurrentPr,
+      evaluation: shortEval,
+      impact: docImpact,
+    });
+    expect(shortGuide).toContain('40 文字の完全な SHA');
+    expect(shortGuide).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
+  });
+
+  it('filters bot guide comments by login case, custom botLogin, line-1 marker, and null user/body', () => {
+    const comments: PullRequestComment[] = [
+      { id: 1, user: null, body: `${GUIDE_MARKER_PREFIX} -->` },
+      { id: 2, user: { login: DEFAULT_BOT_LOGIN, type: 'Bot' }, body: null },
+      {
+        id: 3,
+        user: { login: 'GITHUB-ACTIONS[BOT]', type: 'Bot' },
+        body: `${GUIDE_MARKER_PREFIX} {"v":1} -->\nbody`,
+      },
+      {
+        id: 4,
+        user: { login: DEFAULT_BOT_LOGIN, type: 'Bot' },
+        body: `prefix\n${GUIDE_MARKER_PREFIX} {"v":1} -->`,
+      },
+      {
+        id: 5,
+        user: { login: 'custom-bot[bot]', type: 'Bot' },
+        body: `${GUIDE_MARKER_PREFIX} {"v":1} -->`,
+      },
+    ];
+    expect(findBotGuideComments(comments).map((c) => c.id)).toEqual([3]);
+    expect(
+      findBotGuideComments(comments, 'CUSTOM-BOT[BOT]').map((c) => c.id),
+    ).toEqual([5]);
+  });
+
+  it('renders exact sections, callouts, path list truncation boundaries, escaped table cells, and next-action text across all statuses and COMMENT_BODY_LIMIT boundary', () => {
+    const sixDocsImpact = analyzeImpact({
+      prFiles: [
+        { status: 'M', path: 'docs/a.md' },
+        { status: 'M', path: 'docs/b.md' },
+        { status: 'M', path: 'docs/c.md' },
+        { status: 'M', path: 'docs/d.md' },
+        { status: 'M', path: 'docs/e.md' },
+        { status: 'M', path: 'docs/f.md' },
+        { status: 'A', path: 'weird/a|b|c\nd\ne.txt' },
+      ],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const prBodyCurrentPr = makePr({
+      user: { login: '', type: 'User' },
+      body: makePrTemplateBody(),
+    });
+    const currentEval = evaluateVerificationRecords({
+      pr: prBodyCurrentPr,
+      comments: [],
+    });
+    const currentGuide = renderVerificationGuide({
+      pr: prBodyCurrentPr,
+      evaluation: currentEval,
+      impact: sixDocsImpact,
+    });
+    expect(currentGuide).toContain(
+      `### PR 差分検証ガイド（有効な記録を確認済み）\n\n| 項目 | 状態 |\n| --- | --- |\n| 記録状態 | 有効な記録を確認済み |\n| 比較元 SHA（base） | \`${BASE_A}\` |\n| 対象 SHA（head） | \`${HEAD_1}\` |\n| 統合候補 SHA | \`${MERGE_SHA}\` |\n| 確認した記録 | PR 本文 |\n| 未検証の必須項目 | なし |`,
+    );
+    expect(currentGuide).toContain(
+      '#### 変更差分から抽出した確認候補\n\n| 対象・区分 | 確認内容 | 理由・該当パス |\n| --- | --- | --- |\n| リポジトリ全体（必須自動検査） | X-01（`pnpm check`） / X-02（`pnpm test`） / X-03（`pnpm build`） | すべての PR で必須 |',
+    );
+    expect(currentGuide).toContain(
+      'ドキュメント・テンプレートの変更（`docs/a.md`、`docs/b.md`、`docs/c.md`、`docs/d.md`、`docs/e.md` 他 1 件）',
+    );
+    expect(currentGuide).toContain('`weird/a\\|b\\|c<br>d<br>e.txt`');
+    expect(currentGuide).toContain('#### 次のアクション');
+    expect(currentGuide).toContain(
+      '現在の `base`・`head` に対する差分検証記録を確認済みです。',
+    );
+    expect(currentGuide).not.toContain('未検証の必須項目が残っているため');
+    expect(currentGuide).not.toContain('**確認不能（要確認）**');
+    expect(currentGuide).not.toContain('**要確認**: 短縮 SHA');
+    expect(currentGuide).not.toContain('補足: 現在の記録は短縮 SHA');
+    expect(currentGuide).not.toContain('以降の追加変更:');
+    expect(currentGuide).not.toContain('すべての PR で必須（');
+
+    const fiveDocsImpact = analyzeImpact({
+      prFiles: ['a', 'b', 'c', 'd', 'e'].map((ch) => ({
+        status: 'M',
+        path: `docs/${ch}.md`,
+      })),
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const fiveDocsGuide = renderVerificationGuide({
+      pr: prBodyCurrentPr,
+      evaluation: currentEval,
+      impact: fiveDocsImpact,
+    });
+    expect(fiveDocsGuide).toContain(
+      '（`docs/a.md`、`docs/b.md`、`docs/c.md`、`docs/d.md`、`docs/e.md`）',
+    );
+    expect(fiveDocsGuide).not.toContain('他 ');
+
+    const unverifiedPr = makePr({
+      body: makePrTemplateBody({ unverifiedCell: 'X-11: 未実施' }),
+    });
+    const unverifiedGuide = renderVerificationGuide({
+      pr: unverifiedPr,
+      evaluation: evaluateVerificationRecords({
+        pr: unverifiedPr,
+        comments: [],
+      }),
+      impact: docImpact,
+    });
+    expect(unverifiedGuide).toContain(
+      '| 確認した記録 | PR 本文（author-user） |',
+    );
+    expect(unverifiedGuide).toContain(
+      '現在の `base`・`head` に対する差分検証記録を確認済みです。未検証の必須項目が残っているため、公開前判定では引き継ぎ内容を確認してください。',
+    );
+
+    const missingEval = evaluateVerificationRecords({
+      pr: basePr,
+      comments: [],
+    });
+    const indeterminateNoMsg = analyzeImpact({
+      prFiles: [],
+      diffStatus: 'error',
+      diffErrorMessage: null,
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const missingGuideNoMsg = renderVerificationGuide({
+      pr: basePr,
+      evaluation: missingEval,
+      impact: indeterminateNoMsg,
+    });
+    expect(missingGuideNoMsg).toContain('### PR 差分検証ガイド（記録なし）');
+    expect(missingGuideNoMsg).toContain(
+      `> **確認不能（要確認）**: 差分ファイル一覧を完全に取得できなかったため、影響範囲と X-04 を自動確定できません。手元で \`git diff --name-status -M ${BASE_A}...${HEAD_1}\` を確認してください。`,
+    );
+    expect(missingGuideNoMsg).toContain(
+      'PR 本文の `### 差分検証メモ` を記入するか、PR コメントへ `### PR 差分検証記録` を投稿するとこの案内が更新されます',
+    );
+
+    const indeterminateWithMsg = analyzeImpact({
+      prFiles: [],
+      diffStatus: 'truncated',
+      diffErrorMessage: '3000 件上限',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const missingGuideWithMsg = renderVerificationGuide({
+      pr: basePr,
+      evaluation: missingEval,
+      impact: indeterminateWithMsg,
+    });
+    expect(missingGuideWithMsg).toContain(
+      '自動確定できません（3000 件上限）。',
+    );
+
+    const staleHeadPr = makePr({ headSha: HEAD_2 });
+    const staleHeadEval = evaluateVerificationRecords({
+      pr: staleHeadPr,
+      comments: [makeComment({ id: 850, body: makeMatrixRecord() })],
+      prCommitShas: [HEAD_1, HEAD_2],
+    });
+    const elevenDeltaImpact = analyzeImpact({
+      prFiles: [],
+      sinceLastReviewFiles: Array.from({ length: 11 }, (_, i) => ({
+        status: 'M',
+        path: `docs/f${String(i).padStart(2, '0')}.md`,
+      })),
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const staleHeadGuide = renderVerificationGuide({
+      pr: staleHeadPr,
+      evaluation: staleHeadEval,
+      impact: elevenDeltaImpact,
+    });
+    expect(staleHeadGuide).toContain('他 1 件');
+    expect(staleHeadGuide).toContain(
+      `前回の有効な記録（\`${HEAD_1}\`）の後に追加コミットが入っています。`,
+    );
+    expect(staleHeadGuide).toContain(
+      `最新 \`head\`（\`${HEAD_2}\`）を追記してください`,
+    );
+
+    const staleBasePr = makePr({ baseSha: BASE_B, headSha: HEAD_1 });
+    const staleBaseEval = evaluateVerificationRecords({
+      pr: staleBasePr,
+      comments: [makeComment({ id: 851, body: makeMatrixRecord() })],
+    });
+    const staleBaseGuide = renderVerificationGuide({
+      pr: staleBasePr,
+      evaluation: staleBaseEval,
+      impact: docImpact,
+    });
+    expect(staleBaseGuide).toContain(
+      `\`head\`（\`${HEAD_1}\`）は同じですが、比較元 \`base\` が \`${BASE_A}\` から \`${BASE_B}\` へ進んでいます`,
+    );
+
+    const ambPr = makePr({
+      body: makePrTemplateBody({
+        shaCell: `base: \`${BASE_A.slice(0, 7)}\` / head: \`${HEAD_1.slice(0, 7)}\``,
+      }),
+    });
+    const ambEval = evaluateVerificationRecords({
+      pr: ambPr,
+      comments: [],
+      prCommitShas: [HEAD_1, COLLIDING_HEAD_OTHER],
+    });
+    const ambGuide = renderVerificationGuide({
+      pr: ambPr,
+      evaluation: ambEval,
+      impact: docImpact,
+    });
+    expect(ambGuide).toContain('### PR 差分検証ガイド（短縮 SHA 要確認）');
+    expect(ambGuide).toContain(
+      '> **要確認**: 短縮 SHA が一意に特定できません。',
+    );
+    expect(ambGuide).not.toContain(
+      '> 補足: 現在の記録は短縮 SHA で一致しています。',
+    );
+    expect(ambGuide).toContain(
+      `短縮 SHA を、40 文字の完全な SHA（base: \`${BASE_A}\`、head: \`${HEAD_1}\`）へ書き換えてください。`,
+    );
+
+    const baseLen = renderVerificationGuide({
+      pr: basePr,
+      evaluation: missingEval,
+      impact: {
+        ...docImpact,
+        diffIndeterminate: true,
+        diffErrorMessage: 'X',
+      },
+    }).length;
+    const exactFitMsg = 'X'.repeat(COMMENT_BODY_LIMIT - baseLen + 1);
+    const exactFitGuide = renderVerificationGuide({
+      pr: basePr,
+      evaluation: missingEval,
+      impact: {
+        ...docImpact,
+        diffIndeterminate: true,
+        diffErrorMessage: exactFitMsg,
+      },
+    });
+    expect(exactFitGuide.length).toBe(COMMENT_BODY_LIMIT);
+    expect(exactFitGuide).not.toContain('文字数上限のため一部を省略しました');
+
+    const overByOneGuide = renderVerificationGuide({
+      pr: basePr,
+      evaluation: missingEval,
+      impact: {
+        ...docImpact,
+        diffIndeterminate: true,
+        diffErrorMessage: `${exactFitMsg}Y`,
+      },
+    });
+    expect(overByOneGuide.length).toBe(COMMENT_BODY_LIMIT);
+    expect(overByOneGuide).toContain('文字数上限のため一部を省略しました');
+
+    const crlfBotComment: PullRequestComment = {
+      id: 950,
+      user: { login: DEFAULT_BOT_LOGIN, type: 'Bot' },
+      body: renderVerificationGuide({
+        pr: basePr,
+        evaluation: missingEval,
+        impact: docImpact,
+      }).replaceAll('\n', '\r\n'),
+    };
+    expect(
+      planVerificationGuide({
+        pr: basePr,
+        livePr: {
+          baseSha: BASE_A.toUpperCase(),
+          headSha: HEAD_1.toUpperCase(),
+        },
+        comments: [crlfBotComment],
+        evaluation: missingEval,
+        impact: docImpact,
+      }),
+    ).toEqual({ kind: 'noop', reason: 'unchanged', commentId: 950 });
+  });
+});
