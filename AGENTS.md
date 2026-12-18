@@ -34,6 +34,7 @@
 ### 作業の進め方
 
 - `main` へ直接 push しない。変更は PR 経由で反映する。コミットの書き方は [CONTRIBUTING.md](CONTRIBUTING.md) に従う。
+- PR 作成前（`gh pr create` を含む）、レビュー、追加コミット、マージ前判定、配信後確認の各段階では、[`pr-verification` スキル](.agents/skills/pr-verification/SKILL.md) に従って影響範囲を確認し、差分検証記録を更新する。
 - 実行・ビルド・型検査の対象になるものを変えたら、完了を報告する前にテスト・lint・型検査を実行し、結果を示す。
 - 既存のテストの仕組みで再現できる不具合を直すときは、修正を入れる前に回帰テストを足し、修正前に失敗して修正後に通ることを実行して確かめる。
 - テスト・lint・型検査を通すためだけに、実装でテストの入力値を特別扱いする、テストをスキップする、期待値やアサーションを弱める、lint や型検査を無効化する、バリデーションやセキュリティを緩める、といった変更をしない。通せなかったものと、変更前から通っていないものは、通っていないと報告する。
@@ -46,8 +47,8 @@
 ### このサイト固有のルール
 
 - 構成の正本は [docs/architecture/overview.md](docs/architecture/overview.md)。最初の土台を作る前、新しい種類の I/O(DB・外部 API・LLM など)を足す前、構造を変える前に読む。overview.md の層と入口に反しないと実装できないときは、勝手に変えずに相談する。
-- 公開前やカリキュラムの大幅改定時は、[docs/release-checklist.md](docs/release-checklist.md) の完了条件を確認する。
-- サイトの動作は `verify-e2e-zero-to-hero` スキルで確かめる。スキルの手順が古くなっていたら、あわせて直す。
+- 公開前・カリキュラムの大幅改定時・日常 PR の差分検証は、[docs/release-checklist.md](docs/release-checklist.md) を正本として確認し、記録様式は [docs/curriculum-verification-matrix.md](docs/curriculum-verification-matrix.md) を使う。
+- サイトの動作は `verify-e2e-zero-to-hero` スキルで確かめる。このスキルはローカルビルド限定の検証であり、公開環境の確認である [docs/release-checklist.md](docs/release-checklist.md) 第 12 節・観点 18 とは別に扱う。スキルの手順が古くなっていたら、あわせて直す。
 - サイトの変更でアクセシビリティを損なわない。
 - サイトに掲載する文章（章の本文・解説ページ・UI の説明文）は、読者の隣で落ち着いて教えるような、自然で読みやすい「です・ます」調を基本とする。事実や理由を簡潔に伝え、命令口調や過度な敬語を避ける。
   - 本文、導入・補足説明、文として読ませる箇条書き（「まとめ」や手順の要件など）、文で説明するエラー逆引き（`src/lib/errors.ts`）、UI の説明文やメッセージは「です・ます」調で書く。

@@ -60,7 +60,7 @@ solutions/                # 各章の解答例コード（src/ 外・ビルド�
 tracking/                 # 上流 e2e リリース追従（release.lock.json / docs-map.json / error-codes.json）
 scripts/                  # release-diff.mjs（リリース差分レポート）・release-issue.mjs（追従 Issue の更新）と判定の lib/
 public/                   # _headers / _redirects / favicon.svg / ogp.png 等の静的アセット
-docs/                     # アーキテクチャ正本（overview.md）と設計プラン
+docs/                     # アーキテクチャ正本（overview.md）・公開前チェックリスト（release-checklist.md）・検証マトリクス（curriculum-verification-matrix.md）・設計プラン
 ```
 
 ## デプロイ（Cloudflare Workers Builds）
