@@ -4,7 +4,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
-  # @mizchi/mutator の更新では、.agents/skills/ の写しが更新 PR の中で自動で直る(マージは手動)。
+    cooldown:
+      default-days: 7
+  # @mizchi/mutator と e2e の更新では、.agents/skills/ の写しが更新 PR の中で自動で直る(マージは手動)。
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -14,3 +16,10 @@ updates:
         patterns:
           - e2e
           - '@e2e-dev/*'
+  # 配信用 Wrangler の更新は手動確認対象。
+  - package-ecosystem: npm
+    directory: /.github/wrangler
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
