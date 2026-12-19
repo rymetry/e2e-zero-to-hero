@@ -1,0 +1,144 @@
+name: Release Gate Command
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: '実行するゲート操作'
+        type: choice
+        required: true
+        default: prepare-approval
+        options:
+          - prepare-approval
+          - init
+          - hold-start
+          - hold-release
+          - approve-release
+          - approve-early-merge
+          - revoke-pr
+      pr_number:
+        description: '対象 PR 番号（prepare-approval / approve-* / revoke-pr で指定。hold-release 準備時は空欄）'
+        type: string
+        required: false
+        default: ''
+      reason:
+        description: '操作理由'
+        type: string
+        required: false
+        default: ''
+      evidence_source:
+        description: '証跡の取得元（latest-record / pr-body / comment:<id> / url:<https://...>）'
+        type: string
+        required: false
+        default: 'latest-record'
+      evidence_ids:
+        description: '証跡 ID のカンマ区切り（latest-record / pr-body / comment:<id> は省略で自動抽出、url: 指定時は必須）'
+        type: string
+        required: false
+        default: ''
+      reuse_reason:
+        description: '独立 URL 証跡の再利用理由（evidence_source が url:... の場合のみ必須）'
+        type: string
+        required: false
+        default: ''
+      confirm_token:
+        description: 'prepare-approval が出力した確認トークン（approve-release / approve-early-merge / hold-release で必須）'
+        type: string
+        required: false
+        default: ''
+      handoff_ref:
+        description: '引き継ぎ参照（init / hold-start / approve-early-merge で必須）'
+        type: string
+        required: false
+        default: ''
+      acknowledges_deployment:
+        description: '保留中の早期マージで公開反映されることに明示同意する（approve-early-merge で true 必須）'
+        type: boolean
+        required: false
+        default: false
+
+# 実行 ID 単位で分離し、コメントや再計算・他操作のキューで緊急停止（hold-start / revoke-pr）が落とされないようにする。
+concurrency:
+  group: release-gate-cmd-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  execute-command:
+    runs-on: ubuntu-latest
+    environment: release-gate
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Checkout trusted default branch scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Mint dedicated Release Gate App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_GATE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_GATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: Execute Release Gate command and reconcile Commit Status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_GATE_STATUS_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_GATE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_GATE_APP_PRIVATE_KEY }}
+          RELEASE_GATE_REQUEST_ID: gha-run-${{ github.run_id }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_GATE_OWNERS: ${{ vars.RELEASE_GATE_OWNERS || github.repository_owner }}
+          RELEASE_GATE_ACTOR: ${{ github.actor }}
+          RELEASE_GATE_CONTEXT: ${{ vars.RELEASE_GATE_CONTEXT || 'release-gate' }}
+          GATE_COMMAND: ${{ inputs.command }}
+          GATE_PR_NUMBER: ${{ inputs.pr_number }}
+          GATE_REASON: ${{ inputs.reason }}
+          GATE_EVIDENCE_SOURCE: ${{ inputs.evidence_source }}
+          GATE_EVIDENCE_IDS: ${{ inputs.evidence_ids }}
+          GATE_REUSE_REASON: ${{ inputs.reuse_reason }}
+          GATE_CONFIRM_TOKEN: ${{ inputs.confirm_token }}
+          GATE_HANDOFF_REF: ${{ inputs.handoff_ref }}
+          GATE_ACK_DEPLOY: ${{ inputs.acknowledges_deployment }}
+        run: |
+          set -euo pipefail
+          if [ "$GATE_COMMAND" = "prepare-approval" ]; then
+            args=(scripts/release-gate.mjs prepare)
+            [ -n "$GATE_PR_NUMBER" ] && args+=(--pr "$GATE_PR_NUMBER")
+            [ -n "$GATE_EVIDENCE_SOURCE" ] && args+=(--evidence "$GATE_EVIDENCE_SOURCE")
+            [ -n "$GATE_EVIDENCE_IDS" ] && args+=(--evidence-ids "$GATE_EVIDENCE_IDS")
+            [ -n "$GATE_REUSE_REASON" ] && args+=(--reuse-reason "$GATE_REUSE_REASON")
+            node "${args[@]}"
+          elif [ "$GATE_COMMAND" = "init" ]; then
+            node scripts/release-gate.mjs init \
+              --owners "$RELEASE_GATE_OWNERS" \
+              --actor "$RELEASE_GATE_ACTOR" \
+              --reason "${GATE_REASON:-初期公開保留}" \
+              --handoff-ref "$GATE_HANDOFF_REF"
+          else
+            args=(
+              scripts/release-gate.mjs command "$GATE_COMMAND"
+              --actor "$RELEASE_GATE_ACTOR"
+              --reason "$GATE_REASON"
+            )
+            [ -n "$GATE_PR_NUMBER" ] && args+=(--pr "$GATE_PR_NUMBER")
+            [ -n "$GATE_EVIDENCE_SOURCE" ] && args+=(--evidence "$GATE_EVIDENCE_SOURCE")
+            [ -n "$GATE_EVIDENCE_IDS" ] && args+=(--evidence-ids "$GATE_EVIDENCE_IDS")
+            [ -n "$GATE_REUSE_REASON" ] && args+=(--reuse-reason "$GATE_REUSE_REASON")
+            [ -n "$GATE_CONFIRM_TOKEN" ] && args+=(--confirm-token "$GATE_CONFIRM_TOKEN")
+            [ -n "$GATE_HANDOFF_REF" ] && args+=(--handoff-ref "$GATE_HANDOFF_REF")
+            [ "$GATE_ACK_DEPLOY" = "true" ] && args+=(--acknowledges-deployment=true)
+            node "${args[@]}"
+          fi
