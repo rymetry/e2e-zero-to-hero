@@ -215,27 +215,45 @@ git -C "$repository" add file.txt
 expect 'stop-verify blocks conflict markers' 2 \
   "$(cd "$repository" && bash "$hooks_dir/stop-verify.sh" >/dev/null 2>&1; echo $?)"
 
-run_pr_reminder() {
+run_pr_reminder_claude() {
+  jq -cn --arg command "$1" --arg cwd "$repository" \
+    '{cwd: $cwd, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}}' |
+    bash "$hooks_dir/pre-tool-use-pr-reminder.sh"
+}
+
+run_pr_reminder_codex() {
   jq -cn --arg command "$1" --arg cwd "$repository" \
     '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' |
     bash "$hooks_dir/pre-tool-use-pr-reminder.sh"
 }
 
-reminder_expected='{"systemMessage":"gh pr create では .github/PULL_REQUEST_TEMPLATE.md が自動展開されません。PR 作成直後に docs/curriculum-verification-matrix.md のテンプレートで差分検証記録コメントを投稿してください。"}'
+reminder_expected='{"systemMessage":"PR 本文または作成後のコメントに、差分検証記録を含めてください。記録済みの場合は追加投稿不要です。"}'
 
-expect 'pr-reminder emits guidance for gh pr create without blocking' "0 $reminder_expected" \
-  "$(out="$(run_pr_reminder 'gh pr create --title test --body hello')"; echo "$? $out")"
+expect 'pr-reminder (Claude Code) emits guidance for gh pr create without blocking' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude 'gh pr create --title test --body hello')"; echo "$? $out")"
+expect 'pr-reminder (Codex) emits guidance for gh pr create without blocking' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_codex 'gh pr create --title test --body hello')"; echo "$? $out")"
 expect 'pr-reminder emits guidance for array gh pr create' "0 $reminder_expected" \
   "$(out="$(jq -cn '{tool_input: {command: ["gh", "pr", "create", "--title", "test"]}}' | bash "$hooks_dir/pre-tool-use-pr-reminder.sh")"; echo "$? $out")"
 expect 'pr-reminder emits guidance in chained command' "0 $reminder_expected" \
-  "$(out="$(run_pr_reminder 'git push -u origin feat && /opt/homebrew/bin/gh pr create --fill')"; echo "$? $out")"
+  "$(out="$(run_pr_reminder_claude 'git push -u origin feat && /opt/homebrew/bin/gh pr create --fill')"; echo "$? $out")"
+expect 'pr-reminder skips gh pr create --help (Claude Code)' '0 ' \
+  "$(out="$(run_pr_reminder_claude 'gh pr create --help')"; echo "$? $out")"
+expect 'pr-reminder skips gh pr create -h (Codex)' '0 ' \
+  "$(out="$(run_pr_reminder_codex 'gh pr create -h')"; echo "$? $out")"
+expect 'pr-reminder skips gh pr create with flags before --help' '0 ' \
+  "$(out="$(run_pr_reminder_claude 'gh pr create --draft --help')"; echo "$? $out")"
+expect 'pr-reminder skips gh help pr create' '0 ' \
+  "$(out="$(run_pr_reminder_codex 'gh help pr create')"; echo "$? $out")"
 expect 'pr-reminder stays silent on ordinary command' '0 ' \
-  "$(out="$(run_pr_reminder 'pnpm test')"; echo "$? $out")"
+  "$(out="$(run_pr_reminder_claude 'pnpm test')"; echo "$? $out")"
 expect 'pr-reminder ignores gh pr create inside echo or commit message' '0 ' \
-  "$(out="$(run_pr_reminder 'git commit -m "gh pr create note" && echo gh pr create')"; echo "$? $out")"
+  "$(out="$(run_pr_reminder_codex 'git commit -m "gh pr create note" && echo gh pr create')"; echo "$? $out")"
 expect 'pr-reminder ignores gh pr view' '0 ' \
-  "$(out="$(run_pr_reminder 'gh pr view 77')"; echo "$? $out")"
-expect 'pr-reminder never blocks when jq is unavailable or input is invalid' '0 ' \
-  "$(out="$(printf 'not json gh pr create' | env PATH=/nonexistent /bin/bash "$hooks_dir/pre-tool-use-pr-reminder.sh")"; echo "$? $out")"
+  "$(out="$(run_pr_reminder_claude 'gh pr view 77')"; echo "$? $out")"
+expect 'pr-reminder never blocks on invalid JSON' '0 ' \
+  "$(out="$(printf 'not json gh pr create' | bash "$hooks_dir/pre-tool-use-pr-reminder.sh")"; echo "$? $out")"
+expect 'pr-reminder never blocks when jq is unavailable' '0 ' \
+  "$(out="$(printf '{"tool_input":{"command":"gh pr create"}}' | env PATH=/nonexistent /bin/bash "$hooks_dir/pre-tool-use-pr-reminder.sh")"; echo "$? $out")"
 
 [ "$failures" -eq 0 ]

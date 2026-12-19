@@ -26,26 +26,33 @@ is_gh_pr_create() {
       gh)
         case "$word" in
           pr) state=pr ;;
+          -h|--help|help) return 1 ;;
           -*) ;;
           *) return 1 ;;
         esac
         ;;
       pr)
         case "$word" in
-          create) return 0 ;;
+          create) state=create_args ;;
+          -h|--help|help) return 1 ;;
           -*) ;;
           *) return 1 ;;
         esac
         ;;
+      create_args)
+        case "$word" in
+          -h|--help) return 1 ;;
+        esac
+        ;;
     esac
   done
-  return 1
+  [ "$state" = create_args ]
 }
 
 while IFS= read -r simple_command; do
   IFS=' ' read -r -a words <<<"$simple_command"
   if [ "${#words[@]}" -gt 0 ] && is_gh_pr_create "${words[@]}"; then
-    printf '%s\n' '{"systemMessage":"gh pr create では .github/PULL_REQUEST_TEMPLATE.md が自動展開されません。PR 作成直後に docs/curriculum-verification-matrix.md のテンプレートで差分検証記録コメントを投稿してください。"}'
+    printf '%s\n' '{"systemMessage":"PR 本文または作成後のコメントに、差分検証記録を含めてください。記録済みの場合は追加投稿不要です。"}'
     exit 0
   fi
 done < <(
