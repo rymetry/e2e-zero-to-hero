@@ -37,18 +37,18 @@ description: PR の影響範囲の判定と差分検証記録の運用手順。P
 
 1. コミット確定後に `git diff --name-status -M <base SHA>...<head SHA>` で差分を取り直し（移動・改名時は新旧両パスを確認）、影響先（利用側への波及を含む）、再検証する観点・項目 ID、過去の `対象外` の見直し要否を決める。
 2. 確定した `head` SHA のツリーで `pnpm check`・`pnpm test`・`pnpm build`（`X-01`〜`X-03`）と、影響範囲表および利用側への波及で該当した追加検査を実行する。
-3. 確定した `head` SHA（新規記録は完全 40 桁 SHA を推奨）と `base` SHA を使い、PR 本文の `### 差分検証メモ` または [docs/curriculum-verification-matrix.md](../../../docs/curriculum-verification-matrix.md) の「PR コメント用テンプレート」で差分検証記録を用意する。対象 SHA は常にコミット確定後に記入し、記録自身のコミット SHA を同じコミットへ書き込まない。
-4. PR 本文の `### 差分検証メモ` で要件を満たしていれば二重投稿は不要。`gh pr create` では `.github/PULL_REQUEST_TEMPLATE.md` が自動展開されないため、本文へ含めない場合は PR 作成直後に必ず差分検証記録を PR コメントへ投稿する。該当のない節は消さず「該当なし」と記入する。GitHub 上では `pr-verification.yml` が bot 案内コメント 1 件で記録状態と影響範囲を自動表示する（記録の有無は公開許可と別管理）。
+3. 確定した `head` SHA（新規記録は完全 40 桁 SHA を推奨）と `base` SHA を使い、PR 本文の `### 差分検証メモ` または [docs/curriculum-verification-matrix.md](../../../docs/curriculum-verification-matrix.md) のテンプレートで差分検証記録を用意する。対象 SHA は常にコミット確定後に記入し、記録自身のコミット SHA を同じコミットへ書き込まない。
+4. 要件を満たす差分検証記録は PR 本文または PR コメントのどちらか一方で十分であり、PR 本文で満たしていれば同じ記録のコメント投稿は不要。`gh pr create` では `.github/PULL_REQUEST_TEMPLATE.md` が自動展開されないため、本文へ含めない場合は PR 作成直後に差分検証記録を PR コメントへ投稿する。該当のない節は消さず「該当なし」と記入する。GitHub 上では `pr-verification.yml` が bot 案内コメント 1 件で記録状態と影響範囲を自動表示する（記録の有無は公開許可と別管理）。
 
-**完了条件。** 確定した `head` SHA で `X-01`〜`X-03` と影響先の検査が終わり、PR コメントへ差分検証記録（基準 SHA・比較元 SHA・対象 SHA・影響先・結果・証跡・未検証理由）が投稿されている。
+**完了条件。** 確定した `head` SHA で `X-01`〜`X-03` と影響先の検査が終わり、PR 本文または PR コメントのいずれか一方へ差分検証記録（基準 SHA・比較元 SHA・対象 SHA・影響先・結果・証跡・未検証理由）が記入されている。
 
 ### 2. レビュー・追加コミット時（レビュアー・実装者）
 
 1. レビュアーは GitHub 上の対象 PR の最新 `base`・`head` SHA で `git diff --name-status -M <base SHA>...<head SHA>` の差分を取り（移動・改名時は新旧両パスを確認）、手元の検査ツリーを対象 `head` SHA と一致させたうえで、影響先の見落とし、過去の `対象外` の再評価、各判定の根拠（実行条件・出力要約・証跡）を確認する。見落としがあれば影響先へ追加する。
 2. PR の作成・レビュー可否と公開可否を区別し、本 PR と無関係な必須未検証が残るときは理由と引き継ぎ先を確認する。
-3. 追加コミットや `main` 取り込みで内容が変わったときは、前回レビュー済み SHA からの差分と PR 全体の差分の両方を確認して影響箇所を再検証し、PR コメントの更新ログへ最新 `head` SHA と再検証結果を追記する。
+3. 追加コミットや `main` 取り込みで内容が変わったときは、前回レビュー済み SHA からの差分と PR 全体の差分の両方を確認して影響箇所を再検証し、PR 本文または PR コメントの更新ログへ最新 `head` SHA と再検証結果を追記する。
 
-**完了条件。** 最新の `base`・`head` SHA（追加コミット時は前回レビュー済み SHA からの差分を含む）について影響先と過去の `対象外` の見直しが確定し、PR コメントの更新ログへ最新 `head` SHA の根拠と結果が追記されている。
+**完了条件。** 最新の `base`・`head` SHA（追加コミット時は前回レビュー済み SHA からの差分を含む）について影響先と過去の `対象外` の見直しが確定し、PR 本文または PR コメントの更新ログへ最新 `head` SHA の根拠と結果が追記されている。
 
 ### 3. マージ前判定（公開担当）
 
@@ -62,7 +62,7 @@ description: PR の影響範囲の判定と差分検証記録の運用手順。P
 | `累積差分` | 上記（`全件`・`運用開始前の先行反映`）に該当しない通常変更 | 前回の公開判定記録の対象 SHA を今回の `基準 SHA` として使用し、PR 差分と `git diff --name-status -M <基準 SHA>..<統合候補 SHA>` の累積差分の両方で影響先（前後章の接続など）を再確認する |
 
 1. 最新の `base` と `head` を合わせた統合候補 SHA を特定し、上表の順に該当する `検証種別` を選んで検証と `基準 SHA`・選定理由の記録を行う。
-2. [docs/release-checklist.md](../../../docs/release-checklist.md) の判定基準に沿って `公開前判定`（`公開可能` または `公開保留`）を確定し、PR コメントと版ごとの公開判定記録へ記入したうえで、[docs/release-gate-operations.md](../../../docs/release-gate-operations.md) に従い Release Gate（`approve-release` または `approve-early-merge`）で対象候補の完全 SHA と証跡参照を明示する。
+2. [docs/release-checklist.md](../../../docs/release-checklist.md) の判定基準に沿って `公開前判定`（`公開可能` または `公開保留`）を確定し、PR コメントと版ごとの公開判定記録へ記入したうえで、[docs/release-gate-operations.md](../../../docs/release-gate-operations.md) に従い `release-gate-command.yml` の `prepare-approval` で自動取得された完全 SHA・世代・証跡を確認し、`approve-release` または `approve-early-merge` を実行する。
 3. 公開前必須がすべて揃い、デプロイ後の観点 18（`X-14`）待ちだけのときは、`公開前判定` を `公開可能`、`配信後状態` を `未配信` と記録する（観点 18 待ちだけでマージは止めない）。
 4. `公開保留` 中の先行反映の判断と Dependabot スキル同期後の新 head CI 確認は、[docs/release-checklist.md](../../../docs/release-checklist.md) の「役割・実施順序・記録先」手順 3・4 および [docs/release-gate-operations.md](../../../docs/release-gate-operations.md) に従う。
 

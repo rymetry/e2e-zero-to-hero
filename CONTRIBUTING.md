@@ -34,8 +34,8 @@
 - CI が通ることを確認する
 - PR 作成前・レビュー・マージ前・公開後の確認手順と公開可否の基準は [docs/release-checklist.md](./docs/release-checklist.md)、公開ゲートと配信後リマインドの運用は [docs/release-gate-operations.md](./docs/release-gate-operations.md) を参照する
 - PR ごとの差分検証や証跡の記録には [docs/curriculum-verification-matrix.md](./docs/curriculum-verification-matrix.md) のテンプレートを使い、新規記録は完全 40 桁 SHA を記入する
-- PR 本文の `### 差分検証メモ` で要件を満たしていれば同じ記録を PR コメントへ二重投稿する必要はない。`gh pr create` など CLI から PR を作成するときは `.github/PULL_REQUEST_TEMPLATE.md` が自動展開されないため、本文にメモを含めるか PR 作成直後に PR コメントへ差分検証記録を残す
-- 差分検証記録の案内（`pr-verification.yml`）と公開担当のマージ許可（`release-gate.yml`）は別管理であり、記録の投稿だけでは公開許可にならない
+- PR 本文の `### 差分検証メモ` または PR コメントのどちらか一方で要件を満たしていれば二重投稿は不要。`gh pr create` など CLI から PR を作成するときは `.github/PULL_REQUEST_TEMPLATE.md` が自動展開されないため、本文に差分検証記録を含めるか PR 作成直後に PR コメントへ残す
+- 差分検証記録の案内（`pr-verification.yml`）と公開担当のマージ許可（`release-gate-command.yml`・`release-gate-reconcile.yml`）は別管理であり、記録の投稿だけでは公開許可にならない
 
 ## Issue
 
