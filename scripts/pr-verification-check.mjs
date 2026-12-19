@@ -28,6 +28,7 @@ import {
   isGhHttpStatus,
   parseCanonicalPrMemo,
   parseStrictIsoMs,
+  resolveNextGraphqlCursor,
 } from './lib/release-shared.mjs';
 
 const CHAPTERS_DIR = new URL('../src/content/chapters/', import.meta.url);
@@ -231,6 +232,8 @@ export function fetchProductionDeploymentsGraphql(owner, name, ghFn = gh) {
   const deployments = [];
   /** @type {string | null} */
   let cursor = null;
+  /** @type {Set<string>} */
+  const seenCursors = new Set();
 
   while (true) {
     const args = [
@@ -275,10 +278,15 @@ export function fetchProductionDeploymentsGraphql(owner, name, ghFn = gh) {
         createdAt: node.createdAt ?? null,
       });
     }
-    if (!connection?.pageInfo?.hasNextPage || !connection.pageInfo.endCursor) {
+    const nextCursor = resolveNextGraphqlCursor(
+      connection?.pageInfo,
+      seenCursors,
+      'GitHub Deployments',
+    );
+    if (nextCursor === null) {
       break;
     }
-    cursor = connection.pageInfo.endCursor;
+    cursor = nextCursor;
   }
 
   return deployments;

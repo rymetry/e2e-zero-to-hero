@@ -15,6 +15,7 @@ import {
   POST_DEPLOY_LABEL,
   planPostDeployReminders,
 } from './lib/post-deploy-reminder.mjs';
+import { resolveNextGraphqlCursor } from './lib/release-shared.mjs';
 
 const INCLUDED_PR_LOOKUP_LIMIT = 50;
 
@@ -112,6 +113,8 @@ export function fetchProductionReleaseDeployments(owner, name, ghFn = gh) {
   const deployments = [];
   /** @type {string | null} */
   let cursor = null;
+  /** @type {Set<string>} */
+  const seenCursors = new Set();
 
   while (true) {
     const args = [
@@ -161,10 +164,15 @@ export function fetchProductionReleaseDeployments(owner, name, ghFn = gh) {
       });
     }
 
-    if (!connection?.pageInfo?.hasNextPage || !connection.pageInfo.endCursor) {
+    const nextCursor = resolveNextGraphqlCursor(
+      connection?.pageInfo,
+      seenCursors,
+      'GitHub Deployments',
+    );
+    if (nextCursor === null) {
       break;
     }
-    cursor = connection.pageInfo.endCursor;
+    cursor = nextCursor;
   }
 
   return deployments;

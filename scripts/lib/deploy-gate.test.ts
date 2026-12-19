@@ -51,6 +51,7 @@ import {
   isPlaceholderText as isPlaceholderTextFromShared,
   isTrustedOwner as isTrustedOwnerFromShared,
   parseStrictIsoMs as parseStrictIsoMsFromShared,
+  resolveNextGraphqlCursor,
   TEMPLATE_PLACEHOLDER_PATTERN as TEMPLATE_PLACEHOLDER_PATTERN_FROM_SHARED,
 } from './release-shared.mjs';
 
@@ -7073,6 +7074,7 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
       resultInfo: {
         page: 1,
         perPage: 20,
+        count: null,
         totalPages: 3,
         totalCount: 55,
         cursor: 'cur-next',
@@ -7099,6 +7101,7 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
       resultInfo: {
         page: 1,
         perPage: 1,
+        count: null,
         totalPages: 0,
         totalCount: 0,
         cursor: null,
@@ -7119,6 +7122,7 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
       resultInfo: {
         page: null,
         perPage: null,
+        count: null,
         totalPages: null,
         totalCount: null,
         cursor: null,
@@ -7393,6 +7397,134 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
         incompleteReason: 'INVALID_PAGINATION_INPUT',
       });
     }
+
+    // Re-review 24b6355 P1-2: result_info.count mismatch and fetchedCount > targetTotalCount fail closed
+    expect(() =>
+      parseCloudflareApiPage(
+        {
+          success: true,
+          result: { deployments: [{ id: 'd1' }, { id: 'd2' }] },
+          result_info: { page: 2, per_page: 10, count: 10, total_pages: 3 },
+        },
+        'deployments',
+      ),
+    ).toThrow(/result_info\.count \(10\) と配列件数 \(2\) が一致しません/);
+
+    expect(
+      parseCloudflareApiPage(
+        {
+          success: true,
+          result: { deployments: [{ id: 'd1' }, { id: 'd2' }] },
+          result_info: { page: 2, per_page: 10, count: 2, total_pages: 3 },
+        },
+        'deployments',
+      ).resultInfo,
+    ).toEqual({
+      page: 2,
+      perPage: 10,
+      count: 2,
+      totalPages: 3,
+      totalCount: null,
+      cursor: null,
+    });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 3,
+          perPage: 10,
+          count: 2,
+          totalPages: 3,
+          totalCount: 21,
+          cursor: null,
+        },
+        currentPage: 3,
+        fetchedCount: 22,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 10,
+          count: 2,
+          totalPages: null,
+          totalCount: 21,
+          cursor: null,
+        },
+        currentPage: 3,
+        fetchedCount: 22,
+        maxPages: 10,
+        usedCursor: true,
+        hadResultInfo: true,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 3,
+          perPage: 10,
+          count: 2,
+          totalPages: null,
+          totalCount: 21,
+          cursor: null,
+        },
+        currentPage: 3,
+        fetchedCount: 22,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+  });
+
+  it('Re-review 24b6355 P2-3: resolveNextGraphqlCursor requires explicit hasNextPage===false and valid non-repeating endCursor', () => {
+    const seen = new Set<string>();
+    expect(
+      resolveNextGraphqlCursor(
+        { hasNextPage: true, endCursor: 'CUR_1' },
+        seen,
+        'GitHub Deployments',
+      ),
+    ).toBe('CUR_1');
+    expect(
+      resolveNextGraphqlCursor(
+        { hasNextPage: false, endCursor: null },
+        seen,
+        'GitHub Deployments',
+      ),
+    ).toBeNull();
+    expect(() =>
+      resolveNextGraphqlCursor(null, new Set(), 'GitHub Deployments'),
+    ).toThrow(/pageInfo が欠落/);
+    expect(() =>
+      resolveNextGraphqlCursor(
+        { hasNextPage: 'false', endCursor: null },
+        new Set(),
+        'GitHub Deployments',
+      ),
+    ).toThrow(/hasNextPage が不正/);
+    expect(() =>
+      resolveNextGraphqlCursor(
+        { hasNextPage: true, endCursor: null },
+        new Set(),
+        'GitHub Deployments',
+      ),
+    ).toThrow(/endCursor が欠落/);
+    expect(() =>
+      resolveNextGraphqlCursor(
+        { hasNextPage: true, endCursor: 'CUR_1' },
+        seen,
+        'GitHub Deployments',
+      ),
+    ).toThrow(/endCursor が重複/);
   });
 });
 
@@ -7989,6 +8121,11 @@ describe('PR #78 re-review fixes (Wave 1-A on 82075e9)', () => {
       '失効なしではない',
       'succeeded 0 failed',
       'skipped 0 failed',
+      // Re-review 24b6355 P1-1: count-first failure aggregates must NOT steal adjacent 0
+      '1 failed 0 passed',
+      '1 failed, 0 passed',
+      '1件の失敗 0件の成功',
+      '2 passed 1 failed 0 skipped',
     ];
     expect(rejectedSamples.length).toBeGreaterThan(0);
     for (const sample of rejectedSamples) {
@@ -8042,6 +8179,10 @@ describe('PR #78 re-review fixes (Wave 1-A on 82075e9)', () => {
       '3 passed 0 failed',
       '36 passed 0 failed',
       'pass 10 fail 0',
+      // Re-review 24b6355 P1-1: valid count-first zero failures alongside non-zero sibling counts
+      '0 failed 1 passed',
+      '0件の失敗 1件の成功',
+      '2 passed 0 failed 0 skipped',
     ];
     expect(allowedSamples.length).toBeGreaterThan(0);
     for (const sample of allowedSamples) {
@@ -8118,6 +8259,9 @@ describe('PR #78 re-review fixes (Wave 1-A on 82075e9)', () => {
       '検証結果は以下の通りです。\n```X-04 不合格\n36 passed (36)\n```',
       '検証結果は以下の通りです。\n~~~X-04 不合格\n36 passed (36)\n~~~',
       '検証結果は以下の通りです。\n```text\n<EV-xxxx>\n```',
+      '検証結果は以下の通りです。\n```text\n1 failed 0 passed\n```',
+      '検証結果は以下の通りです。\n```text\n2 passed 1 failed 0 skipped\n```',
+      '検証結果は以下の通りです。\n```text\n1件の失敗 0件の成功\n```',
     ];
     expect(failedFencedLogs.length).toBeGreaterThan(0);
     for (const comment of failedFencedLogs) {
@@ -8632,5 +8776,133 @@ describe('PR #78 re-review fixes (Wave 1-A on 82075e9)', () => {
         incompleteReason: 'INVALID_PAGINATION_INPUT',
       });
     }
+
+    // Re-review 24b6355 P1-2: result_info.count mismatch and fetchedCount > targetTotalCount fail closed
+    expect(() =>
+      parseCloudflareApiPage(
+        {
+          success: true,
+          result: { deployments: [{ id: 'd1' }, { id: 'd2' }] },
+          result_info: { page: 2, per_page: 10, count: 10, total_pages: 3 },
+        },
+        'deployments',
+      ),
+    ).toThrow(/result_info\.count \(10\) と配列件数 \(2\) が一致しません/);
+
+    expect(
+      parseCloudflareApiPage(
+        {
+          success: true,
+          result: { deployments: [{ id: 'd1' }, { id: 'd2' }] },
+          result_info: { page: 2, per_page: 10, count: 2, total_pages: 3 },
+        },
+        'deployments',
+      ).resultInfo,
+    ).toEqual({
+      page: 2,
+      perPage: 10,
+      count: 2,
+      totalPages: 3,
+      totalCount: null,
+      cursor: null,
+    });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 3,
+          perPage: 10,
+          count: 2,
+          totalPages: 3,
+          totalCount: 21,
+          cursor: null,
+        },
+        currentPage: 3,
+        fetchedCount: 22,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 10,
+          count: 2,
+          totalPages: null,
+          totalCount: 21,
+          cursor: null,
+        },
+        currentPage: 3,
+        fetchedCount: 22,
+        maxPages: 10,
+        usedCursor: true,
+        hadResultInfo: true,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 3,
+          perPage: 10,
+          count: 2,
+          totalPages: null,
+          totalCount: 21,
+          cursor: null,
+        },
+        currentPage: 3,
+        fetchedCount: 22,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+  });
+
+  it('Re-review 24b6355 P2-3: resolveNextGraphqlCursor requires explicit hasNextPage===false and valid non-repeating endCursor', () => {
+    const seen = new Set<string>();
+    expect(
+      resolveNextGraphqlCursor(
+        { hasNextPage: true, endCursor: 'CUR_1' },
+        seen,
+        'GitHub Deployments',
+      ),
+    ).toBe('CUR_1');
+    expect(
+      resolveNextGraphqlCursor(
+        { hasNextPage: false, endCursor: null },
+        seen,
+        'GitHub Deployments',
+      ),
+    ).toBeNull();
+    expect(() =>
+      resolveNextGraphqlCursor(null, new Set(), 'GitHub Deployments'),
+    ).toThrow(/pageInfo が欠落/);
+    expect(() =>
+      resolveNextGraphqlCursor(
+        { hasNextPage: 'false', endCursor: null },
+        new Set(),
+        'GitHub Deployments',
+      ),
+    ).toThrow(/hasNextPage が不正/);
+    expect(() =>
+      resolveNextGraphqlCursor(
+        { hasNextPage: true, endCursor: null },
+        new Set(),
+        'GitHub Deployments',
+      ),
+    ).toThrow(/endCursor が欠落/);
+    expect(() =>
+      resolveNextGraphqlCursor(
+        { hasNextPage: true, endCursor: 'CUR_1' },
+        seen,
+        'GitHub Deployments',
+      ),
+    ).toThrow(/endCursor が重複/);
   });
 });

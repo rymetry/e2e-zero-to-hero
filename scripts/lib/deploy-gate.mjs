@@ -1457,6 +1457,7 @@ export function parseCloudflareApiList(json, fieldName) {
  * @typedef {{
  *   page: number | null,
  *   perPage: number | null,
+ *   count?: number | null,
  *   totalPages: number | null,
  *   totalCount: number | null,
  *   cursor: string | null,
@@ -1527,6 +1528,17 @@ export function parseCloudflareApiPage(responseJson, fieldName) {
     1,
     fieldName,
   );
+  const count = parseOptionalCloudflarePagingInt(
+    rawInfo.count,
+    'count',
+    0,
+    fieldName,
+  );
+  if (count !== null && items.length !== count) {
+    throw new Error(
+      `Cloudflare API 応答の result_info.count (${count}) と配列件数 (${items.length}) が一致しません (${fieldName})`,
+    );
+  }
   const totalPages = parseOptionalCloudflarePagingInt(
     rawInfo.total_pages,
     'total_pages',
@@ -1557,6 +1569,7 @@ export function parseCloudflareApiPage(responseJson, fieldName) {
     resultInfo: {
       page,
       perPage,
+      count,
       totalPages,
       totalCount,
       cursor,
@@ -1683,7 +1696,7 @@ export function decideNextCloudflarePage({
     if (targetTotalPages !== null && currentPage < targetTotalPages) {
       return { hasMore: false, incompleteReason: 'TOTAL_PAGES_MISMATCH' };
     }
-    if (targetTotalCount !== null && fetchedCount < targetTotalCount) {
+    if (targetTotalCount !== null && fetchedCount !== targetTotalCount) {
       return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
     }
     return { hasMore: false };
@@ -1700,13 +1713,16 @@ export function decideNextCloudflarePage({
       }
       return { hasMore: true, nextPage: currentPage + 1 };
     }
-    if (targetTotalCount !== null && fetchedCount < targetTotalCount) {
+    if (targetTotalCount !== null && fetchedCount !== targetTotalCount) {
       return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
     }
     return { hasMore: false };
   }
 
   if (targetTotalCount !== null) {
+    if (fetchedCount > targetTotalCount) {
+      return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
+    }
     if (fetchedCount < targetTotalCount) {
       if (fetchedCount === 0) {
         return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };

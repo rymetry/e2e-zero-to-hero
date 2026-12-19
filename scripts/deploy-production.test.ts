@@ -5848,4 +5848,386 @@ describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /dep
       }),
     ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*TOTAL_COUNT_MISMATCH/);
   });
+
+  it('Re-review 24b6355 P1-2: rejects result_info.count mismatch and fetchedCount > total_count on both /deployments and /versions without writing success or failure', async () => {
+    const targetSha = 'a'.repeat(40);
+    const reqId = 'req-p12-mismatch-01';
+    const claimedAt = '2026-12-19T10:00:00Z';
+    const matchCreatedAt = '2026-12-19T10:01:00Z';
+    const targetVerId = 'ver-p12-target';
+    const makePageItems = (
+      prefix: string,
+      n: number,
+      extra?: Record<string, unknown>,
+    ) => {
+      const list = [];
+      for (let i = 0; i < n; i += 1) {
+        list.push({
+          id: `${prefix}-${i + 1}`,
+          created_on: '2026-12-19T09:00:00Z',
+          versions: [{ version_id: 'ver-other', percentage: 100 }],
+          annotations: { 'workers/message': 'other' },
+        });
+      }
+      if (extra) list.push(extra);
+      return list;
+    };
+    const matchDep = (id: string) => ({
+      id,
+      created_on: matchCreatedAt,
+      versions: [{ version_id: targetVerId, percentage: 100 }],
+      annotations: { 'workers/message': `deploy_request_id=${reqId}` },
+    });
+
+    const cases: Array<{
+      name: string;
+      phase: string;
+      fetchImpl: (url: string | URL | Request) => Promise<Response>;
+      expectedErr: RegExp;
+    }> = [
+      {
+        name: 'deployments-page2-count-10-but-9-items',
+        phase: PHASE_CF_DISPATCH_STARTED,
+        fetchImpl: async (url) => {
+          const href = String(url);
+          if (href.includes('/deployments')) {
+            const page = Number(new URL(href).searchParams.get('page') ?? '1');
+            if (page === 1) {
+              return makeJsonResponse({
+                success: true,
+                result: { deployments: makePageItems('d-p1', 10) },
+                result_info: {
+                  page: 1,
+                  per_page: 10,
+                  count: 10,
+                  total_pages: 3,
+                },
+              });
+            }
+            if (page === 2) {
+              return makeJsonResponse({
+                success: true,
+                result: { deployments: makePageItems('d-p2', 9) },
+                result_info: {
+                  page: 2,
+                  per_page: 10,
+                  count: 10,
+                  total_pages: 3,
+                },
+              });
+            }
+            return makeJsonResponse({
+              success: true,
+              result: { deployments: [matchDep('d-p3-match')] },
+              result_info: { page: 3, per_page: 10, count: 1, total_pages: 3 },
+            });
+          }
+          return makeJsonResponse({
+            success: true,
+            result: {
+              items: [
+                {
+                  id: targetVerId,
+                  annotations: { 'workers/tag': targetSha },
+                },
+              ],
+            },
+          });
+        },
+        expectedErr: /result_info\.count \(10\) と配列件数 \(9\)/,
+      },
+      {
+        name: 'deployments-total-count-21-but-22-unique-ids',
+        phase: PHASE_CF_DISPATCH_STARTED,
+        fetchImpl: async (url) => {
+          const href = String(url);
+          if (href.includes('/deployments')) {
+            const page = Number(new URL(href).searchParams.get('page') ?? '1');
+            if (page === 1) {
+              return makeJsonResponse({
+                success: true,
+                result: { deployments: makePageItems('d2-p1', 10) },
+                result_info: {
+                  page: 1,
+                  per_page: 10,
+                  count: 10,
+                  total_pages: 3,
+                  total_count: 21,
+                },
+              });
+            }
+            if (page === 2) {
+              return makeJsonResponse({
+                success: true,
+                result: { deployments: makePageItems('d2-p2', 10) },
+                result_info: {
+                  page: 2,
+                  per_page: 10,
+                  count: 10,
+                  total_pages: 3,
+                  total_count: 21,
+                },
+              });
+            }
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  ...makePageItems('d2-p3', 1),
+                  matchDep('d2-p3-m'),
+                ],
+              },
+              result_info: {
+                page: 3,
+                per_page: 10,
+                count: 2,
+                total_pages: 3,
+                total_count: 21,
+              },
+            });
+          }
+          return makeJsonResponse({
+            success: true,
+            result: {
+              items: [
+                {
+                  id: targetVerId,
+                  annotations: { 'workers/tag': targetSha },
+                },
+              ],
+            },
+          });
+        },
+        expectedErr: /TOTAL_COUNT_MISMATCH/,
+      },
+      {
+        name: 'versions-total-count-21-but-22-unique-ids-blocks-pre-dispatch-failure-write',
+        phase: PHASE_PRE_FENCE,
+        fetchImpl: async (url) => {
+          const href = String(url);
+          if (href.includes('/deployments')) {
+            return makeJsonResponse({
+              success: true,
+              result: { deployments: [] },
+              result_info: {
+                page: 1,
+                per_page: 10,
+                count: 0,
+                total_pages: 0,
+                total_count: 0,
+              },
+            });
+          }
+          const page = Number(new URL(href).searchParams.get('page') ?? '1');
+          const items = (p: string, n: number) =>
+            Array.from({ length: n }, (_, i) => ({
+              id: `${p}-${i + 1}`,
+              annotations: { 'workers/tag': targetSha },
+            }));
+          if (page === 1) {
+            return makeJsonResponse({
+              success: true,
+              result: { items: items('v-p1', 10) },
+              result_info: {
+                page: 1,
+                per_page: 10,
+                count: 10,
+                total_pages: 3,
+                total_count: 21,
+              },
+            });
+          }
+          if (page === 2) {
+            return makeJsonResponse({
+              success: true,
+              result: { items: items('v-p2', 10) },
+              result_info: {
+                page: 2,
+                per_page: 10,
+                count: 10,
+                total_pages: 3,
+                total_count: 21,
+              },
+            });
+          }
+          return makeJsonResponse({
+            success: true,
+            result: { items: items('v-p3', 2) },
+            result_info: {
+              page: 3,
+              per_page: 10,
+              count: 2,
+              total_pages: 3,
+              total_count: 21,
+            },
+          });
+        },
+        expectedErr: /TOTAL_COUNT_MISMATCH/,
+      },
+    ];
+
+    for (const tc of cases) {
+      const sent: Array<{ method: string; path: string; body: unknown }> = [];
+      const outputs: Record<string, string> = {};
+      const summaries: string[] = [];
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+          CLOUDFLARE_API_TOKEN: 'tok-1',
+          RECONCILE_CLEAR_NOT_STARTED:
+            tc.phase === PHASE_PRE_FENCE ? 'true' : 'false',
+        },
+        ghJson: (args) => {
+          const joined = args.join(' ');
+          if (joined.includes('graphql') && joined.includes('deployments(')) {
+            return {
+              data: {
+                repository: {
+                  deployments: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [
+                      {
+                        databaseId: 801,
+                        environment: DEPLOY_RECORD_ENVIRONMENT,
+                        createdAt: claimedAt,
+                        payload: JSON.stringify({
+                          schema: DEPLOY_RECORD_SCHEMA,
+                          deployRequestId: reqId,
+                          targetSha: targetSha,
+                          sourceRunId: 500,
+                          claimedAt,
+                        }),
+                        commit: { oid: targetSha },
+                        latestStatus: {
+                          state: 'IN_PROGRESS',
+                          description: `v1 phase=${tc.phase}`,
+                          createdAt: claimedAt,
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            };
+          }
+          if (joined.includes('deployments/801/statuses')) {
+            return [
+              { state: 'in_progress', description: `v1 phase=${tc.phase}` },
+            ];
+          }
+          if (joined.includes('actions/runs/500')) {
+            return { id: 500, status: 'completed', conclusion: 'failure' };
+          }
+          throw new Error(`unexpected ghJson: ${joined}`);
+        },
+        ghSend: (method, path, body) => {
+          sent.push({ method, path, body });
+          return {};
+        },
+        fetchImpl: tc.fetchImpl,
+        writeOutputs: (o) => Object.assign(outputs, o),
+        appendSummary: (lines) => summaries.push(lines.join('\n')),
+        errorLog: () => {},
+      });
+
+      await expect(
+        cli.fetchCloudflareState({
+          accountId: 'acc-1',
+          apiToken: 'tok-1',
+          workerName: 'e2e-zero-to-hero',
+        }),
+        tc.name,
+      ).rejects.toThrow(tc.expectedErr);
+      await expect(cli.cmdReconcile(), tc.name).rejects.toThrow(
+        /未確定の配信が 1 件残っているため停止を維持します/,
+      );
+      expect(sent, tc.name).toEqual([]);
+      expect(outputs.outcome, tc.name).toBe('indeterminate');
+      expect(summaries.join('\n'), tc.name).toContain('CF_API_ERROR');
+    }
+  });
+
+  it('Re-review 24b6355 P2-3: cmdHoldStatus reports STOP_INDETERMINATE when GitHub Deployments pageInfo hasNextPage=true lacks endCursor or pageInfo is missing', () => {
+    const targetSha = 'a'.repeat(40);
+    for (const badPageInfo of [{ hasNextPage: true, endCursor: null }, null]) {
+      const sent: Array<{ method: string; path: string; body: unknown }> = [];
+      const outputs: Record<string, string> = {};
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          RELEASE_HOLD_ISSUE_NUMBER: '77',
+          RELEASE_OWNERS: 'rymetry',
+          ISSUE_EVENT_ACTION: 'reopened',
+        },
+        ghJson: (args) => {
+          const joined = args.join(' ');
+          if (joined.includes('graphql') && joined.includes('issue(number:')) {
+            return {
+              data: {
+                repository: {
+                  issue: {
+                    number: 77,
+                    state: 'OPEN',
+                    stateReason: null,
+                    author: { login: 'rymetry' },
+                    timelineItems: { nodes: [] },
+                  },
+                },
+              },
+            };
+          }
+          if (joined.includes('graphql') && joined.includes('deployments(')) {
+            return {
+              data: {
+                repository: {
+                  deployments: {
+                    pageInfo: badPageInfo,
+                    nodes: [
+                      {
+                        databaseId: 101,
+                        environment: DEPLOY_RECORD_ENVIRONMENT,
+                        createdAt: '2026-12-19T09:00:00Z',
+                        payload: JSON.stringify({
+                          schema: DEPLOY_RECORD_SCHEMA,
+                          deployRequestId: 'req-done',
+                          targetSha: targetSha,
+                        }),
+                        commit: { oid: targetSha },
+                        latestStatus: {
+                          state: 'SUCCESS',
+                          description:
+                            'v1 cf_deployed_at=2026-12-19T09:00:00Z cf_ver=v1 cf_dep=d1',
+                          createdAt: '2026-12-19T09:00:05Z',
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            };
+          }
+          if (joined.includes('actions/runs?status=')) {
+            return { total_count: 0, workflow_runs: [] };
+          }
+          throw new Error(`unexpected ghJson: ${joined}`);
+        },
+        ghSend: (method, path, body) => {
+          sent.push({ method, path, body });
+          return {};
+        },
+        writeOutputs: (o) => Object.assign(outputs, o),
+        appendSummary: () => {},
+        errorLog: () => {},
+      });
+
+      cli.cmdHoldStatus();
+      expect(sent).toHaveLength(1);
+      const commentBody = String(
+        (sent[0].body as { body?: string } | null)?.body ?? '',
+      );
+      expect(commentBody).toContain('STOP_INDETERMINATE');
+      expect(commentBody).not.toContain('STOP_CONFIRMED');
+    }
+  });
 });

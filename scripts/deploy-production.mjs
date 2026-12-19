@@ -45,6 +45,7 @@ import {
   validateStaticAssetsWranglerConfig,
   verifyArtifactManifestBinding,
 } from './lib/deploy-gate.mjs';
+import { resolveNextGraphqlCursor } from './lib/release-shared.mjs';
 
 const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 const WRANGLER_BIN = '.gate/.github/wrangler/node_modules/.bin/wrangler';
@@ -572,6 +573,8 @@ export function createDeployProductionCli(overrides = {}) {
     const [owner, name] = repo.split('/');
     const all = [];
     let cursor = null;
+    /** @type {Set<string>} */
+    const seenCursors = new Set();
     for (;;) {
       const args = [
         'api',
@@ -624,8 +627,13 @@ export function createDeployProductionCli(overrides = {}) {
           latestDescription: node.latestStatus?.description ?? null,
         });
       }
-      if (!conn.pageInfo?.hasNextPage || !conn.pageInfo?.endCursor) break;
-      cursor = conn.pageInfo.endCursor;
+      const nextCursor = resolveNextGraphqlCursor(
+        conn.pageInfo,
+        seenCursors,
+        'GitHub Deployments',
+      );
+      if (nextCursor === null) break;
+      cursor = nextCursor;
     }
     return all;
   }

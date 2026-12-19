@@ -9212,6 +9212,42 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         expectedGateReason: 'ELIGIBLE',
       },
       {
+        resultText: '1 failed 0 passed',
+        expectedRecordStatus: 'missing',
+        expectedEligible: false,
+        expectedGateReason: 'EVIDENCE_INVALID_OR_FAILED',
+      },
+      {
+        resultText: '1 failed, 0 passed',
+        expectedRecordStatus: 'missing',
+        expectedEligible: false,
+        expectedGateReason: 'EVIDENCE_INVALID_OR_FAILED',
+      },
+      {
+        resultText: '0 failed 1 passed',
+        expectedRecordStatus: 'current',
+        expectedEligible: true,
+        expectedGateReason: 'ELIGIBLE',
+      },
+      {
+        resultText: '1件の失敗 0件の成功',
+        expectedRecordStatus: 'missing',
+        expectedEligible: false,
+        expectedGateReason: 'EVIDENCE_INVALID_OR_FAILED',
+      },
+      {
+        resultText: '2 passed 1 failed 0 skipped',
+        expectedRecordStatus: 'missing',
+        expectedEligible: false,
+        expectedGateReason: 'EVIDENCE_INVALID_OR_FAILED',
+      },
+      {
+        resultText: '2 passed 0 failed 0 skipped',
+        expectedRecordStatus: 'current',
+        expectedEligible: true,
+        expectedGateReason: 'ELIGIBLE',
+      },
+      {
         resultText: '失敗: 1',
         expectedRecordStatus: 'missing',
         expectedEligible: false,
@@ -9323,6 +9359,94 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       }
       expect(gateResult.ok, tc.resultText).toBe(tc.expectedEligible);
       expect(gateResult.reason, tc.resultText).toBe(tc.expectedGateReason);
+    }
+  });
+
+  it('Re-review 24b6355 P2-4: shows 配信ゲート確認待ち (never 自動配信対象) with re-check guidance when cumulativeDiffStatus is behind, diverged, truncated, or error', () => {
+    const body = [
+      '### 差分検証メモ',
+      '',
+      '| 項目 | 内容 |',
+      '| --- | --- |',
+      `| 前回配信 SHA | \`${DEPLOYED_A}\` |`,
+      `| base SHA | \`${BASE_A}\` |`,
+      `| head SHA | \`${HEAD_1}\` |`,
+      `| 保留解除基準 | \`${HOLD_EVENT_1}\` |`,
+      '| 影響範囲と選定理由 | scripts/ |',
+      '| 確認結果・証跡リンク | pnpm check 合格 |',
+      '| 未検証の必須項目と理由 | なし（公開時必須の観点 18・X-14 はデプロイ後に確認） |',
+      '| 公開前判定 | 公開可能 |',
+    ].join('\n');
+    const pr = {
+      number: 78,
+      baseRef: 'main',
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      mergeCommitSha: MERGE_SHA,
+      body,
+      updatedAt: '2026-12-19T01:30:00Z',
+      user: { login: 'rymetry', type: 'User' },
+      repoFullName: 'rymetry/e2e-zero-to-hero',
+    };
+    const evaluation = evaluateVerificationRecords({
+      pr,
+      comments: [],
+      prCommitShas: [HEAD_1],
+    });
+    expect(evaluation.status).toBe('current');
+
+    for (const status of [
+      'behind',
+      'diverged',
+      'truncated',
+      'error',
+    ] as const) {
+      const releaseContext = {
+        ...readyReleaseContext,
+        repoFullName: 'rymetry/e2e-zero-to-hero',
+        cumulativeDiffStatus: status,
+        cumulativeDiffErrorMessage: `status=${status}`,
+      };
+      const readiness = evaluateAutoDeployReadiness({
+        pr,
+        evaluation,
+        releaseContext,
+      });
+      expect(readiness.eligible, status).toBe(false);
+      expect(readiness.label, status).toContain('配信ゲート確認待ち');
+      expect(readiness.label, status).not.toContain('自動配信対象');
+      if (status === 'behind' || status === 'diverged') {
+        expect(readiness.label, status).toContain(
+          'base ブランチを前回配信 SHA の子孫となる最新 main へ更新',
+        );
+      }
+
+      const plan = planVerificationGuide({
+        pr,
+        comments: [],
+        evaluation,
+        impact: analyzeImpact({
+          prFiles: [
+            {
+              status: 'modified',
+              path: 'scripts/lib/release-shared.mjs',
+              previousPath: null,
+            },
+          ],
+          diffStatus: 'ok',
+          chapterOrder: [],
+          imageToChapters: {},
+        }),
+        releaseContext,
+      });
+      expect(plan.kind, status).toBe('create');
+      if (plan.kind === 'create') {
+        expect(plan.body, status).toContain('確認不能');
+        expect(plan.body, status).toContain('配信ゲート確認待ち');
+        expect(plan.body, status).not.toContain(
+          '| マージ後の自動配信見込み | 自動配信対象',
+        );
+      }
     }
   });
 });

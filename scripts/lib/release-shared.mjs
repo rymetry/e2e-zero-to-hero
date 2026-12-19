@@ -25,21 +25,12 @@ const PRE_RELEASE_SATISFIED_PREAMBLE_PATTERN =
 const VIEWPOINT18_ALLOWED_TOKEN_PATTERN =
   /公開前必須(?:項目)?(?:は|が)(?:すべて|全て|全件)?(?:充足|合格|確認済み|完了|済み|未検証なし|なし)(?:しており|し)?|公開環境|配信版確認|配信版|公開版|本番(?:環境|配信)?|公開\s*URL|観点\s*18(?!\d)|\bX-14\b|公開時必須(?:項目)?|デプロイ後|配信後|公開後|リリース後|確認待ち|確認予定|確認対象|確認済み|検証待ち|検証予定|検証対象|検証済み|実施予定|実施待ち|未検証|未確認|未実施|確認|検証|実施|予定|待ち|のみ|だけ|および|及び|は|が|の|に|を|で|へ|と|し(?:て)?|する|します|です|である|[\s・/／:：()（）、。,，;；\-ー〜「」『』]/gi;
 const UNCONDITIONAL_HARD_FAILURE_PATTERN = /(?:不合格|期限切れ|確認中)/;
-const JAPANESE_ZERO_OR_NEGATED_AFTER_PATTERN =
-  /^(?:\s*(?:は|が|も)?\s*(?:(?:なし|ない|ありません|ゼロ)(?!\s*(?:ではな|じゃな|でな|以上|超|超え|以外))|して(?:いない|いません|おらず)|せず|しない)|\s*(?:(?:は|が|も)\s*)?(?:[:：=]\s*)?0(?:\s*件)?(?![0-9０-９]|\.[0-9０-９]|\s*件|\s*(?:ではな|じゃな|でな|以上|超|超え|以外)))/;
-const JAPANESE_NONZERO_AFTER_PATTERN =
-  /^\s*(?:(?:は|が|も)\s*)?(?:[:：=]\s*)?(?:[1-9１-９]|[0０]+[1-9１-９])/;
-const JAPANESE_ZERO_BEFORE_PATTERN = /(?<![0-9０-９.])0\s*(?:件(?:の)?)?$/;
-const PRECEDING_LABELED_FIELD_BEFORE_ZERO_PATTERN =
-  /(?:(?<![0-9０-９](?:件)?\s*)(?:成功|合格|通過|確認済み?|スキップ)(?:\s*[:：=])?|(?<![0-9０-９]\s*)(?<![A-Za-z0-9_])(?:passed|pass|ok|succeeded|skipped)(?:\s*[:：=])?)\s*$/i;
-const JAPANESE_CURRICULUM_FAILURE_BEFORE_PATTERN = /よくある$/;
-const ENGLISH_FAIL_PATTERN =
-  /(?<![A-Za-z0-9_-])FAIL(?:ED|URES?)?(?![A-Za-z0-9_-])/gi;
-const ENGLISH_ZERO_BEFORE_PATTERN = /(?<![0-9０-９.])0\s+$/;
-const ENGLISH_ZERO_AFTER_PATTERN =
-  /^\s*(?:[:：=]\s*|\s+)0(?![0-9０-９]|\.[0-9０-９])/;
-const ENGLISH_NONZERO_AFTER_PATTERN =
-  /^\s*(?:[:：=]\s*|\s+)(?:[1-9１-９]|[0０]+[1-9１-９])/;
+const JAPANESE_CURRICULUM_FAILURE_PHRASE_PATTERN = /よくある失敗/g;
+const CLAUSE_SPLIT_PATTERN = /[\r\n,、;；()（）[\]【】「」『』/|｜]+/;
+const NEGATED_OR_RANGE_ZERO_TAIL_PATTERN =
+  /^\s*(?:ではな|じゃな|でな|以上|超|超え|以外)/;
+const CLAUSE_METRIC_TOKEN_PATTERN =
+  /(失敗|失効|未確認)\s*(?:は|が|も)?\s*(?:(?:なし|ない|ありません|ゼロ)(?!\s*(?:ではな|じゃな|でな|以上|超|超え|以外))|して(?:いない|いません|おらず)|せず|しない)|([0-9０-９]+(?:\.[0-9０-９]+)?)\s*件の\s*(失敗|失効|未確認|成功|合格|通過|確認済み?|スキップ)|(?:(失敗|失効|未確認|成功|合格|通過|確認済み?|スキップ)\s*(?:(?:は|が|も)\s*(?:[:：=]\s*)?|[:：=]\s*)|(?<![A-Za-z0-9_-])(FAIL(?:ED|URES?)?|PASS(?:ED)?|OK|SUCCEEDED|SKIPPED)\s*[:：=]\s*)([0-9０-９]+(?:\.[0-9０-９]+)?)(?:\s*件)?(?!\s*件)|(失敗|失効|未確認|成功|合格|通過|確認済み?|スキップ)|(?<![A-Za-z0-9_-])(FAIL(?:ED|URES?)?|PASS(?:ED)?|OK|SUCCEEDED|SKIPPED)(?![A-Za-z0-9_-])|(?<![A-Za-z0-9０-９_.:/-])([0-9０-９]+(?:\.[0-9０-９]+)?)(?:\s*件)?(?![A-Za-z0-9０-９_.:/-]|\s*件)/gi;
 const INTRO_LEAD_IN_ONLY_PATTERN =
   /^(?:(?:(?:検証|確認|テスト|実行|検査|照合)?(?:結果|詳細|ログ|証跡|出力|内容)(?:は|を)?\s*)?(?:(?:以下|下記|次)の(?:通り|とおり)(?:です)?|(?:以下|下記)(?:参照|です|(?:に|へ)?(?:記載|貼付|貼り付け|添付|掲載|示|まとめ)(?:します|しました)?|(?:に|へ)貼ります))|(?:以下|下記|次)[、,\s]+(?:検証|確認|テスト|実行|検査|照合)?(?:結果|詳細|ログ|証跡|出力|内容)(?:です)?)[。:：]?$/;
 const POST_DEPLOY_IN_PROGRESS_NOTE_PATTERN =
@@ -185,74 +176,201 @@ export function isPlaceholderText(value) {
 }
 
 /**
- * 直前の `0` が隣接する先行フィールドの値（例: `成功: 0 `, `passed=0 `, `成功 0 `）ではなく、
- * 当該トークン自身に係る単独のゼロ件表記であるか判定する。
- * @param {string} before
- * @param {RegExp} zeroBeforePattern
+ * 全角数字を半角数字へ正規化し、ゼロ件かどうかを判定する。
+ * @param {string} rawNum
  * @returns {boolean}
  */
-function hasStandaloneZeroBefore(before, zeroBeforePattern) {
-  const match = zeroBeforePattern.exec(before);
-  if (!match) return false;
-  const beforeZero = before.slice(0, match.index);
-  return !PRECEDING_LABELED_FIELD_BEFORE_ZERO_PATTERN.test(beforeZero);
+function isZeroNumericToken(rawNum) {
+  const ascii = rawNum.replace(/[０-９]/g, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) - 0xfee0),
+  );
+  return Number(ascii) === 0;
 }
 
 /**
- * 文字列内の対象語（`失効` / `失敗` / `未確認`）について、ゼロ件または明示的否定を伴わない出現が 1 つでもあるか判定する。
- * @param {string} text
- * @param {RegExp} tokenPattern
- * @param {RegExp | null} [allowedBeforePattern]
+ * 失敗・失効・未確認ラベルのいずれに該当するか判定する。
+ * @param {string} label
+ * @param {boolean} includeUnconfirmed
  * @returns {boolean}
  */
-function hasUnnegatedJapaneseToken(
-  text,
-  tokenPattern,
-  allowedBeforePattern = null,
-) {
-  for (const match of text.matchAll(tokenPattern)) {
-    const idx = match.index ?? 0;
-    const before = text.slice(0, idx);
-    const after = text.slice(idx + match[0].length);
-    if (JAPANESE_ZERO_OR_NEGATED_AFTER_PATTERN.test(after)) {
-      continue;
-    }
-    if (
-      !JAPANESE_NONZERO_AFTER_PATTERN.test(after) &&
-      hasStandaloneZeroBefore(before, JAPANESE_ZERO_BEFORE_PATTERN)
-    ) {
-      continue;
-    }
-    if (allowedBeforePattern?.test(before)) {
-      continue;
-    }
+function isTrackedFailureLabel(label, includeUnconfirmed) {
+  if (label === '失敗' || label === '失効') return true;
+  if (label === '未確認') return includeUnconfirmed;
+  return /^FAIL(?:ED|URES?)?$/i.test(label);
+}
+
+/**
+ * 空白のみで隣接する bare な数値・ラベル列（`1 failed 0 passed` / `pass 10 fail 0` 等）を
+ * 同じ数値を複数ラベルへ流用せずに一意解釈し、未解消の失敗ラベルがあるか判定する。
+ * 前置列（`[num, label, ...]`）でも後置列（`[label, num, ...]`）でもない曖昧な列に
+ * 対象の失敗ラベルが含まれる場合は安全側に倒して true を返す。
+ * @param {Array<
+ *   | { kind: 'label', isFailure: boolean }
+ *   | { kind: 'num', isZeroSafe: boolean }
+ * >} run
+ * @returns {boolean}
+ */
+function hasFailureInAdjacentMetricRun(run) {
+  if (!run.some((t) => t.kind === 'label' && t.isFailure)) {
+    return false;
+  }
+  if (run.length % 2 !== 0) {
     return true;
+  }
+  const isPureCountFirst = run.every(
+    (t, idx) => t.kind === (idx % 2 === 0 ? 'num' : 'label'),
+  );
+  if (isPureCountFirst) {
+    for (let i = 0; i < run.length; i += 2) {
+      const numTok = run[i];
+      const labelTok = run[i + 1];
+      if (
+        labelTok.kind === 'label' &&
+        labelTok.isFailure &&
+        numTok.kind === 'num' &&
+        !numTok.isZeroSafe
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const isPureLabelFirst = run.every(
+    (t, idx) => t.kind === (idx % 2 === 0 ? 'label' : 'num'),
+  );
+  if (isPureLabelFirst) {
+    for (let i = 0; i < run.length; i += 2) {
+      const labelTok = run[i];
+      const numTok = run[i + 1];
+      if (
+        labelTok.kind === 'label' &&
+        labelTok.isFailure &&
+        numTok.kind === 'num' &&
+        !numTok.isZeroSafe
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 文字列内の句ごとに数値とラベルの組を左から右へ消費して解釈し、
+ * 明示的ゼロ件・否定を伴わない失敗・失効（および任意で未確認）が 1 つでもあるか判定する。
+ * @param {string} text
+ * @param {boolean} includeUnconfirmed
+ * @returns {boolean}
+ */
+function hasUnresolvedMetricFailure(text, includeUnconfirmed) {
+  const cleaned = text.replace(JAPANESE_CURRICULUM_FAILURE_PHRASE_PATTERN, ' ');
+  for (const clause of cleaned.split(CLAUSE_SPLIT_PATTERN)) {
+    if (clause.trim().length === 0) continue;
+    /** @type {Array<{ kind: 'label', isFailure: boolean } | { kind: 'num', isZeroSafe: boolean }>} */
+    let currentRun = [];
+    let lastEnd = -1;
+
+    const flushRun = () => {
+      if (currentRun.length === 0) return false;
+      const failed = hasFailureInAdjacentMetricRun(currentRun);
+      currentRun = [];
+      lastEnd = -1;
+      return failed;
+    };
+
+    CLAUSE_METRIC_TOKEN_PATTERN.lastIndex = 0;
+    for (const match of clause.matchAll(CLAUSE_METRIC_TOKEN_PATTERN)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      const [
+        ,
+        negatedJpLabel,
+        countOfNum,
+        countOfLabel,
+        explicitJpLabel,
+        explicitEnLabel,
+        explicitNum,
+        bareJpLabel,
+        bareEnLabel,
+        bareNum,
+      ] = match;
+
+      if (negatedJpLabel) {
+        if (flushRun()) return true;
+        continue;
+      }
+
+      if (countOfNum && countOfLabel) {
+        if (flushRun()) return true;
+        if (isTrackedFailureLabel(countOfLabel, includeUnconfirmed)) {
+          const tail = clause.slice(end);
+          if (
+            !isZeroNumericToken(countOfNum) ||
+            NEGATED_OR_RANGE_ZERO_TAIL_PATTERN.test(tail) ||
+            /^\s*(?:(?:は|が|も)\s*)?[:：=]\s*[0-9０-９]/.test(tail)
+          ) {
+            return true;
+          }
+        }
+        continue;
+      }
+
+      if ((explicitJpLabel || explicitEnLabel) && explicitNum) {
+        if (flushRun()) return true;
+        const label = explicitJpLabel || explicitEnLabel;
+        if (isTrackedFailureLabel(label, includeUnconfirmed)) {
+          const tail = clause.slice(end);
+          if (
+            !isZeroNumericToken(explicitNum) ||
+            NEGATED_OR_RANGE_ZERO_TAIL_PATTERN.test(tail)
+          ) {
+            return true;
+          }
+        }
+        continue;
+      }
+
+      if (lastEnd !== -1 && !/^\s*$/.test(clause.slice(lastEnd, start))) {
+        if (flushRun()) return true;
+      }
+
+      if (bareJpLabel || bareEnLabel) {
+        const label = bareJpLabel || bareEnLabel;
+        currentRun.push({
+          kind: 'label',
+          isFailure: isTrackedFailureLabel(label, includeUnconfirmed),
+        });
+        lastEnd = end;
+        continue;
+      }
+
+      if (bareNum) {
+        const tail = clause.slice(end);
+        const isZeroSafe =
+          isZeroNumericToken(bareNum) &&
+          !NEGATED_OR_RANGE_ZERO_TAIL_PATTERN.test(tail);
+        currentRun.push({ kind: 'num', isZeroSafe });
+        lastEnd = end;
+      }
+    }
+
+    if (flushRun()) return true;
   }
   return false;
 }
 
 /**
- * 独立した英語の `FAIL` / `FAILED` / `FAILURE` / `FAILURES` が前後ゼロ件表現以外で出現するか判定する。
+ * 文字列内の対象語（`未確認`）について、ゼロ件または明示的否定を伴わない出現があるか判定する。
  * @param {string} text
  * @returns {boolean}
  */
-function hasUnnegatedEnglishFailure(text) {
-  for (const match of text.matchAll(ENGLISH_FAIL_PATTERN)) {
-    const idx = match.index ?? 0;
-    const before = text.slice(0, idx);
-    const after = text.slice(idx + match[0].length);
-    if (ENGLISH_ZERO_AFTER_PATTERN.test(after)) {
-      continue;
-    }
-    if (
-      !ENGLISH_NONZERO_AFTER_PATTERN.test(after) &&
-      hasStandaloneZeroBefore(before, ENGLISH_ZERO_BEFORE_PATTERN)
-    ) {
-      continue;
-    }
-    return true;
-  }
-  return false;
+function hasUnnegatedUnconfirmedToken(text) {
+  if (!/未確認/.test(text)) return false;
+  return (
+    hasUnresolvedMetricFailure(text, true) &&
+    !hasUnresolvedMetricFailure(text, false)
+  );
 }
 
 /**
@@ -268,17 +386,7 @@ function hasHardFailureOrInvalid(text) {
   ) {
     return true;
   }
-  if (hasUnnegatedJapaneseToken(text, /失効/g)) return true;
-  if (
-    hasUnnegatedJapaneseToken(
-      text,
-      /失敗/g,
-      JAPANESE_CURRICULUM_FAILURE_BEFORE_PATTERN,
-    )
-  ) {
-    return true;
-  }
-  return hasUnnegatedEnglishFailure(text);
+  return hasUnresolvedMetricFailure(text, false);
 }
 
 /**
@@ -290,9 +398,56 @@ function hasHardFailureOrInvalid(text) {
  */
 export function hasEvidenceFailureSignal(text) {
   if (typeof text !== 'string') return false;
-  if (hasHardFailureOrInvalid(text)) return true;
-  if (/未検証/.test(text)) return true;
-  return hasUnnegatedJapaneseToken(text, /未確認/g);
+  if (
+    UNCONDITIONAL_HARD_FAILURE_PATTERN.test(text) ||
+    UPPERCASE_PENDING_TOKEN_PATTERN.test(text) ||
+    /未検証/.test(text)
+  ) {
+    return true;
+  }
+  return hasUnresolvedMetricFailure(text, true);
+}
+
+/**
+ * GraphQL ページネーションの `pageInfo` を厳密検証し、次カーソル（正常終了なら `null`）を返す。
+ * `pageInfo` 欠落・`hasNextPage` 非真偽値・`hasNextPage: true` での `endCursor` 欠落や重複は
+ * 静かに打ち切らず例外を送出する。
+ * @param {unknown} pageInfo
+ * @param {Set<string>} seenCursors
+ * @param {string} contextLabel
+ * @returns {string | null}
+ */
+export function resolveNextGraphqlCursor(pageInfo, seenCursors, contextLabel) {
+  if (!pageInfo || typeof pageInfo !== 'object') {
+    throw new Error(`${contextLabel} の GraphQL pageInfo が欠落しています`);
+  }
+  const info = /** @type {{ hasNextPage?: unknown, endCursor?: unknown }} */ (
+    pageInfo
+  );
+  if (typeof info.hasNextPage !== 'boolean') {
+    throw new Error(
+      `${contextLabel} の GraphQL pageInfo.hasNextPage が不正です`,
+    );
+  }
+  if (info.hasNextPage === false) {
+    return null;
+  }
+  if (
+    typeof info.endCursor !== 'string' ||
+    info.endCursor.trim().length === 0
+  ) {
+    throw new Error(
+      `${contextLabel} の GraphQL 継続ページ用 endCursor が欠落しています`,
+    );
+  }
+  const nextCursor = info.endCursor;
+  if (seenCursors.has(nextCursor)) {
+    throw new Error(
+      `${contextLabel} の GraphQL endCursor が重複しました (${nextCursor})`,
+    );
+  }
+  seenCursors.add(nextCursor);
+  return nextCursor;
 }
 
 /**
@@ -1358,7 +1513,7 @@ function isAllowedUnverifiedTableRow(cells, activeTableHeaders) {
     if (
       hasHardFailureOrInvalid(impactWithoutPostDeployNote) ||
       /未検証/.test(impactWithoutPostDeployNote) ||
-      hasUnnegatedJapaneseToken(impactWithoutPostDeployNote, /未確認/g)
+      hasUnnegatedUnconfirmedToken(impactWithoutPostDeployNote)
     ) {
       return false;
     }
@@ -1466,7 +1621,7 @@ export function verifyEvidenceCommentBody(commentBody) {
         title.length > 0 &&
         (isPlaceholderText(title) ||
           hasHardFailureOrInvalid(title) ||
-          hasUnnegatedJapaneseToken(title, /未確認/g))
+          hasUnnegatedUnconfirmedToken(title))
       ) {
         return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
       }
@@ -1543,9 +1698,7 @@ export function verifyEvidenceCommentBody(commentBody) {
         return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
       }
       if (
-        cells.some(
-          (c) => /未検証/.test(c) || hasUnnegatedJapaneseToken(c, /未確認/g),
-        )
+        cells.some((c) => /未検証/.test(c) || hasUnnegatedUnconfirmedToken(c))
       ) {
         if (!isAllowedUnverifiedTableRow(cells, activeTableHeaders)) {
           return {
@@ -1571,7 +1724,7 @@ export function verifyEvidenceCommentBody(commentBody) {
       .replace(DETAILS_SUMMARY_WRAPPER_PATTERN, '')
       .trim();
     if (contentWithoutDetailsWrapper.length === 0) {
-      if (hasUnnegatedJapaneseToken(trimmed, /未確認/g)) {
+      if (hasUnnegatedUnconfirmedToken(trimmed)) {
         return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
       }
       continue;
@@ -1597,7 +1750,7 @@ export function verifyEvidenceCommentBody(commentBody) {
 
     if (
       /未検証/.test(contentWithoutDetailsWrapper) ||
-      hasUnnegatedJapaneseToken(trimmed, /未確認/g)
+      hasUnnegatedUnconfirmedToken(trimmed)
     ) {
       const lineCheck = classifyUnverifiedItems(contentWithoutDetailsWrapper);
       if (!lineCheck.ok) {

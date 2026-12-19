@@ -9,7 +9,10 @@ import {
   DEPENDABOT_LOGIN,
   evaluateDependabotPolicy,
 } from './lib/dependabot-policy.mjs';
-import { isGhHttpStatus } from './lib/release-shared.mjs';
+import {
+  isGhHttpStatus,
+  resolveNextGraphqlCursor,
+} from './lib/release-shared.mjs';
 import {
   DEFAULT_REQUIRED_CHECK_NAME,
   GITHUB_ACTIONS_APP_ID,
@@ -786,6 +789,8 @@ export function runDependabotAutoMerge(deps = {}) {
     /** @type {Array<{ id: string, number: number, author: unknown, autoMergeRequest: unknown }>} */
     const prs = [];
     let cursor = null;
+    /** @type {Set<string>} */
+    const seenCursors = new Set();
     for (;;) {
       const args = [
         'api',
@@ -817,8 +822,13 @@ export function runDependabotAutoMerge(deps = {}) {
           });
         }
       }
-      if (!conn.pageInfo?.hasNextPage || !conn.pageInfo?.endCursor) break;
-      cursor = conn.pageInfo.endCursor;
+      const nextCursor = resolveNextGraphqlCursor(
+        conn.pageInfo,
+        seenCursors,
+        'オープン PR 一覧',
+      );
+      if (nextCursor === null) break;
+      cursor = nextCursor;
     }
     return prs;
   }

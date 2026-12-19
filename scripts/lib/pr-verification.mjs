@@ -2951,6 +2951,32 @@ export function evaluateAutoDeployReadiness({
     }
   }
 
+  if (
+    !releaseContext.deployFetchError &&
+    liveDeployed &&
+    liveDeployed.toLowerCase() !== pr.baseSha.trim().toLowerCase() &&
+    isCumulativeDiffIndeterminate(releaseContext.cumulativeDiffStatus)
+  ) {
+    if (
+      releaseContext.cumulativeDiffStatus === 'behind' ||
+      releaseContext.cumulativeDiffStatus === 'diverged'
+    ) {
+      const detail = releaseContext.cumulativeDiffErrorMessage
+        ? `${releaseContext.cumulativeDiffErrorMessage}。`
+        : '';
+      reasons.push(
+        `未配信の累積差分に祖先関係の問題があるため配信ゲート確認待ちです（${detail}base ブランチを前回配信 SHA の子孫となる最新 main へ更新し、差分検証メモを再確認してください）`,
+      );
+    } else {
+      const detail = releaseContext.cumulativeDiffErrorMessage
+        ? `（${releaseContext.cumulativeDiffErrorMessage}）`
+        : '';
+      reasons.push(
+        `未配信の累積差分を確認不能のため配信ゲート確認待ちです${detail}。差分範囲を再確認してください`,
+      );
+    }
+  }
+
   if (reasons.length === 0) {
     return {
       eligible: true,
