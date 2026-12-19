@@ -14,14 +14,17 @@ import { pathToFileURL } from 'node:url';
 import { collectPages } from './lib/pages.mjs';
 import {
   analyzeImpact,
+  DEFAULT_REPO_FULL_NAME,
   DEPLOY_RECORD_ENVIRONMENT,
   evaluateHoldIssueState,
   evaluateVerificationRecords,
   extractChapterMetadata,
+  isDependabotPr,
   planVerificationGuide,
   selectLatestProductionDeploymentWithStatus,
+  validateReferencedEvidenceComment,
 } from './lib/pr-verification.mjs';
-import { isGhHttpStatus } from './lib/release-shared.mjs';
+import { isGhHttpStatus, parseCanonicalPrMemo } from './lib/release-shared.mjs';
 
 const CHAPTERS_DIR = new URL('../src/content/chapters/', import.meta.url);
 const PR_FILES_LIMIT = 3000;
@@ -539,6 +542,163 @@ export function fetchUndeployedCumulativeBestEffort(
 }
 
 /**
+ * PR 本文の `### 差分検証メモ` が参照している同一リポジトリのコメントおよび Actions run を照合する。
+ * 参照がない場合は `{ status: 'none', reasons: [] }` を返し、ローカル要約のみのメモをそのまま許可する。
+ * 同一 PR のコメントは既に取得済みの `prComments` から優先参照し、追加 API 呼び出しを行わない。
+ * @param {{
+ *   evidenceRefs: ReadonlyArray<
+ *     | { kind: 'comment', commentId: number, repo: string }
+ *     | { kind: 'run', runId: number, repo: string }
+ *   >,
+ *   prComments?: readonly {
+ *     id?: number | null,
+ *     user?: { login?: string | null, type?: string | null } | null,
+ *     body?: string | null,
+ *   }[],
+ *   repoFullName?: string | null,
+ *   releaseOwners?: readonly string[],
+ *   ghFn?: (args: string[], input?: string) => any,
+ * }} input
+ * @returns {{
+ *   status: 'none' | 'verified' | 'invalid' | 'unverified',
+ *   reasons: string[],
+ * }}
+ */
+export function verifyPrEvidenceReferences({
+  evidenceRefs,
+  prComments = [],
+  repoFullName = null,
+  releaseOwners = [],
+  ghFn = gh,
+}) {
+  if (!Array.isArray(evidenceRefs) || evidenceRefs.length === 0) {
+    return { status: 'none', reasons: [] };
+  }
+
+  /** @type {Map<number, { id?: number | null, user?: { login?: string | null, type?: string | null } | null, body?: string | null }>} */
+  const prCommentsById = new Map();
+  if (Array.isArray(prComments)) {
+    for (const comment of prComments) {
+      if (comment && Number.isInteger(comment.id)) {
+        prCommentsById.set(/** @type {number} */ (comment.id), comment);
+      }
+    }
+  }
+
+  const normalizedRepo =
+    typeof repoFullName === 'string' ? repoFullName.trim().toLowerCase() : '';
+  /** @type {string[]} */
+  const invalidReasons = [];
+  /** @type {string[]} */
+  const unverifiedReasons = [];
+
+  for (const ref of evidenceRefs) {
+    const normalizedRefRepo =
+      typeof ref.repo === 'string' ? ref.repo.trim().toLowerCase() : '';
+    if (
+      normalizedRepo.length === 0 ||
+      normalizedRefRepo.length === 0 ||
+      normalizedRefRepo !== normalizedRepo
+    ) {
+      invalidReasons.push(
+        `同一リポジトリ以外の参照 (${ref.repo}) は検証対象外です (EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE)`,
+      );
+      continue;
+    }
+
+    const apiRepo = /** @type {string} */ (repoFullName).trim();
+    if (ref.kind === 'comment') {
+      let comment = prCommentsById.get(ref.commentId);
+
+      if (!comment) {
+        try {
+          comment = ghFn([
+            'api',
+            `repos/${apiRepo}/issues/comments/${ref.commentId}`,
+          ]);
+        } catch (error) {
+          if (isGhHttpStatus(error, 404)) {
+            invalidReasons.push(
+              `参照コメント #issuecomment-${ref.commentId} が存在しないか削除済みです (EVIDENCE_COMMENT_MISSING)`,
+            );
+          } else {
+            unverifiedReasons.push(
+              `参照コメント #issuecomment-${ref.commentId} を照会できませんでした`,
+            );
+          }
+          continue;
+        }
+      }
+
+      if (!comment || typeof comment !== 'object') {
+        invalidReasons.push(
+          `参照コメント #issuecomment-${ref.commentId} が存在しないか削除済みです (EVIDENCE_COMMENT_MISSING)`,
+        );
+        continue;
+      }
+
+      const commentCheck = validateReferencedEvidenceComment({
+        commentId: ref.commentId,
+        authorLogin: comment.user?.login ?? '',
+        body: comment.body ?? '',
+        releaseOwners,
+      });
+      if (!commentCheck.ok) {
+        if (commentCheck.unverified) {
+          if (!unverifiedReasons.includes(commentCheck.reason)) {
+            unverifiedReasons.push(commentCheck.reason);
+          }
+        } else {
+          invalidReasons.push(commentCheck.reason);
+        }
+      }
+      continue;
+    }
+
+    if (ref.kind === 'run') {
+      let run;
+      try {
+        run = ghFn(['api', `repos/${apiRepo}/actions/runs/${ref.runId}`]);
+      } catch (error) {
+        if (isGhHttpStatus(error, 404)) {
+          invalidReasons.push(
+            `参照 Actions run #${ref.runId} が存在しません (EVIDENCE_RUN_MISSING)`,
+          );
+        } else {
+          unverifiedReasons.push(
+            `参照 Actions run #${ref.runId} を未照合（マージ後の配信ゲートで確認されます）`,
+          );
+        }
+        continue;
+      }
+
+      if (!run || typeof run !== 'object') {
+        invalidReasons.push(
+          `参照 Actions run #${ref.runId} が存在しません (EVIDENCE_RUN_MISSING)`,
+        );
+        continue;
+      }
+
+      if (run.status !== 'completed' || run.conclusion !== 'success') {
+        invalidReasons.push(
+          `参照 Actions run #${ref.runId} が成功完了していません (${run.status ?? 'unknown'}/${run.conclusion ?? 'none'})`,
+        );
+      }
+    }
+  }
+
+  return {
+    status:
+      invalidReasons.length > 0
+        ? 'invalid'
+        : unverifiedReasons.length > 0
+          ? 'unverified'
+          : 'verified',
+    reasons: [...invalidReasons, ...unverifiedReasons],
+  };
+}
+
+/**
  * @param {number} prNumber
  * @param {{ chapterOrder: { slug: string, label: string }[], imageToChapters: Record<string, string[]> }} metadata
  * @param {boolean} dryRun
@@ -685,6 +845,19 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
     cumulativeDiffErrorMessage: cumulative.cumulativeDiffErrorMessage,
   };
 
+  const resolvedRepo = repoReleaseState.repoFullName || DEFAULT_REPO_FULL_NAME;
+  const parsedPrMemo = isDependabotPr(pr)
+    ? null
+    : parseCanonicalPrMemo(pr.body ?? '', resolvedRepo);
+  const evidenceRefs = parsedPrMemo?.ok ? parsedPrMemo.memo.evidenceRefs : [];
+  const evidenceVerification = verifyPrEvidenceReferences({
+    evidenceRefs,
+    prComments: comments,
+    repoFullName: resolvedRepo,
+    releaseOwners: repoReleaseState.releaseOwners,
+    ghFn: gh,
+  });
+
   const latestRawPr = gh(['api', `repos/{owner}/{repo}/pulls/${prNumber}`]);
   if (latestRawPr.state !== 'open') {
     console.log(
@@ -704,6 +877,7 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
     evaluation,
     impact,
     releaseContext,
+    evidenceVerification,
   });
 
   if (plan.kind === 'create' && !dryRun) {
@@ -721,6 +895,13 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
       );
       return;
     }
+    const freshEvidenceVerification = verifyPrEvidenceReferences({
+      evidenceRefs,
+      prComments: freshComments,
+      repoFullName: resolvedRepo,
+      releaseOwners: repoReleaseState.releaseOwners,
+      ghFn: gh,
+    });
     plan = planVerificationGuide({
       pr,
       prAuthor: pr.user?.login ?? null,
@@ -732,6 +913,7 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
       evaluation,
       impact,
       releaseContext,
+      evidenceVerification: freshEvidenceVerification,
     });
   }
 

@@ -330,6 +330,7 @@ describe('collectActualDeploymentTargets', () => {
         cloudflareDeploymentId: 'cf-dep-1',
         githubDeploymentId: 20,
         deployedAt: '2026-12-19T01:00:00Z',
+        initialLiveProbeStatus: null,
         rollbackFromSha: null,
         rollbackToVersionId: null,
         reason: '',
@@ -345,6 +346,7 @@ describe('collectActualDeploymentTargets', () => {
         cloudflareDeploymentId: 'cf-dep-2',
         githubDeploymentId: 21,
         deployedAt: '2026-12-19T02:00:00Z',
+        initialLiveProbeStatus: null,
         rollbackFromSha: null,
         rollbackToVersionId: null,
         reason: '',
@@ -360,6 +362,7 @@ describe('collectActualDeploymentTargets', () => {
         cloudflareDeploymentId: 'cf-dep-3',
         githubDeploymentId: 22,
         deployedAt: '2026-12-19T03:00:00Z',
+        initialLiveProbeStatus: null,
         rollbackFromSha: SHA_B,
         rollbackToVersionId: 'cf-ver-1',
         reason: '観点 18 不合格による切り戻し',
@@ -535,6 +538,7 @@ describe('collectActualDeploymentTargets', () => {
       cloudflareDeploymentId: 'dep-trimmed',
       githubDeploymentId: 42,
       deployedAt: '2026-12-19T06:00:00Z',
+      initialLiveProbeStatus: null,
       rollbackFromSha: SHA_A,
       rollbackToVersionId: 'ver-trimmed',
       reason: '',
@@ -678,6 +682,7 @@ describe('collectActualDeploymentTargets', () => {
         cloudflareDeploymentId: 'cf-dep-704',
         githubDeploymentId: 704,
         deployedAt: '2026-12-19T02:00:00Z',
+        initialLiveProbeStatus: null,
         rollbackFromSha: null,
         rollbackToVersionId: null,
         reason: '',
@@ -693,6 +698,7 @@ describe('collectActualDeploymentTargets', () => {
         cloudflareDeploymentId: 'cf-dep-705',
         githubDeploymentId: 705,
         deployedAt: '2026-12-19T03:00:00Z',
+        initialLiveProbeStatus: null,
         rollbackFromSha: null,
         rollbackToVersionId: null,
         reason: '',
@@ -1584,6 +1590,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
       cloudflareDeploymentId: 'cf-dep-new',
       githubDeploymentId: 302,
       deployedAt: '2026-12-19T02:00:00Z',
+      initialLiveProbeStatus: null,
       rollbackFromSha: null,
       rollbackToVersionId: null,
       reason: '',
@@ -1839,5 +1846,113 @@ describe('planPostDeployReminders & renderReminderComment', () => {
         },
       })),
     ).toEqual([]);
+  });
+
+  it('Re-review Supplement 1: carries initialLiveProbeStatus and surfaces initial post-rollback mismatch/unknown observation in Viewpoint 18 comment even when current live SHA matches', () => {
+    const targets = collectActualDeploymentTargets({
+      githubDeployments: [
+        {
+          id: 801,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T03:00:00Z ver=cf-ver-a dep=cf-dep-801 probe=mismatch',
+          payload: makePayload({
+            deployEventId: 'rb-mismatch-801',
+            deployMode: 'rollback',
+            targetSha: SHA_A,
+            baseDeployedSha: SHA_B,
+            preReleaseDecision: '公開保留',
+            rollbackFromSha: SHA_B,
+            rollbackToVersionId: 'cf-ver-a',
+          }),
+        },
+        {
+          id: 802,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T03:05:00Z ver=cf-ver-a dep=cf-dep-802 probe=unknown',
+          payload: makePayload({
+            deployEventId: 'rb-unknown-802',
+            deployMode: 'rollback',
+            targetSha: SHA_A,
+            baseDeployedSha: SHA_B,
+            preReleaseDecision: '公開保留',
+            rollbackFromSha: SHA_B,
+            rollbackToVersionId: 'cf-ver-a',
+          }),
+        },
+        {
+          id: 803,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T03:10:00Z ver=cf-ver-a dep=cf-dep-803 probe=match',
+          payload: makePayload({
+            deployEventId: 'rb-match-803',
+            deployMode: 'rollback',
+            targetSha: SHA_A,
+            baseDeployedSha: SHA_B,
+            preReleaseDecision: '公開保留',
+            rollbackFromSha: SHA_B,
+            rollbackToVersionId: 'cf-ver-a',
+          }),
+        },
+      ],
+    });
+
+    expect(
+      targets.map((t) => [t.deployEventId, t.initialLiveProbeStatus]),
+    ).toEqual([
+      ['rb-mismatch-801', 'mismatch'],
+      ['rb-unknown-802', 'unknown'],
+      ['rb-match-803', 'match'],
+    ]);
+
+    // Even when liveRunningSha NOW matches targetSha (SHA_A), mismatch and unknown warnings are rendered
+    const mismatchComment = renderReminderComment(targets[0], {
+      liveRunningSha: SHA_A,
+    });
+    expect(mismatchComment).toContain(
+      '| 配信直後の公開 SHA 観測 | 不一致（`probe=mismatch`） |',
+    );
+    expect(mismatchComment).toContain('警告（配信直後の公開 SHA 不一致）');
+    expect(mismatchComment).toContain('`probe=mismatch`');
+    expect(mismatchComment).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
+
+    const unknownComment = renderReminderComment(targets[1], {
+      liveRunningSha: SHA_A,
+    });
+    expect(unknownComment).toContain(
+      '| 配信直後の公開 SHA 観測 | 未取得（`probe=unknown`） |',
+    );
+    expect(unknownComment).toContain('注意（配信直後の公開 SHA 未取得）');
+    expect(unknownComment).toContain('`probe=unknown`');
+    expect(unknownComment).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
+
+    const matchComment = renderReminderComment(targets[2], {
+      liveRunningSha: SHA_A,
+    });
+    expect(matchComment).not.toContain('配信直後の公開 SHA 観測');
+    expect(matchComment).not.toContain('警告（配信直後の公開 SHA 不一致）');
+    expect(matchComment).not.toContain('注意（配信直後の公開 SHA 未取得）');
+
+    // End-to-end planPostDeployReminders preserves the mismatch warning in planned comment body
+    const planned = planPostDeployReminders({
+      targets: [targets[0]],
+      trackingIssueCandidates: [],
+      liveRunningSha: SHA_A,
+    });
+    expect(planned).toHaveLength(1);
+    expect(planned[0].kind).toBe('create-tracking-issue');
+    if (planned[0].kind === 'create-tracking-issue') {
+      expect(planned[0].notifications[0].body).toContain(
+        '警告（配信直後の公開 SHA 不一致）',
+      );
+    }
   });
 });

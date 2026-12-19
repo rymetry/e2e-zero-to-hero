@@ -273,7 +273,8 @@ jobs:
     needs: deploy
     if: >-
       needs.deploy.result == 'success' &&
-      needs.deploy.outputs.outcome == 'success' &&
+      (needs.deploy.outputs.outcome == 'success' ||
+       needs.deploy.outputs.outcome == 'success_live_unverified') &&
       inputs.mode != 'seed-baseline'
     runs-on: ubuntu-latest
     permissions:

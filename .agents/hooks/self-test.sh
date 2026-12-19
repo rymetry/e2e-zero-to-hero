@@ -257,6 +257,18 @@ expect 'pr-reminder emits guidance via command wrapper' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_claude 'command gh pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder skips command -v gh pr create' '0 ' \
   "$(out="$(run_pr_reminder_claude 'command -v gh pr create')"; echo "$? $out")"
+expect 'pr-reminder emits guidance after then keyword' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude 'if true; then gh pr create --fill; fi')"; echo "$? $out")"
+expect 'pr-reminder skips gh pr create --help after then keyword' '0 ' \
+  "$(out="$(run_pr_reminder_claude 'if true; then gh pr create --help; fi')"; echo "$? $out")"
+expect 'pr-reminder emits guidance after do keyword' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_codex 'for x in 1; do gh pr create --fill; done')"; echo "$? $out")"
+expect 'pr-reminder emits guidance after else keyword' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude 'if false; then echo x; else gh pr create --fill; fi')"; echo "$? $out")"
+expect 'pr-reminder emits guidance after negation prefix (!)' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_codex '! gh pr create --fill')"; echo "$? $out")"
+expect 'pr-reminder ignores quoted gh pr create after then keyword' '0 ' \
+  "$(out="$(run_pr_reminder_claude 'if true; then echo "gh pr create --fill"; fi')"; echo "$? $out")"
 expect 'pr-reminder emits guidance when -h is inside trailing shell comment' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_claude 'gh pr create --fill # note -h')"; echo "$? $out")"
 expect 'pr-reminder emits guidance when --help is inside trailing shell comment' "0 $reminder_expected" \

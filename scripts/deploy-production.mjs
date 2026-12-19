@@ -20,6 +20,7 @@ import {
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
   DEPLOY_WORKFLOW_PATHS,
+  decideNextCloudflarePage,
   deriveLiveDeploymentState,
   EXPECTED_WORKER_NAME,
   evaluateCloudflareRecovery,
@@ -34,9 +35,10 @@ import {
   PHASE_CF_DISPATCH_STARTED,
   PHASE_PRE_FENCE,
   parseCanonicalPrMemo,
-  parseCloudflareApiList,
+  parseCloudflareApiPage,
   parseDeploymentPayload,
   parseStrictIsoMs,
+  parseStructuredKeyValues,
   REQUIRED_CHECK_NAME,
   selectHighestEligibleCommit,
   validateRollbackTarget,
@@ -46,6 +48,50 @@ import {
 
 const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 const WRANGLER_BIN = '.gate/.github/wrangler/node_modules/.bin/wrangler';
+const CLOUDFLARE_MAX_PAGES = 100;
+const STATUS_DESCRIPTION_MAX_LENGTH = 140;
+const VALID_LIVE_PROBE_STATUSES = new Set(['match', 'mismatch', 'unknown']);
+
+/**
+ * GitHub Deployment Status の description に任意の liveProbeStatus（probe=...）を付与する。
+ * 基本 description 自体は 140 文字上限・形式を厳格に検証し、probe 付与分だけで 140 文字を超える場合のみ
+ * 警告を出して基本 description へフォールバックする（反映済み success 記録の喪失を防ぐ）。
+ * @param {{
+ *   cfDeployedAt: string,
+ *   cfVersionId: string,
+ *   cfDeploymentId: string,
+ *   liveProbeStatus?: 'match' | 'mismatch' | 'unknown' | null,
+ *   warn?: (...args: unknown[]) => void,
+ * }} input
+ * @returns {string}
+ */
+export function formatSuccessStatusDescriptionWithProbe({
+  cfDeployedAt,
+  cfVersionId,
+  cfDeploymentId,
+  liveProbeStatus = null,
+  warn = console.warn,
+}) {
+  const base = formatSuccessStatusDescription({
+    cfDeployedAt,
+    cfVersionId,
+    cfDeploymentId,
+  });
+  if (liveProbeStatus === null || liveProbeStatus === undefined) {
+    return base;
+  }
+  if (!VALID_LIVE_PROBE_STATUSES.has(liveProbeStatus)) {
+    throw new Error(`無効な liveProbeStatus です: ${String(liveProbeStatus)}`);
+  }
+  const text = `${base} probe=${liveProbeStatus}`;
+  if (text.length > STATUS_DESCRIPTION_MAX_LENGTH) {
+    warn(
+      `[deploy-status] probe=${liveProbeStatus} を付与すると ${STATUS_DESCRIPTION_MAX_LENGTH} 文字上限を超えるため (${text.length} 文字)、probe を省略して基本 description を記録します`,
+    );
+    return base;
+  }
+  return text;
+}
 
 /** @param {string} text */
 function sha256Hex(text) {
@@ -364,7 +410,12 @@ export function parseTargetDeploymentId(rawValue) {
  *   checkNoGateDiff?: (targetSha: string, cwd: string) => boolean,
  *   execWrangler?: (args: string[]) => void,
  *   fetchImpl?: typeof globalThis.fetch,
- *   fetchCloudflareState?: (cf: { accountId: string, apiToken: string, workerName: string }) => Promise<{ cfDeployments: any[], cfVersions: any[] }>,
+ *   fetchCloudflareState?: (cf: {
+ *     accountId: string,
+ *     apiToken: string,
+ *     workerName: string,
+ *     targetDeployRequestIds?: readonly string[],
+ *   }) => Promise<{ cfDeployments: any[], cfVersions: any[] }>,
  *   fetchLiveDependabotPrContext?: typeof defaultFetchLiveDependabotPrContext,
  *   writeOutputs?: (outputs: Record<string, string>) => void,
  *   appendSummary?: (lines: string[]) => void,
@@ -967,14 +1018,211 @@ export function createDeployProductionCli(overrides = {}) {
   }
 
   /**
-   * Cloudflare REST API から Worker Deployments と Versions を直接取得する（10 件上限の Wrangler 一覧に依存しない）。
-   * 想定外レスポンスを空配列へフォールバックせず parseCloudflareApiList で検証する。
-   * @param {{ accountId: string, apiToken: string, workerName: string }} cf
+   * Cloudflare REST API の一覧エンドポイントを全ページ取得する。
+   * ページ失敗・応答不正・カーソル循環・上限超過・件数不一致・空ページ継続は
+   * CLOUDFLARE_PAGINATION_INCOMPLETE でフェイルクローズする。
+   * @param {string} endpointUrl
+   * @param {'deployments' | 'items'} fieldName
+   * @param {Record<string, string>} headers
+   * @param {number} [maxPages]
+   */
+  async function fetchCloudflarePaginatedList(
+    endpointUrl,
+    fieldName,
+    headers,
+    maxPages = CLOUDFLARE_MAX_PAGES,
+  ) {
+    /** @type {any[]} */
+    const collected = [];
+    /** @type {Set<string>} */
+    const seenIds = new Set();
+    /** @type {Set<string>} */
+    const seenCursors = new Set();
+    let currentPage = 1;
+    /** @type {string | null} */
+    let currentCursor = null;
+    let usedCursor = false;
+
+    for (;;) {
+      let requestHref = endpointUrl;
+      if (currentCursor !== null || currentPage > 1) {
+        const requestUrl = new URL(endpointUrl);
+        if (currentCursor !== null) {
+          usedCursor = true;
+          requestUrl.searchParams.delete('page');
+          requestUrl.searchParams.set('cursor', currentCursor);
+        } else {
+          requestUrl.searchParams.delete('cursor');
+          requestUrl.searchParams.set('page', String(currentPage));
+        }
+        requestHref = requestUrl.toString();
+      }
+
+      const resp = await fetchImpl(requestHref, { headers });
+      if (!resp.ok) {
+        throw new Error(
+          `CLOUDFLARE_PAGINATION_INCOMPLETE: Cloudflare API ${fieldName} page=${currentPage} 取得失敗 (HTTP ${resp.status})`,
+        );
+      }
+
+      let json;
+      try {
+        json = await resp.json();
+      } catch (error) {
+        throw new Error(
+          `CLOUDFLARE_PAGINATION_INCOMPLETE: Cloudflare API ${fieldName} page=${currentPage} JSON 解析失敗 (${error instanceof Error ? error.message : String(error)})`,
+        );
+      }
+
+      let parsed;
+      try {
+        parsed = parseCloudflareApiPage(json, fieldName);
+      } catch (error) {
+        throw new Error(
+          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${error instanceof Error ? error.message : String(error)} (page=${currentPage})`,
+        );
+      }
+
+      for (const item of parsed.items) {
+        const rawId =
+          item && typeof item === 'object' && typeof item.id === 'string'
+            ? item.id.trim()
+            : '';
+        if (rawId.length > 0) {
+          if (seenIds.has(rawId)) continue;
+          seenIds.add(rawId);
+        }
+        collected.push(item);
+      }
+
+      const decision = decideNextCloudflarePage({
+        resultInfo: parsed.resultInfo,
+        currentPage,
+        fetchedCount: collected.length,
+        maxPages,
+        usedCursor,
+      });
+
+      if (decision.incompleteReason) {
+        throw new Error(
+          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} (${decision.incompleteReason}, page=${currentPage}, fetched=${collected.length})`,
+        );
+      }
+
+      if (!decision.hasMore) {
+        break;
+      }
+
+      if (parsed.items.length === 0) {
+        throw new Error(
+          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} page=${currentPage} returned 0 items while hasMore=true`,
+        );
+      }
+
+      if (typeof decision.nextCursor === 'string') {
+        if (seenCursors.has(decision.nextCursor)) {
+          throw new Error(
+            `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} cursor repeated (${decision.nextCursor})`,
+          );
+        }
+        seenCursors.add(decision.nextCursor);
+        currentCursor = decision.nextCursor;
+        currentPage = decision.nextPage ?? currentPage + 1;
+      } else if (typeof decision.nextPage === 'number') {
+        currentCursor = null;
+        currentPage = decision.nextPage;
+      } else {
+        throw new Error(
+          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} page=${currentPage} missing next page or cursor`,
+        );
+      }
+    }
+
+    return collected;
+  }
+
+  /**
+   * ページネーション一覧に現れなかった参照済み version_id を単体エンドポイントから直接照会する。
+   * allowNotFound=true の場合のみ HTTP 404 を記録してスキップし、それ以外の失敗・不正応答は
+   * CLOUDFLARE_PAGINATION_INCOMPLETE でフェイルクローズする。
+   * @param {string} base
+   * @param {string} versionId
+   * @param {Record<string, string>} headers
+   * @param {{ allowNotFound?: boolean }} [options]
+   */
+  async function fetchCloudflareVersionById(
+    base,
+    versionId,
+    headers,
+    { allowNotFound = false } = {},
+  ) {
+    const resp = await fetchImpl(
+      `${base}/versions/${encodeURIComponent(versionId)}`,
+      { headers },
+    );
+    if (!resp.ok) {
+      if (allowNotFound && resp.status === 404) {
+        log(
+          `[cf-versions] 参照 version_id=${versionId} は Cloudflare 上で HTTP 404 のためスキップします`,
+        );
+        return null;
+      }
+      throw new Error(
+        `CLOUDFLARE_PAGINATION_INCOMPLETE: Cloudflare API version 直接取得失敗 (versionId=${versionId}, HTTP ${resp.status})`,
+      );
+    }
+    let json;
+    try {
+      json = await resp.json();
+    } catch (error) {
+      throw new Error(
+        `CLOUDFLARE_PAGINATION_INCOMPLETE: Cloudflare API version JSON 解析失敗 (versionId=${versionId}, ${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+    if (
+      !json ||
+      typeof json !== 'object' ||
+      Array.isArray(json) ||
+      json.success !== true ||
+      !json.result ||
+      typeof json.result !== 'object' ||
+      Array.isArray(json.result)
+    ) {
+      throw new Error(
+        `CLOUDFLARE_PAGINATION_INCOMPLETE: Cloudflare API version 応答が不正です (versionId=${versionId})`,
+      );
+    }
+    const resolvedId =
+      typeof json.result.id === 'string' ? json.result.id.trim() : '';
+    if (resolvedId !== versionId) {
+      throw new Error(
+        `CLOUDFLARE_PAGINATION_INCOMPLETE: Cloudflare API version ID 不一致 (expected=${versionId}, actual=${resolvedId})`,
+      );
+    }
+    return {
+      id: resolvedId,
+      tag:
+        typeof json.result.annotations?.['workers/tag'] === 'string'
+          ? json.result.annotations['workers/tag']
+          : null,
+    };
+  }
+
+  /**
+   * Cloudflare REST API から Worker Deployments と Versions を全ページ取得する（10 件上限の Wrangler 一覧に依存しない）。
+   * ページ不完全・カーソル循環・対象要求の参照 version 欠損は CLOUDFLARE_PAGINATION_INCOMPLETE でフェイルクローズする。
+   * @param {{
+   *   accountId: string,
+   *   apiToken: string,
+   *   workerName: string,
+   *   targetDeployRequestIds?: readonly string[],
+   * }} cf
    */
   async function defaultFetchCloudflareState({
     accountId,
     apiToken,
     workerName,
+    targetDeployRequestIds,
   }) {
     const headers = {
       Authorization: `Bearer ${apiToken}`,
@@ -982,23 +1230,17 @@ export function createDeployProductionCli(overrides = {}) {
     };
     const base = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}`;
 
-    const [depResp, verResp] = await Promise.all([
-      fetchImpl(`${base}/deployments`, { headers }),
-      fetchImpl(`${base}/versions?deployable=true`, { headers }),
+    const [rawDeps, rawVers] = await Promise.all([
+      fetchCloudflarePaginatedList(
+        `${base}/deployments`,
+        'deployments',
+        headers,
+      ),
+      fetchCloudflarePaginatedList(`${base}/versions`, 'items', headers),
     ]);
-    if (!depResp.ok || !verResp.ok) {
-      throw new Error(
-        `Cloudflare API 取得失敗 (deployments=${depResp.status}, versions=${verResp.status})`,
-      );
-    }
-    const depJson = await depResp.json();
-    const verJson = await verResp.json();
-
-    const rawDeps = parseCloudflareApiList(depJson, 'deployments');
-    const rawVers = parseCloudflareApiList(verJson, 'items');
 
     const cfDeployments = rawDeps.map((d) => ({
-      id: String(d.id ?? ''),
+      id: String(d.id ?? '').trim(),
       createdOn: typeof d.created_on === 'string' ? d.created_on : null,
       message:
         typeof d.annotations?.['workers/message'] === 'string'
@@ -1013,12 +1255,66 @@ export function createDeployProductionCli(overrides = {}) {
     }));
 
     const cfVersions = rawVers.map((v) => ({
-      id: String(v.id ?? ''),
+      id: String(v.id ?? '').trim(),
       tag:
         typeof v.annotations?.['workers/tag'] === 'string'
           ? v.annotations['workers/tag']
           : null,
     }));
+
+    const hasExplicitTargetFilter = targetDeployRequestIds != null;
+    /** @type {Set<string> | null} */
+    const targetRequestIdSet = hasExplicitTargetFilter
+      ? new Set(
+          targetDeployRequestIds
+            .map((id) => (typeof id === 'string' ? id.trim() : ''))
+            .filter(Boolean),
+        )
+      : null;
+
+    const versionById = new Map(cfVersions.map((v) => [v.id, v]));
+    /** @type {Set<string>} */
+    const missingVersionIds = new Set();
+    if (!hasExplicitTargetFilter || targetRequestIdSet.size > 0) {
+      for (const dep of cfDeployments) {
+        const parsedMsg = parseStructuredKeyValues(dep.message);
+        const depRequestId =
+          parsedMsg.ok && typeof parsedMsg.fields.deployRequestId === 'string'
+            ? parsedMsg.fields.deployRequestId
+            : '';
+        if (depRequestId.length === 0) continue;
+        if (
+          targetRequestIdSet !== null &&
+          !targetRequestIdSet.has(depRequestId)
+        ) {
+          continue;
+        }
+        if (!Array.isArray(dep.versions)) continue;
+        for (const entry of dep.versions) {
+          const vid =
+            typeof entry.versionId === 'string' ? entry.versionId.trim() : '';
+          if (vid.length > 0 && !versionById.has(vid)) {
+            missingVersionIds.add(vid);
+          }
+        }
+      }
+    }
+
+    if (missingVersionIds.size > 0) {
+      const allowNotFound = !hasExplicitTargetFilter;
+      const resolvedMissing = await Promise.all(
+        [...missingVersionIds].map((versionId) =>
+          fetchCloudflareVersionById(base, versionId, headers, {
+            allowNotFound,
+          }),
+        ),
+      );
+      for (const ver of resolvedMissing) {
+        if (ver === null) continue;
+        versionById.set(ver.id, ver);
+        cfVersions.push(ver);
+      }
+    }
 
     return { cfDeployments, cfVersions };
   }
@@ -1413,7 +1709,8 @@ export function createDeployProductionCli(overrides = {}) {
         deployMode,
         deployRequestId,
         targetSha,
-        baseDeployedSha: baseDeployedSha || liveState.lastDeployed.sha,
+        baseDeployedSha: liveState.lastDeployed.sha,
+        candidateBaseDeployedSha: baseDeployedSha || liveState.lastDeployed.sha,
         prNumber: Number.isInteger(prNumber) && prNumber > 0 ? prNumber : null,
         preReleaseDecision,
         notifyPostDeploy: true,
@@ -1498,6 +1795,7 @@ export function createDeployProductionCli(overrides = {}) {
       accountId,
       apiToken,
       workerName: EXPECTED_WORKER_NAME,
+      targetDeployRequestIds: [deployRequestId],
     });
     const recovery = evaluateCloudflareRecovery({
       deployment: {
@@ -1592,6 +1890,7 @@ export function createDeployProductionCli(overrides = {}) {
       accountId,
       apiToken,
       workerName: EXPECTED_WORKER_NAME,
+      targetDeployRequestIds: [],
     });
     const rollbackTargetCheck = validateRollbackTarget({
       liveState,
@@ -1677,6 +1976,7 @@ export function createDeployProductionCli(overrides = {}) {
       accountId,
       apiToken,
       workerName: EXPECTED_WORKER_NAME,
+      targetDeployRequestIds: [deployRequestId],
     });
     const recovery = evaluateCloudflareRecovery({
       deployment: {
@@ -1703,22 +2003,34 @@ export function createDeployProductionCli(overrides = {}) {
       );
     }
 
-    ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-      state: 'success',
-      auto_inactive: false,
-      description: formatSuccessStatusDescription({
-        cfDeployedAt: recovery.cfDeployedAt,
-        cfVersionId: recovery.cfVersionId,
-        cfDeploymentId: recovery.cfDeploymentId,
-      }),
-    });
-
     const liveSha = siteUrl ? await probePublicBuildSha(siteUrl) : null;
     const liveShaMatchesTarget =
       liveSha === null ? 'unknown' : liveSha === targetSha ? 'true' : 'false';
+    /** @type {'match' | 'mismatch' | 'unknown' | null} */
+    const liveProbeStatus = !siteUrl
+      ? null
+      : liveShaMatchesTarget === 'true'
+        ? 'match'
+        : liveShaMatchesTarget === 'false'
+          ? 'mismatch'
+          : 'unknown';
+    const isLiveUnverified =
+      Boolean(siteUrl) && liveShaMatchesTarget !== 'true';
+
+    ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
+      state: 'success',
+      auto_inactive: false,
+      description: formatSuccessStatusDescriptionWithProbe({
+        cfDeployedAt: recovery.cfDeployedAt,
+        cfVersionId: recovery.cfVersionId,
+        cfDeploymentId: recovery.cfDeploymentId,
+        liveProbeStatus,
+        warn: errorLog,
+      }),
+    });
 
     writeGithubOutputs({
-      outcome: 'success',
+      outcome: isLiveUnverified ? 'success_live_unverified' : 'success',
       github_deployment_id: String(depId),
       cf_version_id: recovery.cfVersionId,
       cf_deployment_id: recovery.cfDeploymentId,
@@ -1728,7 +2040,9 @@ export function createDeployProductionCli(overrides = {}) {
     });
 
     const summaryLines = [
-      `### Production Rollback 完了 (Deployment #${depId})`,
+      isLiveUnverified
+        ? `### Production Rollback: Cloudflare 反映済み（公開 SHA 未確認・要確認） (Deployment #${depId})`
+        : `### Production Rollback 完了 (Deployment #${depId})`,
       `- 切り戻し元 SHA: \`${fromSha}\``,
       `- 切り戻し先 SHA: \`${targetSha}\``,
       `- 復帰先 Cloudflare Version ID: \`${rollbackVersionId}\``,
@@ -1829,6 +2143,19 @@ export function createDeployProductionCli(overrides = {}) {
       return;
     }
 
+    const targetDeployRequestIds = [
+      ...new Set(
+        liveState.unresolved
+          .filter((dep) => dep.payload?.deployMode !== 'rollback')
+          .map((dep) =>
+            typeof dep.payload?.deployRequestId === 'string'
+              ? dep.payload.deployRequestId.trim()
+              : '',
+          )
+          .filter(Boolean),
+      ),
+    ];
+
     let cfDeployments = [];
     let cfVersions = [];
     let cfApiError = false;
@@ -1837,6 +2164,7 @@ export function createDeployProductionCli(overrides = {}) {
         accountId,
         apiToken,
         workerName: EXPECTED_WORKER_NAME,
+        targetDeployRequestIds,
       });
       cfDeployments = cf.cfDeployments;
       cfVersions = cf.cfVersions;

@@ -18,6 +18,9 @@
 | Dependabot 自動マージ | `.github/workflows/dependabot-auto-merge.yml` | 公開保留中も通常 npm patch/minor（`0.x`・ルート開発用 `wrangler` 含む）と許可済み非 major Actions（案 2a）を自動承認・自動マージ |
 | 共通スキル同期 | `.github/workflows/dependabot-skill-sync.yml` | `@mizchi/mutator` と `e2e`（`LICENSE`・`NOTICE` 含む）の同梱スキルを権限分離して `.agents/skills/` へ同期 |
 
+ローカル hook（`.agents/hooks/pre-tool-use-pr-reminder.sh`）の検知対象は、単一または連結コマンド、`env` / `command` ラッパー、引用符・ヒアドキュメント・コメント、および単純な `then` / `do` / `else` / `!` 接頭に限定しています。
+複雑なシェル制御構文、`eval`、シェル関数、エイリアス経由の実行は意図的に対象外とし、PR 作成後の検証・案内は GitHub Actions の `pr-verification.yml` で網羅します。
+
 ## 2. 公開状態（固定の保留管理 Issue）と停止確認
 
 公開状態の正本は、Repository Variable `RELEASE_HOLD_ISSUE_NUMBER` で指定する本リポジトリの固定 Issue（ラベル `release-hold`、タイトルに `Closes # で参照禁止` を明記）です。
@@ -51,11 +54,11 @@
 - **自動マージ対象**: 公開保留中・公開可能時とも、通常 npm patch/minor（`0.x` minor・ルート開発用 `wrangler` 含む、cooldown なし）と許可済み非 major Actions（案 2a: 7 日 cooldown・許可 Action・40 桁 SHA 固定・GitHub Tags API 実コミット照合・バージョン更新のみの差分）を自動承認・自動マージします。`pnpm-lock.yaml` は標準 `YAML.safe_load` で直接解決版と peer 依存を区別します（PR #39 回帰対策）。
 - **手動確認対象**: `major`、`e2e`、`@e2e-dev/*`、`@mizchi/mutator`、隔離した配信用 `.github/wrangler/`（7 日 cooldown）、およびこれらを 1 件でも含むグループ更新。`e2e` と `@mizchi/mutator` は同期差分がない場合も手動確認を維持します。
 - **共通スキル同期**: 単一マニフェスト（`scripts/lib/skill-sync-manifest.json`）で `@mizchi/mutator` と `e2e` を `.agents/skills/` へ同期し、`.claude/skills/` は相対シンボリックリンクで管理します。ローカルでも `bash .github/scripts/sync-skills.sh` / `--check` を利用できます。
-- **独立緊急停止**: Repository Variable `DEPENDABOT_AUTO_MERGE_PAUSED=true` により Dependabot 自動マージのみを停止できます（通常 CI とスキル同期は継続）。停止完了まで次の順序で実施します。
-  1. **新規実行の抑止**: Repository Variable `DEPENDABOT_AUTO_MERGE_PAUSED=true` を設定したうえで、必ず `gh workflow disable dependabot-auto-merge.yml` でワークフローを無効化します（`GITHUB_TOKEN` は `/actions/variables` への参照で HTTP 403 になるため、実行中ジョブがライブで停止を検知できるのは `GET /actions/workflows/dependabot-auto-merge.yml` の `state !== 'active'` です）。
-  2. **実行中・待機中 run の 0 件確認**: `dependabot-auto-merge.yml` に `in_progress`・`queued`・`pending`・`waiting`・`requested` の run が 0 件であることを Actions API で確認します。
-  3. **既存の自動マージ予約の全件解除**: すべての open な Dependabot PR の自動マージ予約を解除します。ワークフロー無効化前であれば `dependabot-auto-merge.yml` の `workflow_dispatch`（`mode: emergency-stop`）を実行します。ワークフロー無効化済みの場合は、ローカルから `GH_REPO=rymetry/e2e-zero-to-hero DEPENDABOT_MODE=emergency-stop node scripts/dependabot-auto-merge.mjs` または各 PR への `gh pr merge --disable-auto` で解除します。
-  4. **読み戻し確認**: `gh api` で open な Dependabot PR の自動マージ予約が 0 件であること、かつ `dependabot-auto-merge.yml` の実行中・待機中 run が 0 件であることを読み戻して確認し、停止完了とします。
+- **独立緊急停止**: Repository Variable `DEPENDABOT_AUTO_MERGE_PAUSED=true` とワークフロー無効化により Dependabot 自動マージのみを停止できます（通常 CI とスキル同期は継続）。`emergency-stop` モードと手動確認はいずれも次の順序で停止完了（`STOP_CONFIRMED`）を判定します。
+  1. **新規実行の抑止とライブ確認**: Repository Variable `DEPENDABOT_AUTO_MERGE_PAUSED=true` を設定したうえで、必ず `gh workflow disable dependabot-auto-merge.yml` を実行し、`GET /actions/workflows/dependabot-auto-merge.yml` で `state !== 'active'` をライブ確認します（`GITHUB_TOKEN` は `/actions/variables` の参照が HTTP 403 になるため、ワークフローが `active` のままでは `STOP_CONFIRMED` にしません）。
+  2. **スイープ前の実行中・待機中 run の 0 件確認**: `dependabot-auto-merge.yml` に `in_progress`・`queued`・`pending`・`waiting`・`requested` の 5 ステータスの run が 0 件であることを Actions API で確認します。
+  3. **既存の自動マージ予約の全件解除**: すべての open な Dependabot PR の自動マージ予約を解除します。ワークフロー無効化後にローカルから `GH_REPO=rymetry/e2e-zero-to-hero DEPENDABOT_MODE=emergency-stop node scripts/dependabot-auto-merge.mjs` を実行すると、手順 1 から 4 を一括検証します（ワークフロー無効化前に `workflow_dispatch` の `mode: emergency-stop` を実行した場合は、既存予約のベストエフォート解除のみ行い `STOP_PENDING` で終了するため、ワークフロー無効化後にローカルで再実行して `STOP_CONFIRMED` を確定します）。個別に解除する場合は各 PR へ `gh pr merge --disable-auto` を実行します。
+  4. **最終読み戻し確認**: 必ず「実行中・待機中 run（5 ステータス）が 0 件 -> open な Dependabot PR の自動マージ予約が 0 件 -> `dependabot-auto-merge.yml` が引き続き `state !== 'active'`」の順で読み戻し、すべて成立した場合のみ停止完了（`STOP_CONFIRMED`）とします。
 - **60 日無更新時の注意**: 公開リポジトリでは 60 日間コミットがないと GitHub が `schedule` ワークフロー（`deploy-production.yml`・`post-deploy-reminder.yml`）を自動停止します。長期無更新後は Actions 画面または `gh workflow enable` で再有効化してください。
 
 ## 6. 本番移行手順（別途承認後に実施）

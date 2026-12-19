@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# gh pr create 実行前に差分検証メモの記入を案内する軽量 hook（非ブロック、常に exit 0）。
+# 対象構文: 単一・連結コマンド、env/command ラッパー、引用符・ヒアドキュメント・コメント、単純な then/do/else/! 前置。
+# 対象外: elif/case/eval/シェル関数・エイリアスなどの複雑な制御構文（GitHub Actions の pr-verification.yml で担保）。
 set -uo pipefail
 
 IFS= read -r -d '' input || true
@@ -155,6 +158,7 @@ matched="$(jq -r '
       elif . == "start" then
         if ($w | is_gh_cmd) then "gh"
         elif ($w | is_env_assign) then "start"
+        elif ($w == "then" or $w == "do" or $w == "else" or $w == "!") then "start"
         elif $w == "command" then "cmd_wrapper"
         elif ($w | is_env_cmd) then "env_wrapper"
         else "reject"

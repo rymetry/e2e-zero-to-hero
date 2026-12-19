@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createDeployProductionCli,
+  formatSuccessStatusDescriptionWithProbe,
   parseTargetDeploymentId,
   verifyBundleManifest,
 } from './deploy-production.mjs';
@@ -1277,10 +1278,16 @@ describe('Finding 6: cmdRollback pair verification, CF version check, and post-r
   });
 
   it('emits live_sha mismatch warning when post-rollback /build-info.json differs from targetSha, and clean match when equal', async () => {
-    const runRollbackWithLiveSha = async (publicSha: string | null) => {
+    const runRollbackWithLiveSha = async (
+      publicSha: string | null,
+      siteUrl = 'https://example.test/',
+    ) => {
       const outputs: Record<string, string> = {};
       const summary: string[] = [];
       const wranglerCalls: string[][] = [];
+      const sent: Array<{ method: string; path: string; payload: unknown }> =
+        [];
+      const eventOrder: string[] = [];
       let cfCalls = 0;
 
       const cli = createDeployProductionCli({
@@ -1296,10 +1303,17 @@ describe('Finding 6: cmdRollback pair verification, CF version check, and post-r
           GITHUB_RUN_ID: '850',
           GITHUB_RUN_ATTEMPT: '1',
           SELF_JOB_NAME: 'rollback',
-          SITE_URL: 'https://example.test/',
+          SITE_URL: siteUrl,
         },
         ghJson: makeRollbackBaseGhJson(),
-        ghSend: (_m, path) => {
+        ghSend: (method, path, payload) => {
+          sent.push({ method, path, payload });
+          if (
+            path === `repos/${REPO}/deployments/600/statuses` &&
+            (payload as { state?: string }).state === 'success'
+          ) {
+            eventOrder.push('post-success-status');
+          }
           if (path === `repos/${REPO}/deployments`) {
             return { id: 600, sha: SHA_PREV };
           }
@@ -1335,6 +1349,7 @@ describe('Finding 6: cmdRollback pair verification, CF version check, and post-r
           };
         },
         fetchImpl: async () => {
+          eventOrder.push('probe-public-build-info');
           if (publicSha === null) {
             throw new Error('network error');
           }
@@ -1346,26 +1361,88 @@ describe('Finding 6: cmdRollback pair verification, CF version check, and post-r
       });
 
       await cli.cmdRollback();
-      return { outputs, summary: summary.join('\n'), wranglerCalls };
+      const successStatus = sent.find(
+        (s) =>
+          s.path === `repos/${REPO}/deployments/600/statuses` &&
+          (s.payload as { state?: string }).state === 'success',
+      )?.payload as { state: string; description: string } | undefined;
+      return {
+        outputs,
+        summary: summary.join('\n'),
+        wranglerCalls,
+        successStatus,
+        eventOrder,
+      };
     };
 
     const mismatch = await runRollbackWithLiveSha(SHA_LIVE);
     expect(mismatch.wranglerCalls).toHaveLength(1);
-    expect(mismatch.outputs.outcome).toBe('success');
+    expect(mismatch.eventOrder).toEqual([
+      'probe-public-build-info',
+      'post-success-status',
+    ]);
+    expect(mismatch.successStatus?.state).toBe('success');
+    expect(mismatch.successStatus?.description).toBe(
+      `v1 at=2026-12-19T03:05:00Z ver=${CF_VER_PREV} dep=cfdep-rb-600 probe=mismatch`,
+    );
+    expect(
+      mismatch.successStatus?.description.length ?? 999,
+    ).toBeLessThanOrEqual(140);
+    expect(mismatch.outputs.outcome).toBe('success_live_unverified');
     expect(mismatch.outputs.live_sha).toBe(SHA_LIVE);
     expect(mismatch.outputs.live_sha_matches_target).toBe('false');
+    expect(mismatch.summary).toContain(
+      '### Production Rollback: Cloudflare 反映済み（公開 SHA 未確認・要確認）',
+    );
+    expect(mismatch.summary).not.toContain('### Production Rollback 完了');
     expect(mismatch.summary).toContain('警告');
     expect(mismatch.summary).toContain(SHA_LIVE);
+    expect(mismatch.summary).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
 
     const matched = await runRollbackWithLiveSha(SHA_PREV);
+    expect(matched.eventOrder).toEqual([
+      'probe-public-build-info',
+      'post-success-status',
+    ]);
+    expect(matched.successStatus?.state).toBe('success');
+    expect(matched.successStatus?.description).toBe(
+      `v1 at=2026-12-19T03:05:00Z ver=${CF_VER_PREV} dep=cfdep-rb-600 probe=match`,
+    );
+    expect(matched.outputs.outcome).toBe('success');
     expect(matched.outputs.live_sha).toBe(SHA_PREV);
     expect(matched.outputs.live_sha_matches_target).toBe('true');
+    expect(matched.summary).toContain(
+      '### Production Rollback 完了 (Deployment #600)',
+    );
     expect(matched.summary).not.toContain('警告');
 
     const probeFailed = await runRollbackWithLiveSha(null);
-    expect(probeFailed.outputs.outcome).toBe('success');
+    expect(probeFailed.eventOrder).toEqual([
+      'probe-public-build-info',
+      'post-success-status',
+    ]);
+    expect(probeFailed.successStatus?.state).toBe('success');
+    expect(probeFailed.successStatus?.description).toBe(
+      `v1 at=2026-12-19T03:05:00Z ver=${CF_VER_PREV} dep=cfdep-rb-600 probe=unknown`,
+    );
+    expect(probeFailed.outputs.outcome).toBe('success_live_unverified');
     expect(probeFailed.outputs.live_sha).toBe('');
     expect(probeFailed.outputs.live_sha_matches_target).toBe('unknown');
+    expect(probeFailed.summary).toContain(
+      '### Production Rollback: Cloudflare 反映済み（公開 SHA 未確認・要確認）',
+    );
+    expect(probeFailed.summary).not.toContain('### Production Rollback 完了');
+
+    const noSiteUrl = await runRollbackWithLiveSha(SHA_LIVE, '');
+    expect(noSiteUrl.eventOrder).toEqual(['post-success-status']);
+    expect(noSiteUrl.successStatus?.state).toBe('success');
+    expect(noSiteUrl.successStatus?.description).toBe(
+      `v1 at=2026-12-19T03:05:00Z ver=${CF_VER_PREV} dep=cfdep-rb-600`,
+    );
+    expect(noSiteUrl.outputs.outcome).toBe('success');
+    expect(noSiteUrl.summary).toContain(
+      '### Production Rollback 完了 (Deployment #600)',
+    );
   });
 });
 
@@ -3131,5 +3208,1856 @@ describe('corrupt SUCCESS deployment record handling in cmdReconcile and cmdRead
       expect(text).toContain(`GitHub 記録の最新稼働 SHA: \`${SHA_LIVE}\``);
       expect(text).not.toContain('不正な SUCCESS レコード');
     }
+  });
+});
+
+describe('Re-review P1-2: Cloudflare pagination & completeness guarantee', () => {
+  it('reproduces reviewer scenario: fetches page 2 of /deployments (11 items, total_pages=2), detects CONFLICT_MULTIPLE_MATCHES, writes zero statuses, and throws', async () => {
+    const requestId = 'fwd-1100-1-333333333333';
+    const sent: Array<{ method: string; path: string; payload: unknown }> = [];
+    const outputs: Record<string, string> = {};
+    const summary: string[] = [];
+    const requestedUrls: string[] = [];
+
+    const unrelatedPage1 = Array.from({ length: 9 }, (_, idx) => ({
+      id: `cfdep-unrelated-${idx + 1}`,
+      created_on: `2026-12-19T01:0${idx}:00Z`,
+      annotations: {
+        'workers/message': `deployRequestId=fwd-other-${idx + 1} mode=forward targetSha=${SHA_OTHER}`,
+      },
+      versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+    }));
+
+    const cli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        GITHUB_RUN_ID: '1100',
+      },
+      ghJson: (args) => {
+        if (args[1] === 'graphql') {
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({
+              databaseId: 1101,
+              sha: SHA_NEW,
+              deployRequestId: requestId,
+              latestState: 'IN_PROGRESS',
+              latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+              claimedAt: '2026-12-19T02:00:00Z',
+              sourceRunId: 1100,
+            }),
+          ]);
+        }
+        const url = args[1] ?? '';
+        if (
+          url === `repos/${REPO}/deployments/1101/statuses?per_page=100&page=1`
+        ) {
+          return [
+            {
+              state: 'in_progress',
+              description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+            },
+          ];
+        }
+        if (url === `repos/${REPO}/actions/runs/1100`) {
+          return { status: 'completed' };
+        }
+        throw new Error(`Unexpected ghJson: ${url}`);
+      },
+      ghSend: (method, path, payload) => {
+        sent.push({ method, path, payload });
+        return {};
+      },
+      fetchImpl: async (url) => {
+        const href = String(url);
+        requestedUrls.push(href);
+        const parsedUrl = new URL(href);
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          const page = parsedUrl.searchParams.get('page');
+          if (page === null || page === '1') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-match-page1',
+                    created_on: '2026-12-19T02:02:00Z',
+                    annotations: {
+                      'workers/message': `deployRequestId=${requestId} mode=forward targetSha=${SHA_NEW}`,
+                    },
+                    versions: [{ version_id: CF_VER_NEW, percentage: 100 }],
+                  },
+                  ...unrelatedPage1,
+                ],
+              },
+              result_info: {
+                page: 1,
+                per_page: 10,
+                total_pages: 2,
+                total_count: 11,
+              },
+            });
+          }
+          if (page === '2') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-match-page2',
+                    created_on: '2026-12-19T02:01:00Z',
+                    annotations: {
+                      'workers/message': `deployRequestId=${requestId} mode=forward targetSha=${SHA_NEW}`,
+                    },
+                    versions: [{ version_id: CF_VER_NEW, percentage: 100 }],
+                  },
+                ],
+              },
+              result_info: {
+                page: 2,
+                per_page: 10,
+                total_pages: 2,
+                total_count: 11,
+              },
+            });
+          }
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              items: [
+                { id: CF_VER_NEW, annotations: { 'workers/tag': requestId } },
+                { id: CF_VER_LIVE, annotations: { 'workers/tag': 'fwd-live' } },
+              ],
+            },
+            result_info: {
+              page: 1,
+              per_page: 10,
+              total_pages: 1,
+              total_count: 2,
+            },
+          });
+        }
+        throw new Error(`Unexpected fetch URL: ${href}`);
+      },
+      writeOutputs: (out) => Object.assign(outputs, out),
+      appendSummary: (lines) => summary.push(...lines),
+    });
+
+    await expect(cli.cmdReconcile()).rejects.toThrow(/1 件残っている/);
+    expect(requestedUrls.some((u) => u.includes('/deployments?page=2'))).toBe(
+      true,
+    );
+    expect(sent).toEqual([]);
+    expect(outputs.outcome).toBe('indeterminate');
+    expect(summary.join('\n')).toContain('CONFLICT_MULTIPLE_MATCHES');
+    expect(summary.join('\n')).toContain('MULTIPLE_CF_MATCHES');
+  });
+
+  it('fails closed in cmdReconcile on subsequent page HTTP 500 or success=false and blocks both backfill and manual override', async () => {
+    const failureModes: Array<'http-500' | 'success-false'> = [
+      'http-500',
+      'success-false',
+    ];
+    expect(failureModes.length).toBe(2);
+
+    for (const failMode of failureModes) {
+      const requestId = `fwd-1102-${failMode}-333333333333`;
+      const sent: Array<{ method: string; path: string; payload: unknown }> =
+        [];
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const errors: string[] = [];
+
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+          CLOUDFLARE_API_TOKEN: 'tok-1',
+          GITHUB_RUN_ID: '1102',
+          CONFIRM_NOT_DEPLOYED_ON_CLOUDFLARE: 'true',
+          TARGET_DEPLOYMENT_ID: '1102',
+          DEPLOY_REASON: 'Attempt override during page 2 error',
+        },
+        ghJson: (args) => {
+          if (args[1] === 'graphql') {
+            return makeDeploymentsGraphqlResponse([
+              makeGraphqlDeploymentNode({
+                databaseId: 1102,
+                sha: SHA_NEW,
+                deployRequestId: requestId,
+                latestState: 'IN_PROGRESS',
+                latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+                claimedAt: '2026-12-19T02:00:00Z',
+                sourceRunId: 1102,
+              }),
+            ]);
+          }
+          const url = args[1] ?? '';
+          if (
+            url ===
+            `repos/${REPO}/deployments/1102/statuses?per_page=100&page=1`
+          ) {
+            return [
+              {
+                state: 'in_progress',
+                description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+              },
+            ];
+          }
+          if (url === `repos/${REPO}/actions/runs/1102`) {
+            return { status: 'completed' };
+          }
+          throw new Error(`Unexpected ghJson: ${url}`);
+        },
+        ghSend: (method, path, payload) => {
+          sent.push({ method, path, payload });
+          return {};
+        },
+        fetchImpl: async (url) => {
+          const parsedUrl = new URL(String(url));
+          if (parsedUrl.pathname.endsWith('/deployments')) {
+            const page = parsedUrl.searchParams.get('page');
+            if (page === null || page === '1') {
+              return makeJsonResponse({
+                success: true,
+                result: {
+                  deployments: [
+                    {
+                      id: 'cfdep-page1-match',
+                      created_on: '2026-12-19T02:01:00Z',
+                      annotations: {
+                        'workers/message': `deployRequestId=${requestId} mode=forward targetSha=${SHA_NEW}`,
+                      },
+                      versions: [{ version_id: CF_VER_NEW, percentage: 100 }],
+                    },
+                  ],
+                },
+                result_info: {
+                  page: 1,
+                  per_page: 10,
+                  total_pages: 2,
+                  total_count: 11,
+                },
+              });
+            }
+            if (failMode === 'http-500') {
+              return makeJsonResponse({ success: false, errors: [] }, 500);
+            }
+            return makeJsonResponse({
+              success: false,
+              result: null,
+              errors: [{ message: 'transient error' }],
+            });
+          }
+          if (parsedUrl.pathname.endsWith('/versions')) {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                items: [
+                  { id: CF_VER_NEW, annotations: { 'workers/tag': requestId } },
+                ],
+              },
+            });
+          }
+          throw new Error(`Unexpected fetch URL: ${String(url)}`);
+        },
+        writeOutputs: (out) => Object.assign(outputs, out),
+        appendSummary: (lines) => summary.push(...lines),
+        errorLog: (msg) => errors.push(String(msg)),
+      });
+
+      await expect(cli.cmdReconcile(), failMode).rejects.toThrow(
+        /1 件残っている/,
+      );
+      expect(sent, failMode).toEqual([]);
+      expect(outputs.outcome, failMode).toBe('indeterminate');
+      expect(summary.join('\n'), failMode).toContain('CF_API_ERROR');
+      expect(errors.join('\n'), failMode).toContain(
+        'CLOUDFLARE_PAGINATION_INCOMPLETE',
+      );
+    }
+  });
+
+  it('resolves referenced version_id missing from page 1 of /versions via page 2 pagination and direct /versions/{versionId} lookup, and fails closed on direct lookup error', async () => {
+    const requestIdPage2 = 'fwd-1103-1-333333333333';
+    const requestIdDirect = 'fwd-1104-1-333333333333';
+    const verOnPage2 = 'ver-page2-999';
+    const verDirectOnly = 'ver-archived-888';
+    const requestedUrls: string[] = [];
+
+    // 1) Resolved via page 2 of /versions (without deployable=true)
+    const page2Cli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const href = String(url);
+        requestedUrls.push(href);
+        const parsedUrl = new URL(href);
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: 'cfdep-ver-page2',
+                  created_on: '2026-12-19T02:01:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=${requestIdPage2} mode=forward targetSha=${SHA_NEW}`,
+                  },
+                  versions: [{ version_id: verOnPage2, percentage: 100 }],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          const page = parsedUrl.searchParams.get('page');
+          if (page === null || page === '1') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                items: [
+                  { id: CF_VER_LIVE, annotations: { 'workers/tag': 'old' } },
+                ],
+              },
+              result_info: {
+                page: 1,
+                per_page: 1,
+                total_pages: 2,
+                total_count: 2,
+              },
+            });
+          }
+          if (page === '2') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                items: [
+                  {
+                    id: verOnPage2,
+                    annotations: { 'workers/tag': requestIdPage2 },
+                  },
+                ],
+              },
+              result_info: {
+                page: 2,
+                per_page: 1,
+                total_pages: 2,
+                total_count: 2,
+              },
+            });
+          }
+        }
+        throw new Error(`Unexpected fetch URL: ${href}`);
+      },
+    });
+
+    const page2State = await page2Cli.fetchCloudflareState({
+      accountId: 'acc-1',
+      apiToken: 'tok-1',
+      workerName: 'e2e-zero-to-hero',
+    });
+    const versionUrls = requestedUrls.filter((u) =>
+      new URL(u).pathname.endsWith('/versions'),
+    );
+    expect(versionUrls.length).toBe(2);
+    expect(
+      versionUrls.every((u) => !new URL(u).searchParams.has('deployable')),
+    ).toBe(true);
+    expect(
+      versionUrls.some((u) => new URL(u).searchParams.get('page') === '2'),
+    ).toBe(true);
+    expect(page2State.cfVersions).toEqual([
+      { id: CF_VER_LIVE, tag: 'old' },
+      { id: verOnPage2, tag: requestIdPage2 },
+    ]);
+
+    // 2) Missing from /versions entirely -> resolved via direct GET /versions/{versionId}
+    const directUrls: string[] = [];
+    const directSent: Array<{ path: string; payload: unknown }> = [];
+    const directOutputs: Record<string, string> = {};
+
+    const directCli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        GITHUB_RUN_ID: '1104',
+      },
+      ghJson: (args) => {
+        if (args[1] === 'graphql') {
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({
+              databaseId: 1104,
+              sha: SHA_NEW,
+              deployRequestId: requestIdDirect,
+              latestState: 'IN_PROGRESS',
+              latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+              claimedAt: '2026-12-19T02:00:00Z',
+              sourceRunId: 1104,
+            }),
+          ]);
+        }
+        const url = args[1] ?? '';
+        if (
+          url === `repos/${REPO}/deployments/1104/statuses?per_page=100&page=1`
+        ) {
+          return [
+            {
+              state: 'in_progress',
+              description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+            },
+          ];
+        }
+        if (url === `repos/${REPO}/actions/runs/1104`) {
+          return { status: 'completed' };
+        }
+        throw new Error(`Unexpected ghJson: ${url}`);
+      },
+      ghSend: (_m, path, payload) => {
+        directSent.push({ path, payload });
+        return {};
+      },
+      fetchImpl: async (url) => {
+        const href = String(url);
+        directUrls.push(href);
+        const parsedUrl = new URL(href);
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: 'cfdep-direct-ver',
+                  created_on: '2026-12-19T02:01:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=${requestIdDirect} mode=forward targetSha=${SHA_NEW}`,
+                  },
+                  versions: [{ version_id: verDirectOnly, percentage: 100 }],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              items: [
+                { id: CF_VER_LIVE, annotations: { 'workers/tag': 'fwd-live' } },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith(`/versions/${verDirectOnly}`)) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              id: verDirectOnly,
+              annotations: { 'workers/tag': requestIdDirect },
+            },
+          });
+        }
+        throw new Error(`Unexpected fetch URL: ${href}`);
+      },
+      writeOutputs: (out) => Object.assign(directOutputs, out),
+      appendSummary: () => {},
+    });
+
+    await directCli.cmdReconcile();
+    expect(
+      directUrls.some((u) => u.endsWith(`/versions/${verDirectOnly}`)),
+    ).toBe(true);
+    expect(directOutputs.outcome).toBe('success');
+    expect(directSent).toEqual([
+      {
+        path: `repos/${REPO}/deployments/1104/statuses`,
+        payload: {
+          state: 'success',
+          auto_inactive: false,
+          description: formatSuccessStatusDescription({
+            cfDeployedAt: '2026-12-19T02:01:00Z',
+            cfVersionId: verDirectOnly,
+            cfDeploymentId: 'cfdep-direct-ver',
+          }),
+        },
+      },
+    ]);
+
+    // 3) Direct /versions/{versionId} lookup fails -> throws fail-closed CLOUDFLARE_PAGINATION_INCOMPLETE
+    const failedLookupCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: 'cfdep-missing-ver',
+                  created_on: '2026-12-19T02:01:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=${requestIdDirect} mode=forward targetSha=${SHA_NEW}`,
+                  },
+                  versions: [{ version_id: verDirectOnly, percentage: 100 }],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({ success: true, result: { items: [] } });
+        }
+        return makeJsonResponse({ success: false, errors: [] }, 500);
+      },
+    });
+
+    await expect(
+      failedLookupCli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE/);
+  });
+
+  it('supports cursor pagination with cross-page deduplication and rejects repeated cursors, empty hasMore pages, and incomplete pagination signals', async () => {
+    // 1) Cursor pagination deduplicates boundary-shifted deployment id
+    const cursorUrls: string[] = [];
+    const cursorCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const href = String(url);
+        cursorUrls.push(href);
+        const parsedUrl = new URL(href);
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          const cursor = parsedUrl.searchParams.get('cursor');
+          if (cursor === null) {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-c1',
+                    created_on: '2026-12-19T02:02:00Z',
+                    annotations: { 'workers/message': 'deployRequestId=r1' },
+                    versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+                  },
+                  {
+                    id: 'cfdep-c2',
+                    created_on: '2026-12-19T02:01:00Z',
+                    annotations: { 'workers/message': 'deployRequestId=r2' },
+                    versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+                  },
+                ],
+              },
+              result_info: { cursor: 'next-cur-2' },
+            });
+          }
+          if (cursor === 'next-cur-2') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-c2', // shifted duplicate across page boundary
+                    created_on: '2026-12-19T02:01:00Z',
+                    annotations: { 'workers/message': 'deployRequestId=r2' },
+                    versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+                  },
+                  {
+                    id: 'cfdep-c3',
+                    created_on: '2026-12-19T02:00:00Z',
+                    annotations: { 'workers/message': 'deployRequestId=r3' },
+                    versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+                  },
+                ],
+              },
+              result_info: { cursor: '' },
+            });
+          }
+        }
+        return makeJsonResponse({
+          success: true,
+          result: {
+            items: [{ id: CF_VER_LIVE, annotations: { 'workers/tag': 't' } }],
+          },
+        });
+      },
+    });
+
+    const cursorState = await cursorCli.fetchCloudflareState({
+      accountId: 'acc-1',
+      apiToken: 'tok-1',
+      workerName: 'e2e-zero-to-hero',
+    });
+    expect(cursorUrls.some((u) => u.includes('cursor=next-cur-2'))).toBe(true);
+    expect(cursorState.cfDeployments.map((d) => d.id)).toEqual([
+      'cfdep-c1',
+      'cfdep-c2',
+      'cfdep-c3',
+    ]);
+
+    // 2) Repeated cursor -> CLOUDFLARE_PAGINATION_INCOMPLETE
+    const loopCursorCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: `cfdep-${parsedUrl.searchParams.get('cursor') ?? 'p1'}`,
+                  created_on: '2026-12-19T02:00:00Z',
+                  annotations: {},
+                  versions: [],
+                },
+              ],
+            },
+            result_info: { cursor: 'loop-cur' },
+          });
+        }
+        return makeJsonResponse({ success: true, result: { items: [] } });
+      },
+    });
+    await expect(
+      loopCursorCli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE/);
+
+    // 3) 0 items while hasMore=true -> CLOUDFLARE_PAGINATION_INCOMPLETE
+    const emptyHasMoreCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: { deployments: [] },
+            result_info: { page: 1, total_pages: 2, total_count: 5 },
+          });
+        }
+        return makeJsonResponse({ success: true, result: { items: [] } });
+      },
+    });
+    await expect(
+      emptyHasMoreCli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE/);
+
+    // 4) TOTAL_COUNT_MISMATCH on last page -> CLOUDFLARE_PAGINATION_INCOMPLETE
+    const shortTotalCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: 'cfdep-only-one',
+                  created_on: '2026-12-19T02:00:00Z',
+                  annotations: {},
+                  versions: [],
+                },
+              ],
+            },
+            result_info: { page: 1, total_pages: 1, total_count: 5 },
+          });
+        }
+        return makeJsonResponse({ success: true, result: { items: [] } });
+      },
+    });
+    await expect(
+      shortTotalCli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*TOTAL_COUNT_MISMATCH/);
+
+    // 5) PAGE_NUMBER_MISMATCH -> CLOUDFLARE_PAGINATION_INCOMPLETE
+    const pageMismatchCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: 'cfdep-p1',
+                  created_on: '2026-12-19T02:00:00Z',
+                  annotations: {},
+                  versions: [],
+                },
+              ],
+            },
+            result_info: { page: 99, total_pages: 99, total_count: 1 },
+          });
+        }
+        return makeJsonResponse({ success: true, result: { items: [] } });
+      },
+    });
+    await expect(
+      pageMismatchCli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*PAGE_NUMBER_MISMATCH/);
+
+    // 6) MAX_PAGES_EXCEEDED (> 100 pages) -> CLOUDFLARE_PAGINATION_INCOMPLETE
+    const maxPagesCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          const page = Number(parsedUrl.searchParams.get('page') ?? '1');
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: `cfdep-max-${page}`,
+                  created_on: '2026-12-19T02:00:00Z',
+                  annotations: {},
+                  versions: [],
+                },
+              ],
+            },
+            result_info: {
+              page,
+              per_page: 1,
+              total_pages: 105,
+              total_count: 105,
+            },
+          });
+        }
+        return makeJsonResponse({ success: true, result: { items: [] } });
+      },
+    });
+    await expect(
+      maxPagesCli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*MAX_PAGES_EXCEEDED/);
+
+    // 7) Direct /versions/{versionId} returns mismatched ID -> CLOUDFLARE_PAGINATION_INCOMPLETE
+    const mismatchedVerIdCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: 'cfdep-id-mismatch',
+                  created_on: '2026-12-19T02:00:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=fwd-id-mismatch-1 mode=forward targetSha=${SHA_NEW}`,
+                  },
+                  versions: [{ version_id: 'ver-expected', percentage: 100 }],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({ success: true, result: { items: [] } });
+        }
+        return makeJsonResponse({
+          success: true,
+          result: {
+            id: 'ver-wrong-id',
+            annotations: { 'workers/tag': 't' },
+          },
+        });
+      },
+    });
+    await expect(
+      mismatchedVerIdCli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*ID 不一致/);
+  });
+
+  it('formatSuccessStatusDescriptionWithProbe enforces valid probe status, keeps probe at 140 chars, falls back to base with warning at 141 chars, and throws if base itself exceeds 140 chars', () => {
+    const uuidVer = '12345678-1234-4123-8123-1234567890ab';
+    const uuidDep = 'abcdef12-3456-4789-abcd-ef1234567890';
+    const warnings: string[] = [];
+    const realistic = formatSuccessStatusDescriptionWithProbe({
+      cfDeployedAt: '2026-12-19T03:05:00.123456Z',
+      cfVersionId: uuidVer,
+      cfDeploymentId: uuidDep,
+      liveProbeStatus: 'mismatch',
+      warn: (msg) => warnings.push(String(msg)),
+    });
+    expect(realistic).toBe(
+      `v1 at=2026-12-19T03:05:00.123456Z ver=${uuidVer} dep=${uuidDep} probe=mismatch`,
+    );
+    expect(realistic.length).toBeLessThanOrEqual(140);
+    expect(warnings).toEqual([]);
+
+    // Exact 140-char boundary keeps probe without warning
+    // Base prefix: "v1 at=2026-12-19T03:05:00Z ver=" (31) + " dep=" (5) + " probe=mismatch" (15) = 51 chars
+    // Remaining budget for ver + dep = 89 chars (44 + 45 = 89 -> 140 total)
+    const exact140 = formatSuccessStatusDescriptionWithProbe({
+      cfDeployedAt: '2026-12-19T03:05:00Z',
+      cfVersionId: 'v'.repeat(44),
+      cfDeploymentId: 'd'.repeat(45),
+      liveProbeStatus: 'mismatch',
+      warn: (msg) => warnings.push(String(msg)),
+    });
+    expect(exact140.length).toBe(140);
+    expect(exact140.endsWith(' probe=mismatch')).toBe(true);
+    expect(warnings).toEqual([]);
+
+    // 141 chars with valid <=140 base: warns and falls back to base without probe
+    const over140Ver = 'v'.repeat(45);
+    const over140Dep = 'd'.repeat(45);
+    const fallbackWarnings: string[] = [];
+    const fallbackText = formatSuccessStatusDescriptionWithProbe({
+      cfDeployedAt: '2026-12-19T03:05:00Z',
+      cfVersionId: over140Ver,
+      cfDeploymentId: over140Dep,
+      liveProbeStatus: 'mismatch',
+      warn: (msg) => fallbackWarnings.push(String(msg)),
+    });
+    expect(fallbackText).toBe(
+      `v1 at=2026-12-19T03:05:00Z ver=${over140Ver} dep=${over140Dep}`,
+    );
+    expect(fallbackText.length).toBe(126);
+    expect(fallbackText).not.toContain('probe=');
+    expect(fallbackWarnings).toHaveLength(1);
+    expect(fallbackWarnings[0]).toContain('140');
+
+    // Base itself exceeding 140 chars still throws
+    expect(() =>
+      formatSuccessStatusDescriptionWithProbe({
+        cfDeployedAt: '2026-12-19T03:05:00Z',
+        cfVersionId: 'v'.repeat(55),
+        cfDeploymentId: 'd'.repeat(55),
+        liveProbeStatus: 'mismatch',
+      }),
+    ).toThrow(/140 文字上限/);
+
+    // Invalid base timestamp still throws
+    expect(() =>
+      formatSuccessStatusDescriptionWithProbe({
+        cfDeployedAt: 'not-a-timestamp',
+        cfVersionId: CF_VER_PREV,
+        cfDeploymentId: CF_DEP_PREV,
+        liveProbeStatus: 'match',
+      }),
+    ).toThrow(/cfDeployedAt/);
+
+    // Invalid probe status still throws
+    expect(() =>
+      formatSuccessStatusDescriptionWithProbe({
+        cfDeployedAt: '2026-12-19T03:05:00Z',
+        cfVersionId: CF_VER_PREV,
+        cfDeploymentId: CF_DEP_PREV,
+        liveProbeStatus: 'invalid' as unknown as 'match',
+      }),
+    ).toThrow(/liveProbeStatus/);
+  });
+
+  it('ignores pruned ancient 404 versions for unrelated deployments while failing closed if a target deployment version returns 404', async () => {
+    const activeReqId = 'early-1300-1-333333333333';
+    const prunedAncientVerId = 'ver-pruned-ancient-001';
+    const unstructuredVerId = 'ver-unstructured-002';
+    const targetMissingVerId = 'ver-target-missing-003';
+
+    // 1) cmdDeploy succeeds alongside pruned ancient 404 version and never queries unrelated missing versions
+    const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
+      bundleSubdir: 'deploy-bundle',
+      targetSha: SHA_NEW,
+      deployMode: 'early-deploy',
+      deployRequestId: activeReqId,
+    });
+    const deployQueriedUrls: string[] = [];
+    const deployOutputs: Record<string, string> = {};
+    const deploySent: Array<{
+      method: string;
+      path: string;
+      payload: unknown;
+    }> = [];
+
+    const deployCli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        RELEASE_HOLD_ISSUE_NUMBER: '99',
+        RELEASE_OWNERS: 'rymetry',
+        TARGET_SHA: SHA_NEW,
+        DEPLOY_MODE: 'early-deploy',
+        DEPLOY_REQUEST_ID: activeReqId,
+        BASE_DEPLOYED_SHA: SHA_LIVE,
+        EXPECTED_MANIFEST_SHA256: manifestSha256,
+        PRE_RELEASE_DECISION: '公開保留',
+        GITHUB_RUN_ID: '1300',
+        SELF_JOB_NAME: 'deploy',
+        BUNDLE_DIR: bundleDir,
+        GATE_DIR: gateDir,
+      },
+      ghJson: (args) => {
+        const query = args.join(' ');
+        if (query.includes('issue(number:')) {
+          return makeHoldIssueResponse('OPEN');
+        }
+        if (query.includes('deployments(')) {
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({ databaseId: 101, sha: SHA_LIVE }),
+          ]);
+        }
+        if (
+          args[1] === `repos/${REPO}/actions/runs/1300/jobs?per_page=100&page=1`
+        ) {
+          return {
+            jobs: [{ id: 13001, name: 'deploy', status: 'in_progress' }],
+          };
+        }
+        throw new Error(`Unexpected ghJson: ${query}`);
+      },
+      ghSend: (method, path, payload) => {
+        deploySent.push({ method, path, payload });
+        if (path === `repos/${REPO}/deployments`) {
+          return { id: 1305, sha: SHA_NEW };
+        }
+        return {};
+      },
+      git: () => SHA_NEW,
+      checkIsAncestor: () => false,
+      execWrangler: () => {},
+      fetchImpl: async (url) => {
+        const href = String(url);
+        deployQueriedUrls.push(href);
+        const parsedUrl = new URL(href);
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: CF_DEP_NEW,
+                  created_on: '2026-12-19T03:01:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=${activeReqId} mode=early-deploy targetSha=${SHA_NEW}`,
+                  },
+                  versions: [{ version_id: CF_VER_NEW, percentage: 100 }],
+                },
+                {
+                  id: 'cfdep-ancient-pruned',
+                  created_on: '2025-01-01T00:00:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=fwd-ancient-1 mode=forward targetSha=${SHA_OTHER}`,
+                  },
+                  versions: [
+                    { version_id: prunedAncientVerId, percentage: 100 },
+                  ],
+                },
+                {
+                  id: 'cfdep-unstructured-old',
+                  created_on: '2024-06-01T00:00:00Z',
+                  annotations: { 'workers/message': 'manual wrangler deploy' },
+                  versions: [
+                    { version_id: unstructuredVerId, percentage: 100 },
+                  ],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              items: [
+                { id: CF_VER_NEW, annotations: { 'workers/tag': activeReqId } },
+              ],
+            },
+          });
+        }
+        if (
+          parsedUrl.pathname.endsWith(`/versions/${prunedAncientVerId}`) ||
+          parsedUrl.pathname.endsWith(`/versions/${unstructuredVerId}`)
+        ) {
+          return makeJsonResponse({ success: false, errors: [] }, 404);
+        }
+        throw new Error(`Unexpected fetch URL: ${href}`);
+      },
+      writeOutputs: (out) => Object.assign(deployOutputs, out),
+      appendSummary: () => {},
+      now: () => '2026-12-19T03:00:00Z',
+    });
+
+    await deployCli.cmdDeploy();
+    expect(deployOutputs.outcome).toBe('success');
+    expect(
+      deployQueriedUrls.some((u) => new URL(u).searchParams.has('deployable')),
+    ).toBe(false);
+    expect(deployQueriedUrls.some((u) => u.includes(prunedAncientVerId))).toBe(
+      false,
+    );
+    expect(deployQueriedUrls.some((u) => u.includes(unstructuredVerId))).toBe(
+      false,
+    );
+    expect(
+      deploySent.some(
+        (s) =>
+          s.path === `repos/${REPO}/deployments/1305/statuses` &&
+          (s.payload as { state?: string }).state === 'success',
+      ),
+    ).toBe(true);
+
+    // 2) Target deployment's own missing version returns HTTP 404 -> fails closed with CLOUDFLARE_PAGINATION_INCOMPLETE
+    const target404Cli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: 'cfdep-target-404',
+                  created_on: '2026-12-19T03:01:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=${activeReqId} mode=forward targetSha=${SHA_NEW}`,
+                  },
+                  versions: [
+                    { version_id: targetMissingVerId, percentage: 100 },
+                  ],
+                },
+                {
+                  id: 'cfdep-ancient-404',
+                  created_on: '2025-01-01T00:00:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=fwd-ancient-2 mode=forward targetSha=${SHA_OTHER}`,
+                  },
+                  versions: [
+                    { version_id: prunedAncientVerId, percentage: 100 },
+                  ],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({ success: true, result: { items: [] } });
+        }
+        if (parsedUrl.pathname.endsWith(`/versions/${targetMissingVerId}`)) {
+          return makeJsonResponse({ success: false, errors: [] }, 404);
+        }
+        throw new Error(`Unexpected fetch URL: ${String(url)}`);
+      },
+    });
+
+    await expect(
+      target404Cli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+        targetDeployRequestIds: [activeReqId],
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*404/);
+
+    // 3) cmdReconcile succeeds with pruned ancient 404 version alongside unresolved target, and fails closed if target's own missing version returns 404
+    const reconcileSent: Array<{ path: string; payload: unknown }> = [];
+    const reconcileOutputs: Record<string, string> = {};
+    const reconcileQueriedUrls: string[] = [];
+    const reconcileCli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        GITHUB_RUN_ID: '1301',
+      },
+      ghJson: (args) => {
+        if (args[1] === 'graphql') {
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({
+              databaseId: 1301,
+              sha: SHA_NEW,
+              deployRequestId: activeReqId,
+              latestState: 'IN_PROGRESS',
+              latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+              claimedAt: '2026-12-19T03:00:00Z',
+              sourceRunId: 1301,
+            }),
+          ]);
+        }
+        const url = args[1] ?? '';
+        if (
+          url === `repos/${REPO}/deployments/1301/statuses?per_page=100&page=1`
+        ) {
+          return [
+            {
+              state: 'in_progress',
+              description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+            },
+          ];
+        }
+        if (url === `repos/${REPO}/actions/runs/1301`) {
+          return { status: 'completed' };
+        }
+        throw new Error(`Unexpected ghJson: ${url}`);
+      },
+      ghSend: (_m, path, payload) => {
+        reconcileSent.push({ path, payload });
+        return {};
+      },
+      fetchImpl: async (url) => {
+        const href = String(url);
+        reconcileQueriedUrls.push(href);
+        const parsedUrl = new URL(href);
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: CF_DEP_NEW,
+                  created_on: '2026-12-19T03:01:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=${activeReqId} mode=forward targetSha=${SHA_NEW}`,
+                  },
+                  versions: [{ version_id: CF_VER_NEW, percentage: 100 }],
+                },
+                {
+                  id: 'cfdep-ancient-pruned-reconcile',
+                  created_on: '2025-01-01T00:00:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=fwd-ancient-9 mode=forward targetSha=${SHA_OTHER}`,
+                  },
+                  versions: [
+                    { version_id: prunedAncientVerId, percentage: 100 },
+                  ],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              items: [
+                { id: CF_VER_NEW, annotations: { 'workers/tag': activeReqId } },
+              ],
+            },
+          });
+        }
+        return makeJsonResponse({ success: false, errors: [] }, 404);
+      },
+      writeOutputs: (out) => Object.assign(reconcileOutputs, out),
+      appendSummary: () => {},
+    });
+
+    await reconcileCli.cmdReconcile();
+    expect(reconcileOutputs.outcome).toBe('success');
+    expect(
+      reconcileQueriedUrls.some((u) => u.includes(prunedAncientVerId)),
+    ).toBe(false);
+    expect(reconcileSent).toHaveLength(1);
+
+    // 3b) cmdReconcile fails closed when the unresolved target deployment's own missing version returns HTTP 404
+    const reconcileTarget404Sent: Array<{ path: string; payload: unknown }> =
+      [];
+    const reconcileTarget404Outputs: Record<string, string> = {};
+    const reconcileTarget404Summary: string[] = [];
+    const reconcileTarget404Errors: string[] = [];
+    const reconcileTarget404Cli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        GITHUB_RUN_ID: '1302',
+      },
+      ghJson: (args) => {
+        if (args[1] === 'graphql') {
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({
+              databaseId: 1302,
+              sha: SHA_NEW,
+              deployRequestId: activeReqId,
+              latestState: 'IN_PROGRESS',
+              latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+              claimedAt: '2026-12-19T03:00:00Z',
+              sourceRunId: 1302,
+            }),
+          ]);
+        }
+        const url = args[1] ?? '';
+        if (
+          url === `repos/${REPO}/deployments/1302/statuses?per_page=100&page=1`
+        ) {
+          return [
+            {
+              state: 'in_progress',
+              description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+            },
+          ];
+        }
+        if (url === `repos/${REPO}/actions/runs/1302`) {
+          return { status: 'completed' };
+        }
+        throw new Error(`Unexpected ghJson: ${url}`);
+      },
+      ghSend: (_m, path, payload) => {
+        reconcileTarget404Sent.push({ path, payload });
+        return {};
+      },
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: 'cfdep-target-missing-reconcile',
+                  created_on: '2026-12-19T03:01:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=${activeReqId} mode=forward targetSha=${SHA_NEW}`,
+                  },
+                  versions: [
+                    { version_id: targetMissingVerId, percentage: 100 },
+                  ],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({ success: true, result: { items: [] } });
+        }
+        return makeJsonResponse({ success: false, errors: [] }, 404);
+      },
+      writeOutputs: (out) => Object.assign(reconcileTarget404Outputs, out),
+      appendSummary: (lines) => reconcileTarget404Summary.push(...lines),
+      errorLog: (msg) => reconcileTarget404Errors.push(String(msg)),
+    });
+
+    await expect(reconcileTarget404Cli.cmdReconcile()).rejects.toThrow(
+      /1 件残っている/,
+    );
+    expect(reconcileTarget404Sent).toEqual([]);
+    expect(reconcileTarget404Outputs.outcome).toBe('indeterminate');
+    expect(reconcileTarget404Summary.join('\n')).toContain('CF_API_ERROR');
+    expect(reconcileTarget404Errors.join('\n')).toContain(
+      'CLOUDFLARE_PAGINATION_INCOMPLETE',
+    );
+    expect(reconcileTarget404Errors.join('\n')).toContain('404');
+
+    // 4) Direct fetchCloudflareState without targetDeployRequestIds:
+    //    skips unstructured deployments, skips 404 on structured historical version with log note,
+    //    and STILL throws fail-closed on HTTP 403/500
+    const directLogs: string[] = [];
+    const directQueriedUrls: string[] = [];
+    const direct404SkipCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const href = String(url);
+        directQueriedUrls.push(href);
+        const parsedUrl = new URL(href);
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: CF_DEP_NEW,
+                  created_on: '2026-12-19T03:01:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=${activeReqId} mode=forward targetSha=${SHA_NEW}`,
+                  },
+                  versions: [{ version_id: CF_VER_NEW, percentage: 100 }],
+                },
+                {
+                  id: 'cfdep-ancient-404-direct',
+                  created_on: '2025-01-01T00:00:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=fwd-ancient-direct mode=forward targetSha=${SHA_OTHER}`,
+                  },
+                  versions: [
+                    { version_id: prunedAncientVerId, percentage: 100 },
+                  ],
+                },
+                {
+                  id: 'cfdep-unstructured-direct',
+                  created_on: '2024-01-01T00:00:00Z',
+                  annotations: {},
+                  versions: [
+                    { version_id: unstructuredVerId, percentage: 100 },
+                  ],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              items: [
+                { id: CF_VER_NEW, annotations: { 'workers/tag': activeReqId } },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith(`/versions/${prunedAncientVerId}`)) {
+          return makeJsonResponse({ success: false, errors: [] }, 404);
+        }
+        throw new Error(`Unexpected fetch URL: ${href}`);
+      },
+      log: (...args) => directLogs.push(args.map(String).join(' ')),
+    });
+
+    const directState = await direct404SkipCli.fetchCloudflareState({
+      accountId: 'acc-1',
+      apiToken: 'tok-1',
+      workerName: 'e2e-zero-to-hero',
+    });
+    expect(directState.cfVersions).toEqual([
+      { id: CF_VER_NEW, tag: activeReqId },
+    ]);
+    expect(directQueriedUrls.some((u) => u.includes(unstructuredVerId))).toBe(
+      false,
+    );
+    expect(directQueriedUrls.some((u) => u.includes(prunedAncientVerId))).toBe(
+      true,
+    );
+    expect(directLogs.join('\n')).toContain(prunedAncientVerId);
+    expect(directLogs.join('\n')).toContain('404');
+
+    // Non-404 (HTTP 403) on direct call still throws fail-closed
+    const direct403Cli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: 'cfdep-ancient-403',
+                  created_on: '2025-01-01T00:00:00Z',
+                  annotations: {
+                    'workers/message': `deployRequestId=fwd-ancient-403 mode=forward targetSha=${SHA_OTHER}`,
+                  },
+                  versions: [
+                    { version_id: prunedAncientVerId, percentage: 100 },
+                  ],
+                },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({ success: true, result: { items: [] } });
+        }
+        return makeJsonResponse({ success: false, errors: [] }, 403);
+      },
+    });
+    await expect(
+      direct403Cli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*403/);
+  });
+
+  it('terminates cursor pagination cleanly when page 2 returns default page=1 with empty cursor', async () => {
+    const requestedUrls: string[] = [];
+    const cli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const href = String(url);
+        requestedUrls.push(href);
+        const parsedUrl = new URL(href);
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          const cursor = parsedUrl.searchParams.get('cursor');
+          if (cursor === null) {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-cur-p1',
+                    created_on: '2026-12-19T02:02:00Z',
+                    annotations: { 'workers/message': 'deployRequestId=r1' },
+                    versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+                  },
+                ],
+              },
+              result_info: { cursor: 'cur-page-2', page: 1, per_page: 1 },
+            });
+          }
+          if (cursor === 'cur-page-2') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-cur-p2',
+                    created_on: '2026-12-19T02:01:00Z',
+                    annotations: { 'workers/message': 'deployRequestId=r2' },
+                    versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+                  },
+                ],
+              },
+              result_info: { cursor: '', page: 1, per_page: 1 },
+            });
+          }
+        }
+        return makeJsonResponse({
+          success: true,
+          result: {
+            items: [{ id: CF_VER_LIVE, annotations: { 'workers/tag': 't' } }],
+          },
+        });
+      },
+    });
+
+    const state = await cli.fetchCloudflareState({
+      accountId: 'acc-1',
+      apiToken: 'tok-1',
+      workerName: 'e2e-zero-to-hero',
+    });
+    expect(requestedUrls.some((u) => u.includes('cursor=cur-page-2'))).toBe(
+      true,
+    );
+    expect(state.cfDeployments.map((d) => d.id)).toEqual([
+      'cfdep-cur-p1',
+      'cfdep-cur-p2',
+    ]);
+  });
+
+  it('cmdRollback preserves state=success when unusual long IDs push probe suffix over 140 chars and succeeds alongside pruned ancient versions', async () => {
+    const longVerId = 'v'.repeat(45);
+    const longDepId = 'd'.repeat(45);
+    const prunedAncientVerId = 'ver-pruned-rollback-001';
+    const outputs: Record<string, string> = {};
+    const warnings: string[] = [];
+    const sent: Array<{ method: string; path: string; payload: unknown }> = [];
+    const queriedUrls: string[] = [];
+    let wranglerExecuted = false;
+
+    const cli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        RELEASE_HOLD_ISSUE_NUMBER: '99',
+        RELEASE_OWNERS: 'rymetry',
+        TARGET_SHA: SHA_PREV,
+        ROLLBACK_VERSION_ID: longVerId,
+        DEPLOY_REASON: 'Rollback with long IDs and pruned history',
+        GITHUB_RUN_ID: '860',
+        GITHUB_RUN_ATTEMPT: '1',
+        SELF_JOB_NAME: 'rollback',
+        SITE_URL: 'https://example.test',
+      },
+      ghJson: (args) => {
+        const query = args.join(' ');
+        if (query.includes('issue(number:')) {
+          return makeHoldIssueResponse('OPEN');
+        }
+        if (query.includes('deployments(')) {
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({
+              databaseId: 101,
+              sha: SHA_PREV,
+              deployRequestId: 'fwd-101',
+              latestState: 'SUCCESS',
+              latestDescription: formatSuccessStatusDescription({
+                cfDeployedAt: '2026-12-19T01:00:00Z',
+                cfVersionId: longVerId,
+                cfDeploymentId: CF_DEP_PREV,
+              }),
+            }),
+            makeGraphqlDeploymentNode({
+              databaseId: 102,
+              sha: SHA_LIVE,
+              deployRequestId: 'fwd-102',
+              latestState: 'SUCCESS',
+              latestDescription: formatSuccessStatusDescription({
+                cfDeployedAt: '2026-12-19T02:00:00Z',
+                cfVersionId: CF_VER_LIVE,
+                cfDeploymentId: CF_DEP_LIVE,
+              }),
+            }),
+          ]);
+        }
+        if (
+          args[1] ===
+          `repos/${REPO}/actions/runs?status=in_progress&per_page=100&page=1`
+        ) {
+          return {
+            workflow_runs: [
+              {
+                id: 860,
+                path: '.github/workflows/deploy-production-manual.yml',
+              },
+            ],
+          };
+        }
+        if (
+          args[1] === `repos/${REPO}/actions/runs/860/jobs?per_page=100&page=1`
+        ) {
+          return {
+            jobs: [{ id: 8601, name: 'rollback', status: 'in_progress' }],
+          };
+        }
+        throw new Error(`Unexpected ghJson: ${query}`);
+      },
+      ghSend: (method, path, payload) => {
+        sent.push({ method, path, payload });
+        if (path === `repos/${REPO}/deployments`) {
+          return { id: 8600, sha: SHA_PREV };
+        }
+        return {};
+      },
+      execWrangler: () => {
+        wranglerExecuted = true;
+      },
+      fetchImpl: async (url) => {
+        const href = String(url);
+        queriedUrls.push(href);
+        const parsedUrl = new URL(href);
+        if (parsedUrl.pathname.endsWith('/build-info.json')) {
+          return makeJsonResponse({ sha: SHA_LIVE }); // mismatch triggers probe=mismatch (141 chars total)
+        }
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          const deps = [
+            {
+              id: 'cfdep-ancient-rb-404',
+              created_on: '2025-01-01T00:00:00Z',
+              annotations: {
+                'workers/message': `deployRequestId=fwd-ancient-rb mode=forward targetSha=${SHA_OTHER}`,
+              },
+              versions: [{ version_id: prunedAncientVerId, percentage: 100 }],
+            },
+          ];
+          if (wranglerExecuted) {
+            deps.unshift({
+              id: longDepId,
+              created_on: '2026-12-19T03:05:00Z',
+              annotations: {
+                'workers/message': `deployRequestId=rb-860-1-${SHA_PREV.slice(0, 12)} mode=rollback targetSha=${SHA_PREV} fromSha=${SHA_LIVE}`,
+              },
+              versions: [{ version_id: longVerId, percentage: 100 }],
+            });
+          }
+          return makeJsonResponse({
+            success: true,
+            result: { deployments: deps },
+          });
+        }
+        if (parsedUrl.pathname.endsWith('/versions')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              items: [
+                { id: longVerId, annotations: { 'workers/tag': 'fwd-101' } },
+                { id: CF_VER_LIVE, annotations: { 'workers/tag': 'fwd-102' } },
+              ],
+            },
+          });
+        }
+        if (parsedUrl.pathname.endsWith(`/versions/${prunedAncientVerId}`)) {
+          return makeJsonResponse({ success: false, errors: [] }, 404);
+        }
+        throw new Error(`Unexpected fetch URL: ${href}`);
+      },
+      writeOutputs: (out) => Object.assign(outputs, out),
+      appendSummary: () => {},
+      errorLog: (msg) => warnings.push(String(msg)),
+      now: () => '2026-12-19T03:04:00Z',
+    });
+
+    await cli.cmdRollback();
+    expect(wranglerExecuted).toBe(true);
+    expect(queriedUrls.some((u) => u.includes(prunedAncientVerId))).toBe(false);
+    const successStatus = sent.find(
+      (s) =>
+        s.path === `repos/${REPO}/deployments/8600/statuses` &&
+        (s.payload as { state?: string }).state === 'success',
+    )?.payload as { state: string; description: string } | undefined;
+    expect(successStatus?.state).toBe('success');
+    expect(successStatus?.description).toBe(
+      `v1 at=2026-12-19T03:05:00Z ver=${longVerId} dep=${longDepId}`,
+    );
+    expect(warnings.join('\n')).toContain('140');
+    expect(outputs.outcome).toBe('success_live_unverified');
+    expect(outputs.live_sha_matches_target).toBe('false');
+  });
+});
+
+describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', () => {
+  it('stores liveState.lastDeployed.sha (B) as baseDeployedSha and preserves build-time BASE_DEPLOYED_SHA (A) as candidateBaseDeployedSha', async () => {
+    const requestId = 'early-1200-1-333333333333';
+    const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
+      bundleSubdir: 'deploy-bundle',
+      targetSha: SHA_NEW, // C
+      deployMode: 'early-deploy',
+      deployRequestId: requestId,
+    });
+    const sent: Array<{ method: string; path: string; payload: unknown }> = [];
+    const outputs: Record<string, string> = {};
+
+    const cli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        RELEASE_HOLD_ISSUE_NUMBER: '99',
+        RELEASE_OWNERS: 'rymetry',
+        TARGET_SHA: SHA_NEW, // C
+        DEPLOY_MODE: 'early-deploy',
+        DEPLOY_REQUEST_ID: requestId,
+        BASE_DEPLOYED_SHA: SHA_PREV, // A was live at verify-and-build time
+        EXPECTED_MANIFEST_SHA256: manifestSha256,
+        PRE_RELEASE_DECISION: '公開保留',
+        GITHUB_RUN_ID: '1200',
+        SELF_JOB_NAME: 'deploy',
+        BUNDLE_DIR: bundleDir,
+        GATE_DIR: gateDir,
+      },
+      ghJson: (args) => {
+        const query = args.join(' ');
+        if (query.includes('issue(number:')) {
+          return makeHoldIssueResponse('OPEN');
+        }
+        if (query.includes('deployments(')) {
+          // B deployed first while C was waiting for the exclusive production-deploy lock
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({
+              databaseId: 102,
+              sha: SHA_LIVE, // B
+              latestDescription: formatSuccessStatusDescription({
+                cfDeployedAt: '2026-12-19T02:00:00Z',
+                cfVersionId: CF_VER_LIVE,
+                cfDeploymentId: CF_DEP_LIVE,
+              }),
+            }),
+            makeGraphqlDeploymentNode({
+              databaseId: 101,
+              sha: SHA_PREV, // A
+              latestDescription: formatSuccessStatusDescription({
+                cfDeployedAt: '2026-12-19T01:00:00Z',
+                cfVersionId: CF_VER_PREV,
+                cfDeploymentId: CF_DEP_PREV,
+              }),
+            }),
+          ]);
+        }
+        if (
+          args[1] === `repos/${REPO}/actions/runs/1200/jobs?per_page=100&page=1`
+        ) {
+          return {
+            jobs: [{ id: 12001, name: 'deploy', status: 'in_progress' }],
+          };
+        }
+        throw new Error(`Unexpected ghJson: ${query}`);
+      },
+      ghSend: (method, path, payload) => {
+        sent.push({ method, path, payload });
+        if (path === `repos/${REPO}/deployments`) {
+          return { id: 1205, sha: SHA_NEW };
+        }
+        return {};
+      },
+      git: () => SHA_NEW,
+      checkIsAncestor: () => false,
+      execWrangler: () => {},
+      fetchCloudflareState: async () => ({
+        cfDeployments: [
+          {
+            id: CF_DEP_NEW,
+            createdOn: '2026-12-19T03:01:00Z',
+            message: `deployRequestId=${requestId} mode=early-deploy targetSha=${SHA_NEW}`,
+            versions: [{ versionId: CF_VER_NEW, percentage: 100 }],
+          },
+        ],
+        cfVersions: [{ id: CF_VER_NEW, tag: requestId }],
+      }),
+      writeOutputs: (out) => Object.assign(outputs, out),
+      appendSummary: () => {},
+      now: () => '2026-12-19T03:00:00Z',
+    });
+
+    await cli.cmdDeploy();
+    expect(outputs.outcome).toBe('success');
+    const createCall = sent.find((s) => s.path === `repos/${REPO}/deployments`);
+    expect(createCall).toBeDefined();
+    if (!createCall) throw new Error('Expected deployment creation call');
+    const depPayload = (
+      createCall.payload as { payload: Record<string, unknown> }
+    ).payload;
+    expect(depPayload.baseDeployedSha).toBe(SHA_LIVE);
+    expect(depPayload.candidateBaseDeployedSha).toBe(SHA_PREV);
+
+    // When BASE_DEPLOYED_SHA is omitted, both fall back to liveState.lastDeployed.sha
+    const fallbackRequestId = 'early-1201-1-333333333333';
+    const fallbackDirs = prepareBundleAndGateDirs({
+      bundleSubdir: 'deploy-bundle',
+      targetSha: SHA_NEW,
+      deployMode: 'early-deploy',
+      deployRequestId: fallbackRequestId,
+    });
+    const fallbackSent: Array<{ path: string; payload: unknown }> = [];
+    const fallbackCli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        RELEASE_HOLD_ISSUE_NUMBER: '99',
+        RELEASE_OWNERS: 'rymetry',
+        TARGET_SHA: SHA_NEW,
+        DEPLOY_MODE: 'early-deploy',
+        DEPLOY_REQUEST_ID: fallbackRequestId,
+        EXPECTED_MANIFEST_SHA256: fallbackDirs.manifestSha256,
+        PRE_RELEASE_DECISION: '公開保留',
+        GITHUB_RUN_ID: '1201',
+        SELF_JOB_NAME: 'deploy',
+        BUNDLE_DIR: fallbackDirs.bundleDir,
+        GATE_DIR: fallbackDirs.gateDir,
+      },
+      ghJson: (args) => {
+        const query = args.join(' ');
+        if (query.includes('issue(number:')) {
+          return makeHoldIssueResponse('OPEN');
+        }
+        if (query.includes('deployments(')) {
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({
+              databaseId: 102,
+              sha: SHA_LIVE,
+              latestDescription: formatSuccessStatusDescription({
+                cfDeployedAt: '2026-12-19T02:00:00Z',
+                cfVersionId: CF_VER_LIVE,
+                cfDeploymentId: CF_DEP_LIVE,
+              }),
+            }),
+          ]);
+        }
+        if (
+          args[1] === `repos/${REPO}/actions/runs/1201/jobs?per_page=100&page=1`
+        ) {
+          return {
+            jobs: [{ id: 12011, name: 'deploy', status: 'in_progress' }],
+          };
+        }
+        throw new Error(`Unexpected ghJson: ${query}`);
+      },
+      ghSend: (_m, path, payload) => {
+        fallbackSent.push({ path, payload });
+        if (path === `repos/${REPO}/deployments`) {
+          return { id: 1206, sha: SHA_NEW };
+        }
+        return {};
+      },
+      git: () => SHA_NEW,
+      checkIsAncestor: () => false,
+      execWrangler: () => {},
+      fetchCloudflareState: async () => ({
+        cfDeployments: [
+          {
+            id: CF_DEP_NEW,
+            createdOn: '2026-12-19T03:01:00Z',
+            message: `deployRequestId=${fallbackRequestId} mode=early-deploy targetSha=${SHA_NEW}`,
+            versions: [{ versionId: CF_VER_NEW, percentage: 100 }],
+          },
+        ],
+        cfVersions: [{ id: CF_VER_NEW, tag: fallbackRequestId }],
+      }),
+      writeOutputs: () => {},
+      appendSummary: () => {},
+      now: () => '2026-12-19T03:00:00Z',
+    });
+
+    await fallbackCli.cmdDeploy();
+    const fallbackCreate = fallbackSent.find(
+      (s) => s.path === `repos/${REPO}/deployments`,
+    );
+    expect(fallbackCreate).toBeDefined();
+    if (!fallbackCreate) throw new Error('Expected fallback deployment call');
+    const fallbackPayload = (
+      fallbackCreate.payload as { payload: Record<string, unknown> }
+    ).payload;
+    expect(fallbackPayload.baseDeployedSha).toBe(SHA_LIVE);
+    expect(fallbackPayload.candidateBaseDeployedSha).toBe(SHA_LIVE);
+  });
+});
+
+describe('Re-review P2-9: cmdSeedBaseline strict calendar date validation', () => {
+  it('rejects impossible calendar dates like 2026-02-30T12:00:00Z with zero side effects and accepts valid dates', () => {
+    const invalidDates = [
+      '2026-02-30T12:00:00Z',
+      '2026-02-29T12:00:00Z',
+      '2026-04-31T00:00:00Z',
+    ];
+    expect(invalidDates.length).toBe(3);
+
+    for (const badDate of invalidDates) {
+      const sent: Array<{ path: string; payload: unknown }> = [];
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          TARGET_SHA: SHA_LIVE,
+          CF_DEPLOYED_AT: badDate,
+          CF_VERSION_ID: CF_VER_LIVE,
+          CF_DEPLOYMENT_ID: CF_DEP_LIVE,
+        },
+        ghSend: (_m, path, payload) => {
+          sent.push({ path, payload });
+          return { id: 999 };
+        },
+        writeOutputs: () => {},
+        appendSummary: () => {},
+      });
+
+      expect(() => cli.cmdSeedBaseline(), badDate).toThrow(
+        /ISO 形式 cf_deployed_at/,
+      );
+      expect(sent, badDate).toEqual([]);
+    }
+
+    // Valid leap-day date succeeds
+    const validSent: Array<{ path: string; payload: unknown }> = [];
+    const validOutputs: Record<string, string> = {};
+    const validCli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        TARGET_SHA: SHA_LIVE,
+        CF_DEPLOYED_AT: '2024-02-29T12:00:00Z',
+        CF_VERSION_ID: CF_VER_LIVE,
+        CF_DEPLOYMENT_ID: CF_DEP_LIVE,
+      },
+      ghSend: (_m, path, payload) => {
+        validSent.push({ path, payload });
+        return { id: 999 };
+      },
+      writeOutputs: (out) => Object.assign(validOutputs, out),
+      appendSummary: () => {},
+      now: () => '2026-12-19T05:00:00Z',
+    });
+
+    validCli.cmdSeedBaseline();
+    expect(validOutputs.outcome).toBe('baseline_seeded');
+    expect(validSent).toHaveLength(2);
   });
 });

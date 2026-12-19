@@ -6,20 +6,47 @@ export const DEPLOY_RECORD_SCHEMA = 'deploy-record-v2';
 
 const SHA40_PATTERN = /^[0-9a-f]{40}$/;
 const ISO_UTC_PATTERN =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 const MEMO_HEADING_PATTERN = /^###\s+差分検証メモ\s*$/gm;
 const NEXT_HEADING_PATTERN = /^#{1,3}\s+/;
 
 const UNVERIFIED_ALLOWED_NONE_PATTERN =
-  /^(?:なし|該当なし|未検証なし|未検証項目なし|none|n\/a|-)$/i;
-const VIEWPOINT18_SUBJECT_PATTERN = /(?:観点\s*18|X-14|公開時必須)/i;
+  /^(?:なし|特になし|該当なし|未検証なし|未検証項目なし|none|n\/a|-)$/i;
+const NONE_OR_EMPTY_VALUE_PATTERN =
+  /^(?:なし|特になし|該当なし|未検証なし|未検証項目なし|未記入|（未記入）|\(未記入\)|none|n\/a|-+|[\s|:：\-=_~*`\u2014\u2013・/／、。.,]+)$/i;
+const UNVERIFIED_NONE_PREFIX_PATTERN =
+  /^(?:なし|特になし|該当なし|未検証なし|未検証項目なし|none|n\/a)\s*[（(]/i;
+const VIEWPOINT18_SUBJECT_PATTERN = /(?:観点\s*18(?!\d)|\bX-14\b|公開時必須)/i;
 const NON_POST_DEPLOY_REQUIRED_PATTERN =
-  /(?:\bX-(?:0[1-9]|1[0-3])\b|観点\s*(?:0?[1-9]|1[0-7]|19|2[0-3])(?!\d)|変異テスト|pnpm\s+(?:check|test|build|mutate)|型検査|リンク検査|画面確認|キーボード|アクセシビリティ|スキル同期|ローカル動作|公式仕様|初回全件|不合格|失敗|失効|期限切れ|TODO|WIP|TBD|確認中)/i;
-const HARD_FAILURE_OR_INVALID_PATTERN =
-  /(?:不合格|TODO|WIP|失効|期限切れ|確認中)/i;
-const EVIDENCE_FAILURE_OR_INVALID_PATTERN =
-  /(?:不合格|未検証|TODO|WIP|失効|期限切れ|確認中)/i;
-const PLACEHOLDER_PATTERN = /(?:<!--|<40桁|例:|\(未記入\)|TBD)/i;
+  /(?:\bX-(?:0[1-9]|1[0-3])\b|観点\s*(?:0?[1-9]|1[0-7]|19|2[0-3])(?!\d)|変異テスト|pnpm\s+(?:check|test|build|mutate)|型検査|リンク検査|画面確認|キーボード|アクセシビリティ|スキル同期|ローカル動作|公式仕様|初回全件|不合格|失敗|失効|期限切れ|確認中)/i;
+const UPPERCASE_PENDING_TOKEN_PATTERN = /\b(?:TODO|WIP|TBD)\b/;
+const PRE_RELEASE_SATISFIED_PREAMBLE_PATTERN =
+  /^公開前必須(?:項目)?(?:は|が)?(?:すべて|全て|全件)?(?:充足|完了|合格|確認済み?|済み?)(?:しており|して|し|済み)?$/;
+const VIEWPOINT18_ALLOWED_TOKEN_PATTERN =
+  /公開前必須(?:項目)?(?:は|が)(?:すべて|全て|全件)?(?:充足|合格|確認済み|完了|済み|未検証なし|なし)(?:しており|し)?|公開環境|配信版確認|配信版|公開版|本番(?:環境|配信)?|公開\s*URL|観点\s*18(?!\d)|\bX-14\b|公開時必須(?:項目)?|デプロイ後|配信後|公開後|リリース後|確認待ち|確認予定|確認対象|確認済み|検証待ち|検証予定|検証対象|検証済み|実施予定|実施待ち|未検証|未確認|未実施|確認|検証|実施|予定|待ち|のみ|だけ|および|及び|は|が|の|に|を|で|へ|と|し(?:て)?|する|します|です|である|[\s・/／:：()（）、。,，;；\-ー〜「」『』]/gi;
+const UNCONDITIONAL_HARD_FAILURE_PATTERN = /(?:不合格|期限切れ|確認中)/;
+const UNCONDITIONAL_EVIDENCE_FAILURE_PATTERN =
+  /(?:不合格|未検証|期限切れ|確認中)/;
+const JAPANESE_ZERO_OR_NEGATED_AFTER_PATTERN =
+  /^(?:\s*(?:は|が|も)?\s*(?:なし|ない|ありません|ゼロ|して(?:いない|いません|おらず)|せず|しない)|\s*(?:(?:は|が|も)\s*)?(?:[:：=]\s*)?0(?:\s*件)?(?![0-9０-９]|\.[0-9０-９]))/;
+const JAPANESE_ZERO_BEFORE_PATTERN = /(?<![0-9０-９.])0\s*(?:件(?:の)?)?$/;
+const JAPANESE_CURRICULUM_FAILURE_BEFORE_PATTERN = /よくある$/;
+const ENGLISH_FAIL_PATTERN =
+  /(?<![A-Za-z0-9_-])FAIL(?:ED|URES?)?(?![A-Za-z0-9_-])/gi;
+const ENGLISH_ZERO_BEFORE_PATTERN = /(?<![0-9０-９.])0\s+$/;
+const ENGLISH_ZERO_AFTER_PATTERN = /^\s*[:：=]\s*0(?![0-9０-９]|\.[0-9０-９])/;
+const POST_DEPLOY_IN_PROGRESS_NOTE_PATTERN =
+  /(?:配信後|デプロイ後|公開後)の確認中(?:は配信済み・未検証)?/g;
+const ALLOWED_HTML_TAG_PATTERN =
+  /<\/?(?:details|summary|br|code|pre|kbd|sub|sup|b|i|em|strong|a|span|div|p|ul|ol|li|table|thead|tbody|tr|td|th|hr|img|del|ins|mark)(?:\s[^<>\n]*)?\/?>/gi;
+const DETAILS_SUMMARY_WRAPPER_PATTERN =
+  /<\/?details(?:\s[^<>\n]*)?>|<summary(?:\s[^<>\n]*)?>[^<>\n]*<\/summary>|<\/?summary(?:\s[^<>\n]*)?>/gi;
+const PLACEHOLDER_PATTERN =
+  /(?:<!--|<40桁|(?:^|[\s（(「『【])例:|(?:^|[\s（(「『【|`*_~、。,.])未記入(?:$|[\s）)」』】|`*_~、。,.])|\bTBD\b)/;
+const BACKTICK_TEMPLATE_PLACEHOLDER_PATTERN =
+  /^<(?!https?:\/\/)(?:[^<>\n]*[\u0080-\uffff][^<>\n]*|EV-[xX0-9?-]*[xX?][^<>\n]*|(?:base|head|new|old)\s+SHA|id)>$/i;
+export const TEMPLATE_PLACEHOLDER_PATTERN = /<(?!https?:\/\/)[^<>\n]{1,120}>/;
+const BR_TAG_PATTERN = /<br\s*\/?>/gi;
 
 const GITHUB_COMMENT_URL_PATTERN =
   /(?:https?:\/\/|(?<![A-Za-z0-9_.:/-])\/\/)(?:www\.)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:issues|pull)\/(\d+)\/?(?:\?(?:[^#\s()\u0080-\uffff]|\([^#\s()\u0080-\uffff]*\))*)?#issuecomment-(\d+)\b/gi;
@@ -51,9 +78,207 @@ const TRAILING_GH_HTTP_STATUS_PATTERN = /\(HTTP\s+(\d{3})\)\s*$/i;
 export function parseStrictIsoMs(value) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (!ISO_UTC_PATTERN.test(trimmed)) return null;
+  const match = ISO_UTC_PATTERN.exec(trimmed);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
+    return null;
+  }
+
+  if (match[7] !== undefined) {
+    const offH = Number(match[8]);
+    const offM = Number(match[9]);
+    if (offH > 23 || offM > 59) return null;
+  }
+
+  const utcDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utcDate.getUTCFullYear() !== year ||
+    utcDate.getUTCMonth() !== month - 1 ||
+    utcDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
   const ms = Date.parse(trimmed);
   return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Markdown インライン装飾（`**...**`・`__...__`・`` `...` ``・`_..._`・`~~...~~`）を反復除去する。
+ * @param {string} text
+ * @returns {string}
+ */
+function stripMarkdownInlineFormatting(text) {
+  let current = text.replace(BR_TAG_PATTERN, '\n').trim();
+  for (let pass = 0; pass < 4; pass += 1) {
+    const next = current
+      .replace(/`([^`\n]+)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .replace(/~~([^~]+)~~/g, '$1')
+      .replace(/(?<![A-Za-z0-9_])_([^_\n]+)_(?![A-Za-z0-9_])/g, '$1')
+      .trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * 値が空・空白のみ・「なし / 特になし / 未記入 / none / n/a」・ダッシュや区切り記号のみかを判定する。
+ * Markdown インライン装飾（`**...**`・`` `...` ``・`_..._`・`~~...~~`）を除いて評価する。
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isNoneOrEmptyValue(value) {
+  if (typeof value !== 'string') return true;
+  const plain = stripMarkdownInlineFormatting(value);
+  return plain.length === 0 || NONE_OR_EMPTY_VALUE_PATTERN.test(plain);
+}
+
+/**
+ * テンプレートプレースホルダ（`<EV-xxxx>`・日本語プレースホルダ等）以外のインラインコードスパンを除去する。
+ * @param {string} text
+ * @returns {string}
+ */
+function stripNonPlaceholderInlineCodeSpans(text) {
+  return text.replace(/`([^`\n]+)`/g, (fullMatch, inner) => {
+    const trimmed = inner.trim();
+    if (BACKTICK_TEMPLATE_PLACEHOLDER_PATTERN.test(trimmed)) {
+      return fullMatch;
+    }
+    return ' ';
+  });
+}
+
+/**
+ * テンプレート未記入プレースホルダ（`<!--`, `例:`, `未記入`, `（未記入）`, `(未記入)`, `TBD`, `<...>` 等）を含むか判定する。
+ * インラインコードスパン（テンプレートプレースホルダを除く）、標準 HTML タグ、`<https://...>` 自動リンクは除外する。
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isPlaceholderText(value) {
+  if (typeof value !== 'string') return false;
+  if (PLACEHOLDER_PATTERN.test(value)) return true;
+  const withoutAllowedHtml = value.replace(ALLOWED_HTML_TAG_PATTERN, '\n');
+  if (PLACEHOLDER_PATTERN.test(withoutAllowedHtml)) return true;
+  const withoutInlineCode = stripNonPlaceholderInlineCodeSpans(value).replace(
+    ALLOWED_HTML_TAG_PATTERN,
+    '\n',
+  );
+  return TEMPLATE_PLACEHOLDER_PATTERN.test(withoutInlineCode);
+}
+
+/**
+ * 文字列内の対象語（`失効` / `失敗` / `未確認`）について、ゼロ件または明示的否定を伴わない出現が 1 つでもあるか判定する。
+ * @param {string} text
+ * @param {RegExp} tokenPattern
+ * @param {RegExp | null} [allowedBeforePattern]
+ * @returns {boolean}
+ */
+function hasUnnegatedJapaneseToken(
+  text,
+  tokenPattern,
+  allowedBeforePattern = null,
+) {
+  for (const match of text.matchAll(tokenPattern)) {
+    const idx = match.index ?? 0;
+    const before = text.slice(0, idx);
+    const after = text.slice(idx + match[0].length);
+    if (
+      JAPANESE_ZERO_OR_NEGATED_AFTER_PATTERN.test(after) ||
+      JAPANESE_ZERO_BEFORE_PATTERN.test(before) ||
+      allowedBeforePattern?.test(before)
+    ) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 独立した英語の `FAIL` / `FAILED` / `FAILURE` / `FAILURES` が前後ゼロ件表現以外で出現するか判定する。
+ * @param {string} text
+ * @returns {boolean}
+ */
+function hasUnnegatedEnglishFailure(text) {
+  for (const match of text.matchAll(ENGLISH_FAIL_PATTERN)) {
+    const idx = match.index ?? 0;
+    const before = text.slice(0, idx);
+    const after = text.slice(idx + match[0].length);
+    if (
+      ENGLISH_ZERO_BEFORE_PATTERN.test(before) ||
+      ENGLISH_ZERO_AFTER_PATTERN.test(after)
+    ) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 証跡コメント本文向けのハード不合格・失効・失敗（明示的ゼロ件・否定・章節名を除く）・未完了シグナルを判定する。
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+function hasHardFailureOrInvalid(text) {
+  if (typeof text !== 'string') return false;
+  if (
+    UNCONDITIONAL_HARD_FAILURE_PATTERN.test(text) ||
+    UPPERCASE_PENDING_TOKEN_PATTERN.test(text)
+  ) {
+    return true;
+  }
+  if (hasUnnegatedJapaneseToken(text, /失効/g)) return true;
+  if (
+    hasUnnegatedJapaneseToken(
+      text,
+      /失敗/g,
+      JAPANESE_CURRICULUM_FAILURE_BEFORE_PATTERN,
+    )
+  ) {
+    return true;
+  }
+  return hasUnnegatedEnglishFailure(text);
+}
+
+/**
+ * PR 正本メモの `確認結果・証跡リンク` 欄における不合格・未検証・未確認・失効・失敗シグナルを判定する。
+ * `失敗 0 件`・`失敗は0件`・`失敗なし`・`0 failed`・`failed=0`・`失効なし`・`失効がない`・`よくある失敗`・`未確認 0 件` 等の
+ * 明示的ゼロ件・否定・章節名は許容する。
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function hasEvidenceFailureSignal(text) {
+  if (typeof text !== 'string') return false;
+  if (
+    UNCONDITIONAL_EVIDENCE_FAILURE_PATTERN.test(text) ||
+    UPPERCASE_PENDING_TOKEN_PATTERN.test(text)
+  ) {
+    return true;
+  }
+  if (hasUnnegatedJapaneseToken(text, /失効/g)) return true;
+  if (
+    hasUnnegatedJapaneseToken(
+      text,
+      /失敗/g,
+      JAPANESE_CURRICULUM_FAILURE_BEFORE_PATTERN,
+    )
+  ) {
+    return true;
+  }
+  if (hasUnnegatedJapaneseToken(text, /未確認/g)) return true;
+  return hasUnnegatedEnglishFailure(text);
 }
 
 /**
@@ -297,6 +522,7 @@ export function evaluateHoldIssue(
  *   cfDeployedMs: number | null,
  *   cfVersionId: string | null,
  *   cfDeploymentId: string | null,
+ *   liveProbeStatus: 'match' | 'mismatch' | 'unknown' | null,
  * }}
  */
 export function extractRealCfDeploymentMeta({
@@ -319,6 +545,7 @@ export function extractRealCfDeploymentMeta({
       cfDeployedMs: null,
       cfVersionId: null,
       cfDeploymentId: null,
+      liveProbeStatus: null,
     };
   }
 
@@ -351,11 +578,25 @@ export function extractRealCfDeploymentMeta({
       ? cleanMetaToken(payload?.cfDeploymentId)
       : null);
 
+  /** @type {'match' | 'mismatch' | 'unknown' | null} */
+  let liveProbeStatus = null;
+  if (parsedDesc.ok && typeof parsedDesc.fields.probe === 'string') {
+    const normalizedProbe = parsedDesc.fields.probe.trim();
+    if (
+      normalizedProbe === 'match' ||
+      normalizedProbe === 'mismatch' ||
+      normalizedProbe === 'unknown'
+    ) {
+      liveProbeStatus = normalizedProbe;
+    }
+  }
+
   return {
     cfDeployedAt,
     cfDeployedMs,
     cfVersionId,
     cfDeploymentId,
+    liveProbeStatus,
   };
 }
 
@@ -634,9 +875,54 @@ function stripInlineFormatting(text) {
 }
 
 /**
+ * `なし（...）` のように先頭が「なし」系トークンかつ末尾まで単一の対応括弧で閉じている場合、
+ * 括弧内の文字列を返す。該当しない場合は `null`。
+ * @param {string} text
+ * @returns {string | null}
+ */
+function extractNoneParentheticalNote(text) {
+  const match = UNVERIFIED_NONE_PREFIX_PATTERN.exec(text);
+  if (!match) return null;
+  const openIndex = match[0].length - 1;
+  let depth = 0;
+  for (let i = openIndex; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '(' || ch === '（') {
+      depth += 1;
+    } else if (ch === ')' || ch === '）') {
+      depth -= 1;
+      if (depth === 0) {
+        if (i !== text.length - 1) return null;
+        return text.slice(openIndex + 1, i).trim();
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 節が観点 18（X-14・公開時必須）のデプロイ後確認待ちのみを表しているかを肯定ホワイトリストで判定する。
+ * 他の未検証項目（実機 E2E・手動テスト・画面確認等）が同一節に混在する場合は必ず `false` を返す。
+ * @param {string} clause
+ * @returns {boolean}
+ */
+function isStrictViewpoint18OnlyClause(clause) {
+  if (clause.length === 0) return false;
+  if (
+    NON_POST_DEPLOY_REQUIRED_PATTERN.test(clause) ||
+    UPPERCASE_PENDING_TOKEN_PATTERN.test(clause)
+  ) {
+    return false;
+  }
+  if (!VIEWPOINT18_SUBJECT_PATTERN.test(clause)) return false;
+  const remainder = clause.replace(VIEWPOINT18_ALLOWED_TOKEN_PATTERN, '');
+  return remainder.length === 0;
+}
+
+/**
  * `未検証の必須項目と理由` 欄（または証跡コメント内の未検証項目行）を分類する。
  * 観点 18（X-14・公開時必須）のデプロイ後確認待ちのみが残る場合に限り自動配信を許可し、
- * 公開前必須項目（X-01〜X-13・観点 1〜17・変異テスト等）が 1 件でも混在していれば拒否する。
+ * 公開前必須項目（X-01〜X-13・観点 1〜17・変異テスト・実機 E2E 等）が 1 件でも混在していれば拒否する。
  * @param {unknown} rawCell
  * @returns {{
  *   ok: boolean,
@@ -654,8 +940,10 @@ export function classifyUnverifiedItems(rawCell) {
       hasPostDeployWaitingOnly: false,
     };
   }
-  const normalized = stripInlineFormatting(rawCell);
-  if (normalized.length === 0 || PLACEHOLDER_PATTERN.test(normalized)) {
+  const normalized = stripInlineFormatting(
+    rawCell.replace(BR_TAG_PATTERN, '\n'),
+  );
+  if (normalized.length === 0 || isPlaceholderText(normalized)) {
     return {
       ok: false,
       reason: 'UNVERIFIED_FIELD_MISSING',
@@ -685,19 +973,29 @@ export function classifyUnverifiedItems(rawCell) {
   }
 
   let hasPostDeployWaitingOnly = false;
+  let hasPreReleaseSatisfiedPreamble = false;
   for (const clause of clauses) {
     if (UNVERIFIED_ALLOWED_NONE_PATTERN.test(clause)) {
       continue;
     }
-    if (NON_POST_DEPLOY_REQUIRED_PATTERN.test(clause)) {
-      return {
-        ok: false,
-        reason: 'REQUIRED_ITEMS_UNVERIFIED',
-        hasPreReleaseUnverified: true,
-        hasPostDeployWaitingOnly: false,
-      };
+    if (PRE_RELEASE_SATISFIED_PREAMBLE_PATTERN.test(clause)) {
+      hasPreReleaseSatisfiedPreamble = true;
+      continue;
     }
-    if (!VIEWPOINT18_SUBJECT_PATTERN.test(clause)) {
+    const noneNote = extractNoneParentheticalNote(clause);
+    if (noneNote !== null) {
+      if (!isStrictViewpoint18OnlyClause(noneNote)) {
+        return {
+          ok: false,
+          reason: 'REQUIRED_ITEMS_UNVERIFIED',
+          hasPreReleaseUnverified: true,
+          hasPostDeployWaitingOnly: false,
+        };
+      }
+      hasPostDeployWaitingOnly = true;
+      continue;
+    }
+    if (!isStrictViewpoint18OnlyClause(clause)) {
       return {
         ok: false,
         reason: 'REQUIRED_ITEMS_UNVERIFIED',
@@ -706,6 +1004,15 @@ export function classifyUnverifiedItems(rawCell) {
       };
     }
     hasPostDeployWaitingOnly = true;
+  }
+
+  if (hasPreReleaseSatisfiedPreamble && !hasPostDeployWaitingOnly) {
+    return {
+      ok: false,
+      reason: 'REQUIRED_ITEMS_UNVERIFIED',
+      hasPreReleaseUnverified: true,
+      hasPostDeployWaitingOnly: false,
+    };
   }
 
   return {
@@ -800,17 +1107,20 @@ export function parseCanonicalPrMemo(body, repoFullName) {
       return { ok: false, reason: 'DUPLICATE_MEMO_ROW' };
     }
     const value = cells.slice(1).join(' | ').trim();
-    rows.set(key, value.replace(/^`([^`]+)`$/, '$1').trim());
+    rows.set(key, value);
   }
 
-  const lastDeployedSha = rows.get('前回配信 SHA') ?? '';
-  const baseSha = rows.get('base SHA') ?? '';
-  const headSha = rows.get('head SHA') ?? '';
-  const holdEventId = rows.get('保留解除基準') ?? '';
+  /** @param {string} raw */
+  const unwrapCodeToken = (raw) => raw.replace(/^`([^`]+)`$/, '$1').trim();
+
+  const lastDeployedSha = unwrapCodeToken(rows.get('前回配信 SHA') ?? '');
+  const baseSha = unwrapCodeToken(rows.get('base SHA') ?? '');
+  const headSha = unwrapCodeToken(rows.get('head SHA') ?? '');
+  const holdEventId = unwrapCodeToken(rows.get('保留解除基準') ?? '');
   const impactSummary = rows.get('影響範囲と選定理由') ?? '';
   const evidenceCell = rows.get('確認結果・証跡リンク') ?? '';
   const unverifiedCell = rows.get('未検証の必須項目と理由') ?? '';
-  const decision = rows.get('公開前判定') ?? '';
+  const decision = unwrapCodeToken(rows.get('公開前判定') ?? '');
 
   const expectedRepoLower = repoFullName.trim().toLowerCase();
 
@@ -890,16 +1200,16 @@ export function parseCanonicalPrMemo(body, repoFullName) {
 export function validateCanonicalMemoContent(parsed) {
   const { impactSummary, evidenceCell, unverifiedCell, externalEvidenceUrls } =
     parsed.memo;
-  if (impactSummary.length === 0 || PLACEHOLDER_PATTERN.test(impactSummary)) {
+  if (isNoneOrEmptyValue(impactSummary) || isPlaceholderText(impactSummary)) {
     return { ok: false, reason: 'IMPACT_SUMMARY_MISSING' };
   }
   if (externalEvidenceUrls.length > 0) {
     return { ok: false, reason: 'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE' };
   }
   if (
-    evidenceCell.length === 0 ||
-    PLACEHOLDER_PATTERN.test(evidenceCell) ||
-    EVIDENCE_FAILURE_OR_INVALID_PATTERN.test(evidenceCell)
+    isNoneOrEmptyValue(evidenceCell) ||
+    isPlaceholderText(evidenceCell) ||
+    hasEvidenceFailureSignal(evidenceCell)
   ) {
     return { ok: false, reason: 'EVIDENCE_INVALID_OR_FAILED' };
   }
@@ -911,54 +1221,218 @@ export function validateCanonicalMemoContent(parsed) {
 }
 
 /**
+ * @param {string} trimmed
+ * @returns {boolean}
+ */
+function isClosedTableRowLine(trimmed) {
+  return (
+    trimmed.startsWith('|') &&
+    trimmed.endsWith('|') &&
+    !isEscapedAt(trimmed, trimmed.length - 1)
+  );
+}
+
+/**
+ * @param {readonly string[]} cells
+ * @returns {boolean}
+ */
+function isTableSeparatorCells(cells) {
+  return (
+    cells.length > 0 &&
+    cells.every((c) => TABLE_SEPARATOR_CELL_PATTERN.test(c.replace(/\s+/g, '')))
+  );
+}
+
+/**
+ * 証跡コメント内の未検証項目テーブル行を列単位（対象・区分・理由・影響）で検証する。
+ * 全セルが「なし」系、または観点 18（X-14・公開時必須）のみのデプロイ後確認待ち行である場合のみ許可する。
+ * @param {readonly string[]} cells
+ * @param {readonly string[] | null} activeTableHeaders
+ * @returns {boolean}
+ */
+function isAllowedUnverifiedTableRow(cells, activeTableHeaders) {
+  const allNone = cells.every((c) => {
+    const cleanCell = stripInlineFormatting(c);
+    return (
+      cleanCell.length === 0 || UNVERIFIED_ALLOWED_NONE_PATTERN.test(cleanCell)
+    );
+  });
+  if (allNone) return true;
+
+  const headerCategoryIdx = activeTableHeaders
+    ? activeTableHeaders.findIndex((h) => /区分/.test(h))
+    : -1;
+  const useStructuredColumns =
+    headerCategoryIdx >= 0 ||
+    (activeTableHeaders === null && cells.length >= 3);
+
+  if (!useStructuredColumns) {
+    const rowJoined = cells.join(' ');
+    if (hasHardFailureOrInvalid(rowJoined)) return false;
+    return classifyUnverifiedItems(rowJoined).ok;
+  }
+
+  const subjectIdx = activeTableHeaders
+    ? Math.max(
+        0,
+        activeTableHeaders.findIndex((h) => /対象|観点|項目/.test(h)),
+      )
+    : 0;
+  const categoryIdx = headerCategoryIdx >= 0 ? headerCategoryIdx : 1;
+  const reasonIdx = activeTableHeaders
+    ? activeTableHeaders.findIndex((h) => /理由/.test(h))
+    : 2;
+  const impactIdx = activeTableHeaders
+    ? activeTableHeaders.findIndex((h) => /影響|可否|判定/.test(h))
+    : cells.length >= 4
+      ? 3
+      : -1;
+
+  const subjectCell = stripInlineFormatting(cells[subjectIdx] ?? '');
+  const categoryCell = stripInlineFormatting(cells[categoryIdx] ?? '');
+  const reasonCell =
+    reasonIdx >= 0 ? stripInlineFormatting(cells[reasonIdx] ?? '') : '';
+  const impactCell =
+    impactIdx >= 0 ? stripInlineFormatting(cells[impactIdx] ?? '') : '';
+
+  if (categoryCell !== '公開時必須') return false;
+  if (subjectCell.length === 0) return false;
+  if (!isStrictViewpoint18OnlyClause(`${subjectCell} ${categoryCell}`)) {
+    return false;
+  }
+
+  if (reasonIdx >= 0) {
+    if (reasonCell.length === 0 || hasHardFailureOrInvalid(reasonCell)) {
+      return false;
+    }
+    const reasonOk =
+      classifyUnverifiedItems(reasonCell).ok ||
+      isStrictViewpoint18OnlyClause(
+        `${subjectCell} ${categoryCell}（${reasonCell}）`,
+      );
+    if (!reasonOk) return false;
+  }
+
+  if (impactIdx >= 0 && impactCell.length > 0) {
+    if (/公開保留/.test(impactCell)) return false;
+    const impactWithoutPostDeployNote = impactCell.replace(
+      POST_DEPLOY_IN_PROGRESS_NOTE_PATTERN,
+      '',
+    );
+    if (
+      hasHardFailureOrInvalid(impactWithoutPostDeployNote) ||
+      /未検証/.test(impactWithoutPostDeployNote) ||
+      hasUnnegatedJapaneseToken(impactWithoutPostDeployNote, /未確認/g)
+    ) {
+      return false;
+    }
+  }
+
+  const checkedIndices = new Set(
+    [subjectIdx, categoryIdx, reasonIdx, impactIdx].filter((idx) => idx >= 0),
+  );
+  for (let idx = 0; idx < cells.length; idx += 1) {
+    if (checkedIndices.has(idx)) continue;
+    const extraCell = stripInlineFormatting(cells[idx]);
+    if (
+      extraCell.length > 0 &&
+      (hasHardFailureOrInvalid(extraCell) ||
+        /公開保留|未検証/.test(extraCell) ||
+        hasUnnegatedJapaneseToken(extraCell, /未確認/g))
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
  * 参照証跡コメント本文の妥当性を構造的に検証する。
- * 標準見出し（`### 未検証の必須項目と理由`）や「なし」、および観点 18（X-14・公開時必須）のみの未検証行は許容しつつ、
- * 不合格・失効・TODO/WIP および公開前必須項目の未検証を確実に拒否する。
+ * 可視本文が空（HTML コメントやコードフェンス、見出し・空表・空 `<details>` のみ等）の場合は
+ * `EVIDENCE_COMMENT_EMPTY` を返す。
+ * テーブルのヘッダ行＋区切り行を動的に識別し、公式マトリクスの記入済み表（再利用根拠の「失効がない」や
+ * 観点 18・公開時必須のみの行）を許容しつつ、未記入テンプレート・未確認・不合格・失敗・失効・公開前必須の未検証を拒否する。
  * @param {string} commentBody
- * @returns {{ ok: boolean, reason: string }}
+ * @returns {{ ok: boolean, reason: 'OK' | 'EVIDENCE_COMMENT_EMPTY' | 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' }}
  */
 export function verifyEvidenceCommentBody(commentBody) {
+  if (typeof commentBody !== 'string') {
+    return { ok: false, reason: 'EVIDENCE_COMMENT_EMPTY' };
+  }
   const visible = stripVisibleMarkdownIgnoredRegions(commentBody);
   const lines = visible.split(/\r?\n/);
+  let hasVisibleContent = false;
   let inUnverifiedSection = false;
+  /** @type {string[] | null} */
+  let activeTableHeaders = null;
 
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (trimmed.length === 0) continue;
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed.length === 0) {
+      activeTableHeaders = null;
+      continue;
+    }
 
-    const headingMatch = /^#{1,6}\s+(.+)$/.exec(trimmed);
+    const headingMatch = /^#{1,6}(?:\s+(.*))?$/.exec(trimmed);
     if (headingMatch) {
-      const title = headingMatch[1].trim();
+      activeTableHeaders = null;
+      const title = (headingMatch[1] ?? '').trim();
       inUnverifiedSection = /未検証/.test(title);
-      if (HARD_FAILURE_OR_INVALID_PATTERN.test(title)) {
+      if (
+        title.length > 0 &&
+        (isPlaceholderText(title) ||
+          hasHardFailureOrInvalid(title) ||
+          hasUnnegatedJapaneseToken(title, /未確認/g))
+      ) {
         return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
       }
       continue;
     }
 
-    if (
-      trimmed.startsWith('|') &&
-      trimmed.endsWith('|') &&
-      !isEscapedAt(trimmed, trimmed.length - 1)
-    ) {
+    if (isClosedTableRowLine(trimmed)) {
       const cells = splitMarkdownTableCells(trimmed);
-      if (
-        cells.length === 0 ||
-        cells.every((c) =>
-          TABLE_SEPARATOR_CELL_PATTERN.test(c.replace(/\s+/g, '')),
-        )
-      ) {
+      if (cells.length === 0 || isTableSeparatorCells(cells)) {
         continue;
       }
+
+      if (i + 1 < lines.length) {
+        const nextTrimmed = lines[i + 1].trim();
+        if (
+          isClosedTableRowLine(nextTrimmed) &&
+          isTableSeparatorCells(splitMarkdownTableCells(nextTrimmed))
+        ) {
+          if (
+            cells.some((c) => isPlaceholderText(c)) ||
+            hasHardFailureOrInvalid(cells.join(' '))
+          ) {
+            return {
+              ok: false,
+              reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+            };
+          }
+          activeTableHeaders = cells.map((c) => stripInlineFormatting(c));
+          i += 1;
+          continue;
+        }
+      }
+
+      if (cells.some((c) => isPlaceholderText(c))) {
+        return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
+      }
+
+      if (cells.some((c) => c.trim().length > 0)) {
+        hasVisibleContent = true;
+      }
+
       const firstCell = stripInlineFormatting(cells[0]);
+      const hasCategoryHeader =
+        activeTableHeaders?.some((h) => /区分/.test(h)) ?? false;
       if (
-        firstCell === '項目' ||
-        firstCell === '観点' ||
-        firstCell === '項目 ID'
+        !hasCategoryHeader &&
+        /^未検証/.test(firstCell) &&
+        cells.length >= 2
       ) {
-        continue;
-      }
-      if (/^未検証/.test(firstCell) && cells.length >= 2) {
         const valCheck = classifyUnverifiedItems(cells.slice(1).join(' '));
         if (!valCheck.ok) {
           return {
@@ -969,48 +1443,81 @@ export function verifyEvidenceCommentBody(commentBody) {
         continue;
       }
 
+      const tableHasUnverifiedHeader =
+        activeTableHeaders?.some((h) => /未検証/.test(h)) ?? false;
+      if (inUnverifiedSection || tableHasUnverifiedHeader) {
+        if (!isAllowedUnverifiedTableRow(cells, activeTableHeaders)) {
+          return {
+            ok: false,
+            reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+          };
+        }
+        continue;
+      }
+
       const rowJoined = cells.join(' ');
-      if (HARD_FAILURE_OR_INVALID_PATTERN.test(rowJoined)) {
+      if (hasHardFailureOrInvalid(rowJoined)) {
         return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
       }
-      if (inUnverifiedSection || /未検証/.test(rowJoined)) {
-        const allNone = cells.every((c) => {
-          const cleanCell = stripInlineFormatting(c);
-          return (
-            cleanCell.length === 0 ||
-            UNVERIFIED_ALLOWED_NONE_PATTERN.test(cleanCell)
-          );
-        });
-        if (!allNone) {
-          const rowCheck = classifyUnverifiedItems(rowJoined);
-          if (!rowCheck.ok) {
-            return {
-              ok: false,
-              reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
-            };
-          }
+      if (
+        /未検証/.test(rowJoined) ||
+        hasUnnegatedJapaneseToken(rowJoined, /未確認/g)
+      ) {
+        if (!isAllowedUnverifiedTableRow(cells, activeTableHeaders)) {
+          return {
+            ok: false,
+            reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+          };
         }
       }
       continue;
     }
 
+    activeTableHeaders = null;
+
+    if (THEMATIC_BREAK_LINE_PATTERN.test(trimmed)) {
+      continue;
+    }
+
+    if (isPlaceholderText(trimmed) || hasHardFailureOrInvalid(trimmed)) {
+      return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
+    }
+
+    const contentWithoutDetailsWrapper = trimmed
+      .replace(DETAILS_SUMMARY_WRAPPER_PATTERN, '')
+      .trim();
+    if (contentWithoutDetailsWrapper.length === 0) {
+      if (hasUnnegatedJapaneseToken(trimmed, /未確認/g)) {
+        return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
+      }
+      continue;
+    }
+
+    if (!isNoneOrEmptyValue(contentWithoutDetailsWrapper)) {
+      hasVisibleContent = true;
+    }
+
     if (inUnverifiedSection) {
-      const secCheck = classifyUnverifiedItems(trimmed);
+      const secCheck = classifyUnverifiedItems(contentWithoutDetailsWrapper);
       if (!secCheck.ok) {
         return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
       }
       continue;
     }
 
-    if (HARD_FAILURE_OR_INVALID_PATTERN.test(trimmed)) {
-      return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
-    }
-    if (/未検証/.test(trimmed)) {
-      const lineCheck = classifyUnverifiedItems(trimmed);
+    if (
+      /未検証/.test(contentWithoutDetailsWrapper) ||
+      hasUnnegatedJapaneseToken(trimmed, /未確認/g)
+    ) {
+      const lineCheck = classifyUnverifiedItems(contentWithoutDetailsWrapper);
       if (!lineCheck.ok) {
         return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
       }
     }
+  }
+
+  if (!hasVisibleContent) {
+    return { ok: false, reason: 'EVIDENCE_COMMENT_EMPTY' };
   }
 
   return { ok: true, reason: 'OK' };

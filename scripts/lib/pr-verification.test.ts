@@ -4,6 +4,7 @@ import {
   fetchHoldIssueGraphql,
   fetchProductionDeploymentsGraphql,
   fetchUndeployedCumulativeBestEffort,
+  verifyPrEvidenceReferences,
 } from '../pr-verification-check.mjs';
 import {
   deriveLiveDeploymentState,
@@ -28,6 +29,7 @@ import {
   GUIDE_MARKER_PREFIX,
   isAuthorizedSource,
   isBotSource,
+  isDependabotPr,
   matchSha,
   type PullRequestComment,
   type PullRequestMeta,
@@ -39,6 +41,7 @@ import {
   renderVerificationGuide,
   selectLatestProductionDeployment,
   selectLatestProductionDeploymentWithStatus,
+  validateReferencedEvidenceComment,
 } from './pr-verification.mjs';
 
 const BASE_A = '3d0513c000000000000000000000000000000001';
@@ -1051,7 +1054,7 @@ describe('parseVerificationRecord', () => {
 | 統合候補 SHA | \`${MERGE_SHA}\` |
 | 影響先 | \`docs/a.md\` |
 | 証跡 | CI run passed |
-| 未検証 | --- |
+| 未検証 | - |
 `;
     const parsedSeparate = parseVerificationRecord({
       kind: 'pr-body',
@@ -5260,7 +5263,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     );
     checkReason(
       makePr({
-        user: { login: 'dependabot[bot]', type: 'Bot' },
+        user: { login: 'renovate[bot]', type: 'Bot' },
         body: makeV3PrBody(),
       }),
       [],
@@ -6271,6 +6274,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
           ...parityReleaseContext,
           repoFullName: effectiveRepo,
         },
+        evidenceVerification: { status: 'verified', reasons: [] },
       });
       const gateResult = evaluateNormalPrRelease({
         repoFullName: effectiveRepo,
@@ -6691,9 +6695,9 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       expect(skippedRes.reasons, String(emptyAuthor)).toEqual([]);
     }
 
-    // Bot PR reports bot reason without duplicate UNTRUSTED_PR_AUTHOR
+    // Non-Dependabot Bot PR reports bot reason without duplicate UNTRUSTED_PR_AUTHOR
     const botPr = makePr({
-      user: { login: 'dependabot[bot]', type: 'Bot' },
+      user: { login: 'renovate[bot]', type: 'Bot' },
       body: validBody,
     });
     const botRes = evaluateAutoDeployReadiness({
@@ -7075,5 +7079,1611 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         errors: [{ message: 'GraphQL hold fetch failed' }],
       })),
     ).toThrow('GraphQL hold fetch failed');
+  });
+
+  it('P1-1: unifies placeholder, failure, and unverified classification across evaluateVerificationRecords, evaluateAutoDeployReadiness, and evaluateNormalPrRelease', () => {
+    const repoFullName = 'rymetry/e2e-zero-to-hero';
+    const owners = ['rymetry'];
+
+    const holdStateGate = evaluateHoldIssue(
+      {
+        number: 80,
+        repo: repoFullName,
+        isPullRequest: false,
+        author: 'rymetry',
+        state: 'CLOSED',
+        stateReason: 'COMPLETED',
+        latestClosedEvent: {
+          id: HOLD_EVENT_1,
+          createdAt: '2026-12-19T01:00:00Z',
+          actor: 'rymetry',
+          closer: null,
+        },
+      },
+      { expectedRepo: repoFullName, expectedIssueNumber: 80, owners },
+    );
+    const liveStateGate = deriveLiveDeploymentState([
+      {
+        databaseId: 10,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: DEPLOYED_A,
+        payload: {
+          schema: DEPLOY_RECORD_SCHEMA,
+          deployMode: 'forward',
+          deployRequestId: 'req-p1-1',
+          targetSha: DEPLOYED_A,
+        },
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=2026-12-19T00:30:00Z ver=cf-v1 dep=cf-d1',
+      },
+    ]);
+    const isAncestorFn = (ancestor: string, descendant: string) => {
+      if (ancestor === MERGE_SHA && descendant === DEPLOYED_A) return false;
+      if (ancestor === DEPLOYED_A && descendant === MERGE_SHA) return true;
+      return false;
+    };
+    const emptyEvidenceContext = {
+      commentsById: new Map(),
+      runsById: new Map(),
+    };
+    const releaseCtx: ReleaseContext = {
+      ...readyReleaseContext,
+      repoFullName,
+    };
+
+    const runGate = (body: string) =>
+      evaluateNormalPrRelease({
+        repoFullName,
+        pr: {
+          number: 78,
+          body,
+          createdAt: '2026-12-19T01:20:00Z',
+          lastEditedAt: null,
+          mergedAt: '2026-12-19T02:00:00Z',
+          mergedBy: 'rymetry',
+          mergeCommitSha: MERGE_SHA,
+          firstParentSha: BASE_A,
+          baseSha: BASE_A,
+          headSha: HEAD_1,
+          mergeTreeSha: HEAD_3,
+          headTreeSha: HEAD_3,
+          author: 'rymetry',
+          editor: null,
+          edits: [],
+          editsTotalCount: 0,
+          requiredCheckPassed: true,
+        },
+        evidenceContext: emptyEvidenceContext,
+        holdState: holdStateGate,
+        liveState: liveStateGate,
+        isAncestorFn,
+        owners,
+      });
+
+    const cases: Array<{
+      label: string;
+      body: string;
+      expectedRecordStatus: 'current' | 'missing';
+      expectedHasUnverified: boolean;
+      expectedAutoDeploy: boolean;
+      expectedGateReason: string;
+    }> = [
+      {
+        label: 'unfilled impact and evidence placeholders',
+        body: makeV3PrBody({
+          impact: '<変更箇所、影響する章・機能・経路と選定理由>',
+          result: '<実施した確認結果と証跡要約または証跡リンク>',
+        }),
+        expectedRecordStatus: 'missing',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'IMPACT_SUMMARY_MISSING',
+      },
+      {
+        label: 'unfilled evidence placeholder with filled impact',
+        body: makeV3PrBody({
+          impact: '`docs/release-checklist.md` の直接変更',
+          result: '<実施した確認結果と証跡要約または証跡リンク>',
+        }),
+        expectedRecordStatus: 'missing',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'EVIDENCE_INVALID_OR_FAILED',
+      },
+      {
+        label: '例: placeholder in impact summary',
+        body: makeV3PrBody({
+          impact: '例: docs/release-checklist.md の変更',
+        }),
+        expectedRecordStatus: 'missing',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'IMPACT_SUMMARY_MISSING',
+      },
+      {
+        label: 'TBD placeholder in evidence',
+        body: makeV3PrBody({
+          result: 'TBD',
+        }),
+        expectedRecordStatus: 'missing',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'EVIDENCE_INVALID_OR_FAILED',
+      },
+      {
+        label: '(未記入) placeholder in unverified field',
+        body: makeV3PrBody({
+          unverified: '(未記入)',
+        }),
+        expectedRecordStatus: 'missing',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'UNVERIFIED_FIELD_MISSING',
+      },
+      {
+        label: 'なし in impact summary',
+        body: makeV3PrBody({ impact: 'なし' }),
+        expectedRecordStatus: 'missing',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'IMPACT_SUMMARY_MISSING',
+      },
+      {
+        label: 'なし in evidence cell',
+        body: makeV3PrBody({ result: 'なし' }),
+        expectedRecordStatus: 'missing',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'EVIDENCE_INVALID_OR_FAILED',
+      },
+      {
+        label: 'pnpm test 失敗 in evidence cell',
+        body: makeV3PrBody({ result: 'pnpm test 失敗' }),
+        expectedRecordStatus: 'missing',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'EVIDENCE_INVALID_OR_FAILED',
+      },
+      {
+        label: 'FAILED in evidence cell',
+        body: makeV3PrBody({ result: 'pnpm test FAILED (1 failure)' }),
+        expectedRecordStatus: 'missing',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'EVIDENCE_INVALID_OR_FAILED',
+      },
+      {
+        label: '観点 18 と実機 E2E は未検証 (mixed pre-release unverified)',
+        body: makeV3PrBody({ unverified: '観点 18 と実機 E2E は未検証' }),
+        expectedRecordStatus: 'current',
+        expectedHasUnverified: true,
+        expectedAutoDeploy: false,
+        expectedGateReason: 'REQUIRED_ITEMS_UNVERIFIED',
+      },
+      {
+        label: 'valid local prose without URLs and negated zero failures',
+        body: makeV3PrBody({
+          impact: '`docs/release-checklist.md` の直接変更と相対リンク確認',
+          result: '`pnpm check`・`pnpm test`・`pnpm build` 合格（失敗 0 件）',
+          unverified: 'なし',
+        }),
+        expectedRecordStatus: 'current',
+        expectedHasUnverified: false,
+        expectedAutoDeploy: true,
+        expectedGateReason: 'ELIGIBLE',
+      },
+    ];
+
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const tc of cases) {
+      const prMeta = makePr({
+        number: 78,
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        user: { login: 'rymetry', type: 'User' },
+        body: tc.body,
+      });
+      const evaluation = evaluateVerificationRecords({
+        pr: prMeta,
+        comments: [],
+      });
+      const readiness = evaluateAutoDeployReadiness({
+        pr: prMeta,
+        evaluation,
+        releaseContext: releaseCtx,
+      });
+      const gateResult = runGate(tc.body);
+
+      expect(evaluation.status, tc.label).toBe(tc.expectedRecordStatus);
+      expect(evaluation.hasUnverifiedItems, tc.label).toBe(
+        tc.expectedHasUnverified,
+      );
+      expect(readiness.eligible, tc.label).toBe(tc.expectedAutoDeploy);
+      expect(gateResult.ok, tc.label).toBe(tc.expectedAutoDeploy);
+      expect(gateResult.reason, tc.label).toBe(tc.expectedGateReason);
+    }
+
+    // Guide-to-gate integration test: extract real template snippet rendered by planVerificationGuide,
+    // replace ONLY <公開可能 / 公開保留> -> 公開可能, and confirm BOTH guide readiness and deploy-gate reject it.
+    const emptyPr = makePr({
+      number: 78,
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      user: { login: 'rymetry', type: 'User' },
+      body: '',
+    });
+    const emptyEval = evaluateVerificationRecords({
+      pr: emptyPr,
+      comments: [],
+    });
+    const baseImpact = analyzeImpact({
+      prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const guidePlan = planVerificationGuide({
+      pr: emptyPr,
+      comments: [],
+      evaluation: emptyEval,
+      impact: baseImpact,
+      releaseContext: releaseCtx,
+    });
+    expect(guidePlan.kind).toBe('create');
+    if (guidePlan.kind !== 'create') throw new Error('expected create');
+    expect(guidePlan.body).toBe(
+      renderVerificationGuide({
+        pr: emptyPr,
+        comments: [],
+        evaluation: emptyEval,
+        impact: baseImpact,
+        releaseContext: releaseCtx,
+      }),
+    );
+
+    const snippetMatch = /```markdown\n([\s\S]*?)\n```/.exec(guidePlan.body);
+    expect(snippetMatch).not.toBeNull();
+    const decisionOnlyBody = (snippetMatch?.[1] ?? '').replace(
+      '<公開可能 / 公開保留>',
+      '公開可能',
+    );
+    expect(decisionOnlyBody).toContain('### 差分検証メモ');
+    expect(decisionOnlyBody).toContain('| 公開前判定 | 公開可能 |');
+    expect(decisionOnlyBody).toContain(
+      '<変更箇所、影響する章・機能・経路と選定理由>',
+    );
+    expect(decisionOnlyBody).toContain(
+      '<実施した確認結果と証跡要約または証跡リンク>',
+    );
+
+    const decisionOnlyPr = makePr({
+      number: 78,
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      user: { login: 'rymetry', type: 'User' },
+      body: decisionOnlyBody,
+    });
+    const decisionOnlyEval = evaluateVerificationRecords({
+      pr: decisionOnlyPr,
+      comments: [],
+    });
+    const decisionOnlyReadiness = evaluateAutoDeployReadiness({
+      pr: decisionOnlyPr,
+      evaluation: decisionOnlyEval,
+      releaseContext: releaseCtx,
+    });
+    const decisionOnlyGate = runGate(decisionOnlyBody);
+
+    expect(decisionOnlyEval.status).toBe('missing');
+    expect(decisionOnlyEval.recordValid).toBe(false);
+    expect(decisionOnlyReadiness.eligible).toBe(false);
+    expect(decisionOnlyReadiness.reasons).toContain(
+      '影響範囲と選定理由が記入されていない',
+    );
+    expect(decisionOnlyReadiness.reasons).toContain(
+      '合格の確認結果・証跡が記入されていない',
+    );
+    expect(decisionOnlyGate.ok).toBe(false);
+    expect(decisionOnlyGate.reason).toBe('IMPACT_SUMMARY_MISSING');
+
+    // Filling all placeholders with valid local prose makes BOTH guide readiness and deploy-gate pass
+    const completedSnippetBody = decisionOnlyBody
+      .replace(
+        '<変更箇所、影響する章・機能・経路と選定理由>',
+        '`docs/release-checklist.md` の直接変更',
+      )
+      .replace(
+        '<実施した確認結果と証跡要約または証跡リンク>',
+        '`pnpm check`・`pnpm test`・`pnpm build` 合格',
+      );
+    const completedPr = makePr({
+      number: 78,
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      user: { login: 'rymetry', type: 'User' },
+      body: completedSnippetBody,
+    });
+    const completedEval = evaluateVerificationRecords({
+      pr: completedPr,
+      comments: [],
+    });
+    const completedReadiness = evaluateAutoDeployReadiness({
+      pr: completedPr,
+      evaluation: completedEval,
+      releaseContext: releaseCtx,
+    });
+    const completedGate = runGate(completedSnippetBody);
+
+    expect(completedEval.status).toBe('current');
+    expect(completedReadiness.eligible).toBe(true);
+    expect(completedGate.ok).toBe(true);
+    expect(completedGate.reason).toBe('ELIGIBLE');
+  });
+
+  it('P2-5 (Part A): verifies referenced same-repo comments and Actions runs in verifyPrEvidenceReferences and gates evaluateAutoDeployReadiness', () => {
+    const repoFullName = 'rymetry/e2e-zero-to-hero';
+
+    // 1) Zero refs -> status: 'none' with zero API calls
+    const zeroCalls: string[][] = [];
+    expect(
+      verifyPrEvidenceReferences({
+        evidenceRefs: [],
+        prComments: [],
+        repoFullName,
+        releaseOwners: ['rymetry'],
+        ghFn: (args) => {
+          zeroCalls.push(args);
+          return {};
+        },
+      }),
+    ).toEqual({ status: 'none', reasons: [] });
+    expect(zeroCalls).toHaveLength(0);
+
+    // 2) Same-PR comment resolved from already-fetched prComments without calling ghFn
+    const samePrCalls: string[][] = [];
+    expect(
+      verifyPrEvidenceReferences({
+        evidenceRefs: [
+          { kind: 'comment', commentId: 7001, repo: repoFullName },
+        ],
+        prComments: [
+          {
+            id: 7001,
+            user: { login: 'Rymetry', type: 'User' },
+            body: 'pnpm check・pnpm test・pnpm build 合格',
+          },
+        ],
+        repoFullName,
+        releaseOwners: ['rymetry'],
+        ghFn: (args) => {
+          samePrCalls.push(args);
+          return {};
+        },
+      }),
+    ).toEqual({ status: 'verified', reasons: [] });
+    expect(samePrCalls).toHaveLength(0);
+
+    // 3) Same-PR comment with untrusted author -> invalid (EVIDENCE_COMMENT_UNTRUSTED_AUTHOR)
+    const untrustedCommentRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'comment', commentId: 7002, repo: repoFullName }],
+      prComments: [
+        {
+          id: 7002,
+          user: { login: 'stranger', type: 'User' },
+          body: 'pnpm check 合格',
+        },
+      ],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: () => {
+        throw new Error('should not call API for same-PR comment');
+      },
+    });
+    expect(untrustedCommentRes.status).toBe('invalid');
+    expect(untrustedCommentRes.reasons).toEqual([
+      expect.stringContaining('EVIDENCE_COMMENT_UNTRUSTED_AUTHOR'),
+    ]);
+
+    // 4) Same-PR comment with empty/HTML-comment-only body -> invalid (EVIDENCE_COMMENT_EMPTY)
+    const emptyCommentRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'comment', commentId: 7003, repo: repoFullName }],
+      prComments: [
+        {
+          id: 7003,
+          user: { login: 'rymetry', type: 'User' },
+          body: '<!-- only comment -->\n```\nfenced only\n```',
+        },
+      ],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: () => {
+        throw new Error('should not call API');
+      },
+    });
+    expect(emptyCommentRes.status).toBe('invalid');
+    expect(emptyCommentRes.reasons).toEqual([
+      expect.stringContaining('EVIDENCE_COMMENT_EMPTY'),
+    ]);
+
+    // 5) Same-PR comment with failed/unverified body -> invalid (EVIDENCE_COMMENT_FAILED_OR_INVALIDATED)
+    const failedCommentRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'comment', commentId: 7004, repo: repoFullName }],
+      prComments: [
+        {
+          id: 7004,
+          user: { login: 'rymetry', type: 'User' },
+          body: 'X-02 不合格（再修正中）',
+        },
+      ],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: () => {
+        throw new Error('should not call API');
+      },
+    });
+    expect(failedCommentRes.status).toBe('invalid');
+    expect(failedCommentRes.reasons).toEqual([
+      expect.stringContaining('EVIDENCE_COMMENT_FAILED_OR_INVALIDATED'),
+    ]);
+
+    // 6) Cross-issue comment (not in prComments) -> fetches via issues/comments API
+    const fetchedApiPaths: string[] = [];
+    const crossCommentRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'comment', commentId: 8001, repo: repoFullName }],
+      prComments: [],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: (args) => {
+        fetchedApiPaths.push(args.join(' '));
+        return {
+          id: 8001,
+          user: { login: 'rymetry', type: 'User' },
+          body: 'pnpm check・pnpm test・pnpm build 合格',
+        };
+      },
+    });
+    expect(crossCommentRes).toEqual({ status: 'verified', reasons: [] });
+    expect(fetchedApiPaths).toEqual([
+      `api repos/${repoFullName}/issues/comments/8001`,
+    ]);
+
+    // 7) Deleted / missing comment (HTTP 404) -> invalid (EVIDENCE_COMMENT_MISSING)
+    const err404 = Object.assign(new Error('Command failed'), {
+      stdout: '{"message":"Not Found","status":"404"}',
+      stderr: 'gh: Not Found (HTTP 404)',
+    });
+    const missingCommentRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'comment', commentId: 8002, repo: repoFullName }],
+      prComments: [],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: () => {
+        throw err404;
+      },
+    });
+    expect(missingCommentRes.status).toBe('invalid');
+    expect(missingCommentRes.reasons).toEqual([
+      '参照コメント #issuecomment-8002 が存在しないか削除済みです (EVIDENCE_COMMENT_MISSING)',
+    ]);
+
+    // 8) Comment API error (HTTP 500, including wrapped 404 text) -> unverified
+    const err500 = Object.assign(new Error('Command failed'), {
+      stdout: '{"message":"upstream 404 Not Found","status":"500"}',
+      stderr: 'gh: Internal Server Error (HTTP 500)',
+    });
+    const errorCommentRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'comment', commentId: 8003, repo: repoFullName }],
+      prComments: [],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: () => {
+        throw err500;
+      },
+    });
+    expect(errorCommentRes.status).toBe('unverified');
+    expect(errorCommentRes.reasons).toEqual([
+      '参照コメント #issuecomment-8003 を照会できませんでした',
+    ]);
+
+    // 9) Actions run completed + success -> verified
+    const runApiPaths: string[] = [];
+    const okRunRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'run', runId: 9001, repo: repoFullName }],
+      prComments: [],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: (args) => {
+        runApiPaths.push(args.join(' '));
+        return { id: 9001, status: 'completed', conclusion: 'success' };
+      },
+    });
+    expect(okRunRes).toEqual({ status: 'verified', reasons: [] });
+    expect(runApiPaths).toEqual([
+      `api repos/${repoFullName}/actions/runs/9001`,
+    ]);
+
+    // 10) Actions run missing (HTTP 404) -> invalid (EVIDENCE_RUN_MISSING)
+    const missingRunRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'run', runId: 9002, repo: repoFullName }],
+      prComments: [],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: () => {
+        throw err404;
+      },
+    });
+    expect(missingRunRes.status).toBe('invalid');
+    expect(missingRunRes.reasons).toEqual([
+      '参照 Actions run #9002 が存在しません (EVIDENCE_RUN_MISSING)',
+    ]);
+
+    // 11) Actions run failed or in_progress -> invalid with status/conclusion
+    const failedRunRes = verifyPrEvidenceReferences({
+      evidenceRefs: [
+        { kind: 'run', runId: 9003, repo: repoFullName },
+        { kind: 'run', runId: 9004, repo: repoFullName },
+      ],
+      prComments: [],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: (args) =>
+        args[1].endsWith('/9003')
+          ? { id: 9003, status: 'completed', conclusion: 'failure' }
+          : { id: 9004, status: 'in_progress', conclusion: null },
+    });
+    expect(failedRunRes.status).toBe('invalid');
+    expect(failedRunRes.reasons).toEqual([
+      '参照 Actions run #9003 が成功完了していません (completed/failure)',
+      '参照 Actions run #9004 が成功完了していません (in_progress/none)',
+    ]);
+
+    // 12) Actions run API error (403/500) -> unverified
+    const err403 = Object.assign(new Error('Command failed'), {
+      stdout:
+        '{"message":"Resource not accessible by integration","status":"403"}',
+      stderr: 'gh: Resource not accessible by integration (HTTP 403)',
+    });
+    const unverifiedRunRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'run', runId: 9005, repo: repoFullName }],
+      prComments: [],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: () => {
+        throw err403;
+      },
+    });
+    expect(unverifiedRunRes.status).toBe('unverified');
+    expect(unverifiedRunRes.reasons).toEqual([
+      '参照 Actions run #9005 を未照合（マージ後の配信ゲートで確認されます）',
+    ]);
+
+    // 13) Mixed invalid + unverified -> status: 'invalid' with all reasons
+    const mixedRes = verifyPrEvidenceReferences({
+      evidenceRefs: [
+        { kind: 'comment', commentId: 8002, repo: repoFullName },
+        { kind: 'run', runId: 9005, repo: repoFullName },
+      ],
+      prComments: [],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: (args) => {
+        if (args[1].includes('comments/8002')) throw err404;
+        throw err403;
+      },
+    });
+    expect(mixedRes.status).toBe('invalid');
+    expect(mixedRes.reasons).toHaveLength(2);
+
+    // 14) evaluateAutoDeployReadiness integration with evidenceVerification
+    const prWithRefs = makePr({
+      number: 78,
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      user: { login: 'rymetry', type: 'User' },
+      body: makeV3PrBody({
+        result:
+          'https://github.com/rymetry/e2e-zero-to-hero/actions/runs/9001 と #issuecomment-7001 合格',
+      }),
+    });
+    const evalWithRefs = evaluateVerificationRecords({
+      pr: prWithRefs,
+      comments: [],
+    });
+
+    // Omitted evidenceVerification MUST NOT claim eligible: true or 自動配信対象
+    const uncheckedReadiness = evaluateAutoDeployReadiness({
+      pr: prWithRefs,
+      evaluation: evalWithRefs,
+      releaseContext: { ...readyReleaseContext, repoFullName },
+    });
+    expect(uncheckedReadiness.eligible).toBe(false);
+    expect(uncheckedReadiness.reasons).toEqual([
+      '参照証跡（コメント / Actions run）が未照合のためマージ後の配信ゲートで最終確認されます',
+    ]);
+    expect(uncheckedReadiness.label).not.toContain('自動配信対象');
+    expect(uncheckedReadiness.label).toContain('確認待ち');
+
+    // status: 'invalid' blocks with exact invalid reasons and マージのみ label
+    const invalidReadiness = evaluateAutoDeployReadiness({
+      pr: prWithRefs,
+      evaluation: evalWithRefs,
+      releaseContext: { ...readyReleaseContext, repoFullName },
+      evidenceVerification: missingCommentRes,
+    });
+    expect(invalidReadiness.eligible).toBe(false);
+    expect(invalidReadiness.reasons).toEqual(missingCommentRes.reasons);
+    expect(invalidReadiness.label).toContain('マージのみ');
+    expect(invalidReadiness.label).toContain('EVIDENCE_COMMENT_MISSING');
+
+    // status: 'unverified' blocks with pending label (never claims 自動配信対象)
+    const unverifiedReadiness = evaluateAutoDeployReadiness({
+      pr: prWithRefs,
+      evaluation: evalWithRefs,
+      releaseContext: { ...readyReleaseContext, repoFullName },
+      evidenceVerification: unverifiedRunRes,
+    });
+    expect(unverifiedReadiness.eligible).toBe(false);
+    expect(unverifiedReadiness.reasons).toEqual(unverifiedRunRes.reasons);
+    expect(unverifiedReadiness.label).not.toContain('自動配信対象');
+    expect(unverifiedReadiness.label).toContain('確認待ち');
+
+    // status: 'none' when evidenceRefs are present still fails closed as pending
+    const noneWithRefsReadiness = evaluateAutoDeployReadiness({
+      pr: prWithRefs,
+      evaluation: evalWithRefs,
+      releaseContext: { ...readyReleaseContext, repoFullName },
+      evidenceVerification: { status: 'none', reasons: [] },
+    });
+    expect(noneWithRefsReadiness.eligible).toBe(false);
+    expect(noneWithRefsReadiness.label).not.toContain('自動配信対象');
+
+    // status: 'unverified' combined with a hard blocker (decision=公開保留) uses マージのみ label
+    const heldPrWithRefs = makePr({
+      number: 78,
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      user: { login: 'rymetry', type: 'User' },
+      body: makeV3PrBody({
+        decision: '公開保留',
+        result:
+          'https://github.com/rymetry/e2e-zero-to-hero/actions/runs/9001 合格',
+      }),
+    });
+    const heldWithUnverifiedRef = evaluateAutoDeployReadiness({
+      pr: heldPrWithRefs,
+      evaluation: evaluateVerificationRecords({
+        pr: heldPrWithRefs,
+        comments: [],
+      }),
+      releaseContext: { ...readyReleaseContext, repoFullName },
+      evidenceVerification: unverifiedRunRes,
+    });
+    expect(heldWithUnverifiedRef.eligible).toBe(false);
+    expect(heldWithUnverifiedRef.label).toContain('マージのみ');
+    expect(heldWithUnverifiedRef.reasons).toContain(
+      'PR 本文の公開前判定が「公開保留」',
+    );
+    expect(heldWithUnverifiedRef.reasons).toContain(
+      unverifiedRunRes.reasons[0],
+    );
+
+    // status: 'verified' allows eligible: true
+    const verifiedReadiness = evaluateAutoDeployReadiness({
+      pr: prWithRefs,
+      evaluation: evalWithRefs,
+      releaseContext: { ...readyReleaseContext, repoFullName },
+      evidenceVerification: { status: 'verified', reasons: [] },
+    });
+    expect(verifiedReadiness.eligible).toBe(true);
+    expect(verifiedReadiness.reasons).toEqual([]);
+
+    // planVerificationGuide propagates evidenceVerification into rendered guide comment
+    const guideWithInvalidRef = planVerificationGuide({
+      pr: prWithRefs,
+      comments: [],
+      evaluation: evalWithRefs,
+      impact: analyzeImpact({
+        prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+        diffStatus: 'ok',
+        chapterOrder: CHAPTER_ORDER,
+      }),
+      releaseContext: { ...readyReleaseContext, repoFullName },
+      evidenceVerification: missingRunRes,
+    });
+    expect(guideWithInvalidRef.kind).toBe('create');
+    if (guideWithInvalidRef.kind === 'create') {
+      expect(guideWithInvalidRef.body).toContain('EVIDENCE_RUN_MISSING');
+      expect(guideWithInvalidRef.body).not.toContain(
+        '| マージ後の自動配信見込み | 自動配信対象',
+      );
+      expect(guideWithInvalidRef.body).not.toMatch(
+        /\u2014|(?<=\s)\u2013(?=\s)/,
+      );
+    }
+  });
+
+  it('P2-5 (Part B): distinguishes genuine Dependabot PRs from other bots and renders accurate Dependabot guidance without demanding normal-PR memo', () => {
+    // 1) isDependabotPr strictly requires type === 'Bot' and dependabot[bot] / dependabot login
+    expect(
+      isDependabotPr({ user: { login: 'dependabot[bot]', type: 'Bot' } }),
+    ).toBe(true);
+    expect(
+      isDependabotPr({ user: { login: 'Dependabot[BOT]', type: 'Bot' } }),
+    ).toBe(true);
+    expect(isDependabotPr({ user: { login: 'dependabot', type: 'Bot' } })).toBe(
+      true,
+    );
+    expect(
+      isDependabotPr({ user: { login: 'dependabot[bot]', type: 'User' } }),
+    ).toBe(false);
+    expect(
+      isDependabotPr({ user: { login: 'dependabot', type: 'User' } }),
+    ).toBe(false);
+    expect(
+      isDependabotPr({ user: { login: 'renovate[bot]', type: 'Bot' } }),
+    ).toBe(false);
+    expect(
+      isDependabotPr({ user: { login: 'github-actions[bot]', type: 'Bot' } }),
+    ).toBe(false);
+    expect(isDependabotPr({ user: { login: 'rymetry', type: 'User' } })).toBe(
+      false,
+    );
+
+    const depPr = makePr({
+      number: 91,
+      user: { login: 'dependabot[bot]', type: 'Bot' },
+      body: 'Bumps vitest from 5.1.1 to 5.1.2.',
+    });
+    const depEval = evaluateVerificationRecords({ pr: depPr, comments: [] });
+
+    // 2) Hold state = 公開可能
+    const depReleased = evaluateAutoDeployReadiness({
+      pr: depPr,
+      evaluation: depEval,
+      releaseContext: readyReleaseContext,
+    });
+    expect(depReleased.eligible).toBe(false);
+    expect(depReleased.reasons).toEqual([
+      'Dependabot PR のため通常 PR の差分検証メモは不要です（公開可能状態かつ保留解除後の自動マージ対象依存のみの連続更新で、必須 CI 成功・未配信の通常変更なしの場合に自動配信対象）',
+    ]);
+    expect(depReleased.label).toBe(
+      'Dependabot 自動配信条件に依存（公開可能状態・対象依存のみ・必須 CI 成功時に自動配信対象。通常 PR の差分検証メモ記入は不要）',
+    );
+    expect(depReleased.label).not.toContain('Bot 作成 PR のため自動配信対象外');
+    expect(depReleased.label).not.toContain(
+      'PR 本文の ### 差分検証メモに有効な記録がない',
+    );
+
+    // 3) Hold state = 公開保留中
+    const depHeld = evaluateAutoDeployReadiness({
+      pr: depPr,
+      evaluation: depEval,
+      releaseContext: {
+        ...readyReleaseContext,
+        holdState: '公開保留中',
+        holdEventId: null,
+      },
+    });
+    expect(depHeld.eligible).toBe(false);
+    expect(depHeld.reasons).toEqual([
+      '公開保留中のため本番配信は停止（対象依存の自動マージ自体は継続されます）',
+    ]);
+    expect(depHeld.label).toContain('本番配信は停止');
+    expect(depHeld.label).toContain('自動マージ自体は継続');
+    expect(depHeld.label).not.toContain('Bot 作成 PR のため自動配信対象外');
+
+    // 4) Hold state = 未取得
+    const depUnknownHold = evaluateAutoDeployReadiness({
+      pr: depPr,
+      evaluation: depEval,
+      releaseContext: {
+        ...readyReleaseContext,
+        holdState: '未取得',
+        holdEventId: null,
+      },
+    });
+    expect(depUnknownHold.eligible).toBe(false);
+    expect(depUnknownHold.reasons).toEqual([
+      '公開保留状態が未取得（Dependabot 自動配信の可否はマージ後の配信ゲートで判定されます）',
+    ]);
+    expect(depUnknownHold.label).not.toContain(
+      'Bot 作成 PR のため自動配信対象外',
+    );
+
+    // 5) Non-Dependabot bots and spoofed User login still receive Bot 作成 PR のため自動配信対象外
+    for (const botUser of [
+      { login: 'renovate[bot]', type: 'Bot' },
+      { login: 'github-actions[bot]', type: 'Bot' },
+      { login: 'dependabot[bot]', type: 'User' },
+    ]) {
+      const otherBotPr = makePr({
+        user: botUser,
+        body: makeV3PrBody(),
+      });
+      const res = evaluateAutoDeployReadiness({
+        pr: otherBotPr,
+        evaluation: evaluateVerificationRecords({
+          pr: otherBotPr,
+          comments: [],
+        }),
+        releaseContext: readyReleaseContext,
+      });
+      expect(res.eligible, `${botUser.login}:${botUser.type}`).toBe(false);
+      expect(res.reasons, `${botUser.login}:${botUser.type}`).toContain(
+        'Bot 作成 PR のため自動配信対象外',
+      );
+    }
+
+    // 6) renderVerificationGuide for Dependabot PR omits normal-PR ### 差分検証メモ snippet and gives accurate next action
+    const depGuide = renderVerificationGuide({
+      pr: depPr,
+      evaluation: depEval,
+      impact: analyzeImpact({
+        prFiles: [{ status: 'M', path: 'pnpm-lock.yaml' }],
+        diffStatus: 'ok',
+        chapterOrder: CHAPTER_ORDER,
+      }),
+      releaseContext: readyReleaseContext,
+    });
+    expect(depGuide).toContain('Dependabot 自動配信条件に依存');
+    expect(depGuide).not.toContain('Bot 作成 PR のため自動配信対象外');
+    expect(depGuide).not.toContain(
+      'PR 本文に貼り付けられる <code>### 差分検証メモ</code> ひな形',
+    );
+    expect(depGuide).toContain('通常 PR 向けの `### 差分検証メモ` 記入は不要');
+    expect(depGuide).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
+  });
+
+  it('maintains 3-evaluator parity for unified none and empty tokens across impact and evidence', () => {
+    const repoFullName = 'rymetry/e2e-zero-to-hero';
+    const owners = ['rymetry'];
+
+    const holdStateGate = evaluateHoldIssue(
+      {
+        number: 80,
+        repo: repoFullName,
+        isPullRequest: false,
+        author: 'rymetry',
+        state: 'CLOSED',
+        stateReason: 'COMPLETED',
+        latestClosedEvent: {
+          id: HOLD_EVENT_1,
+          createdAt: '2026-12-19T01:00:00Z',
+          actor: 'rymetry',
+          closer: null,
+        },
+      },
+      { expectedRepo: repoFullName, expectedIssueNumber: 80, owners },
+    );
+    const liveStateGate = deriveLiveDeploymentState([
+      {
+        databaseId: 10,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: DEPLOYED_A,
+        payload: {
+          schema: DEPLOY_RECORD_SCHEMA,
+          deployMode: 'forward',
+          deployRequestId: 'req-parity-final',
+          targetSha: DEPLOYED_A,
+        },
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=2026-12-19T00:30:00Z ver=cf-v1 dep=cf-d1',
+      },
+    ]);
+    const isAncestorFn = (ancestor: string, descendant: string) => {
+      if (ancestor === MERGE_SHA && descendant === DEPLOYED_A) return false;
+      if (ancestor === DEPLOYED_A && descendant === MERGE_SHA) return true;
+      return false;
+    };
+    const emptyEvidenceContext = {
+      commentsById: new Map(),
+      runsById: new Map(),
+    };
+    const releaseCtx: ReleaseContext = {
+      ...readyReleaseContext,
+      repoFullName,
+    };
+
+    const runGate = (body: string) =>
+      evaluateNormalPrRelease({
+        repoFullName,
+        pr: {
+          number: 78,
+          body,
+          createdAt: '2026-12-19T01:20:00Z',
+          lastEditedAt: null,
+          mergedAt: '2026-12-19T02:00:00Z',
+          mergedBy: 'rymetry',
+          mergeCommitSha: MERGE_SHA,
+          firstParentSha: BASE_A,
+          baseSha: BASE_A,
+          headSha: HEAD_1,
+          mergeTreeSha: HEAD_3,
+          headTreeSha: HEAD_3,
+          author: 'rymetry',
+          editor: null,
+          edits: [],
+          editsTotalCount: 0,
+          requiredCheckPassed: true,
+        },
+        evidenceContext: emptyEvidenceContext,
+        holdState: holdStateGate,
+        liveState: liveStateGate,
+        isAncestorFn,
+        owners,
+      });
+
+    // 1) Unified isNoneOrEmptyValue tokens across impact and evidence in all 3 evaluators
+    const noneOrEmptyTokens = [
+      '特になし',
+      '未記入',
+      '（未記入）',
+      '--',
+      '---',
+      '\\|',
+      '|',
+      '||',
+      '\\|\\|',
+      ':--',
+      '**特になし**',
+      '~~none~~',
+      '_なし_',
+    ];
+    expect(noneOrEmptyTokens.length).toBeGreaterThan(0);
+
+    for (const token of noneOrEmptyTokens) {
+      const impactBody = makeV3PrBody({ impact: token });
+      const impactPr = makePr({
+        number: 78,
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        user: { login: 'rymetry', type: 'User' },
+        body: impactBody,
+      });
+      const impactEval = evaluateVerificationRecords({
+        pr: impactPr,
+        comments: [],
+      });
+      const impactReadiness = evaluateAutoDeployReadiness({
+        pr: impactPr,
+        evaluation: impactEval,
+        releaseContext: releaseCtx,
+      });
+      const impactGate = runGate(impactBody);
+
+      expect(impactEval.status, `impact:${token}`).toBe('missing');
+      expect(impactEval.recordValid, `impact:${token}`).toBe(false);
+      expect(impactReadiness.eligible, `impact:${token}`).toBe(false);
+      expect(impactReadiness.reasons, `impact:${token}`).toContain(
+        '影響範囲と選定理由が記入されていない',
+      );
+      expect(impactGate.ok, `impact:${token}`).toBe(false);
+      expect(impactGate.reason, `impact:${token}`).toBe(
+        'IMPACT_SUMMARY_MISSING',
+      );
+
+      const resultBody = makeV3PrBody({ result: token });
+      const resultPr = makePr({
+        number: 78,
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        user: { login: 'rymetry', type: 'User' },
+        body: resultBody,
+      });
+      const resultEval = evaluateVerificationRecords({
+        pr: resultPr,
+        comments: [],
+      });
+      const resultReadiness = evaluateAutoDeployReadiness({
+        pr: resultPr,
+        evaluation: resultEval,
+        releaseContext: releaseCtx,
+      });
+      const resultGate = runGate(resultBody);
+
+      expect(resultEval.status, `result:${token}`).toBe('missing');
+      expect(resultEval.recordValid, `result:${token}`).toBe(false);
+      expect(resultReadiness.eligible, `result:${token}`).toBe(false);
+      expect(resultReadiness.reasons, `result:${token}`).toContain(
+        '合格の確認結果・証跡が記入されていない',
+      );
+      expect(resultGate.ok, `result:${token}`).toBe(false);
+      expect(resultGate.reason, `result:${token}`).toBe(
+        'EVIDENCE_INVALID_OR_FAILED',
+      );
+
+      // Even when BOTH impact and result are none/empty, evaluateAutoDeployReadiness reports BOTH missing fields
+      const bothBody = makeV3PrBody({ impact: token, result: token });
+      const bothPr = makePr({
+        number: 78,
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        user: { login: 'rymetry', type: 'User' },
+        body: bothBody,
+      });
+      const bothReadiness = evaluateAutoDeployReadiness({
+        pr: bothPr,
+        evaluation: evaluateVerificationRecords({ pr: bothPr, comments: [] }),
+        releaseContext: releaseCtx,
+      });
+      expect(bothReadiness.eligible, `both:${token}`).toBe(false);
+      expect(bothReadiness.reasons, `both:${token}`).toEqual([
+        '影響範囲と選定理由が記入されていない',
+        '合格の確認結果・証跡が記入されていない',
+      ]);
+    }
+  });
+
+  it('rejects failure signals with pipes or placeholders and empty or comment-only unverified cells consistently across all 3 evaluators', () => {
+    const repoFullName = 'rymetry/e2e-zero-to-hero';
+    const owners = ['rymetry'];
+
+    const holdStateGate = evaluateHoldIssue(
+      {
+        number: 80,
+        repo: repoFullName,
+        isPullRequest: false,
+        author: 'rymetry',
+        state: 'CLOSED',
+        stateReason: 'COMPLETED',
+        latestClosedEvent: {
+          id: HOLD_EVENT_1,
+          createdAt: '2026-12-19T01:00:00Z',
+          actor: 'rymetry',
+          closer: null,
+        },
+      },
+      { expectedRepo: repoFullName, expectedIssueNumber: 80, owners },
+    );
+    const liveStateGate = deriveLiveDeploymentState([
+      {
+        databaseId: 10,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: DEPLOYED_A,
+        payload: {
+          schema: DEPLOY_RECORD_SCHEMA,
+          deployMode: 'forward',
+          deployRequestId: 'req-parity-item2',
+          targetSha: DEPLOYED_A,
+        },
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=2026-12-19T00:30:00Z ver=cf-v1 dep=cf-d1',
+      },
+    ]);
+    const isAncestorFn = (ancestor: string, descendant: string) => {
+      if (ancestor === MERGE_SHA && descendant === DEPLOYED_A) return false;
+      if (ancestor === DEPLOYED_A && descendant === MERGE_SHA) return true;
+      return false;
+    };
+    const emptyEvidenceContext = {
+      commentsById: new Map(),
+      runsById: new Map(),
+    };
+    const releaseCtx: ReleaseContext = {
+      ...readyReleaseContext,
+      repoFullName,
+    };
+
+    const runGate = (body: string) =>
+      evaluateNormalPrRelease({
+        repoFullName,
+        pr: {
+          number: 78,
+          body,
+          createdAt: '2026-12-19T01:20:00Z',
+          lastEditedAt: null,
+          mergedAt: '2026-12-19T02:00:00Z',
+          mergedBy: 'rymetry',
+          mergeCommitSha: MERGE_SHA,
+          firstParentSha: BASE_A,
+          baseSha: BASE_A,
+          headSha: HEAD_1,
+          mergeTreeSha: HEAD_3,
+          headTreeSha: HEAD_3,
+          author: 'rymetry',
+          editor: null,
+          edits: [],
+          editsTotalCount: 0,
+          requiredCheckPassed: true,
+        },
+        evidenceContext: emptyEvidenceContext,
+        holdState: holdStateGate,
+        liveState: liveStateGate,
+        isAncestorFn,
+        owners,
+      });
+
+    // 1) Failure signals in evidence cell reject consistently across all 3 evaluators (even with pipes, placeholders, or unverified items)
+    const failureCases = [
+      {
+        label: 'pnpm test 失敗',
+        body: makeV3PrBody({ result: 'pnpm test 失敗' }),
+        expectedReadinessReason:
+          '確認結果・証跡に失敗・失効または未完了の記述が含まれている',
+      },
+      {
+        label: 'pnpm check 合格 | pnpm test 失敗 (unescaped pipe)',
+        body: makeV3PrBody({ result: 'pnpm check 合格 | pnpm test 失敗' }),
+        expectedReadinessReason:
+          '確認結果・証跡に失敗・失効または未完了の記述が含まれている',
+      },
+      {
+        label: 'pnpm test 失敗 with placeholder and unverified reason',
+        body: makeV3PrBody({
+          result: 'pnpm test 失敗（<EV-xxxx>）',
+          unverified: 'X-11: 実機未実施',
+        }),
+        expectedReadinessReason: '合格の確認結果・証跡が記入されていない',
+      },
+      {
+        label: 'TBD with unverified reason',
+        body: makeV3PrBody({
+          result: 'TBD',
+          unverified: 'X-11: 実機未実施',
+        }),
+        expectedReadinessReason: '合格の確認結果・証跡が記入されていない',
+      },
+    ];
+    expect(failureCases.length).toBeGreaterThan(0);
+
+    for (const tc of failureCases) {
+      const prMeta = makePr({
+        number: 78,
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        user: { login: 'rymetry', type: 'User' },
+        body: tc.body,
+      });
+      const evaluation = evaluateVerificationRecords({
+        pr: prMeta,
+        comments: [],
+      });
+      const readiness = evaluateAutoDeployReadiness({
+        pr: prMeta,
+        evaluation,
+        releaseContext: releaseCtx,
+      });
+      const gate = runGate(tc.body);
+
+      expect(evaluation.status, tc.label).toBe('missing');
+      expect(evaluation.recordValid, tc.label).toBe(false);
+      expect(readiness.eligible, tc.label).toBe(false);
+      expect(readiness.reasons, tc.label).toContain(tc.expectedReadinessReason);
+      expect(gate.ok, tc.label).toBe(false);
+      expect(gate.reason, tc.label).toBe('EVIDENCE_INVALID_OR_FAILED');
+    }
+
+    // 2) Empty and comment-only 未検証の必須項目と理由 cells MUST NOT be treated as clean hasUnverifiedItems: false
+    const emptyUnverifiedCells = [
+      '',
+      ' ',
+      '   \t  ',
+      '<!-- comment -->',
+      '<!-- なし、または未検証の必須項目と理由 -->',
+      '<br>',
+    ];
+    expect(emptyUnverifiedCells.length).toBeGreaterThan(0);
+
+    for (const cell of emptyUnverifiedCells) {
+      const body = makeV3PrBody({ unverified: cell });
+      const prMeta = makePr({
+        number: 78,
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        user: { login: 'rymetry', type: 'User' },
+        body,
+      });
+      const evaluation = evaluateVerificationRecords({
+        pr: prMeta,
+        comments: [],
+      });
+      const readiness = evaluateAutoDeployReadiness({
+        pr: prMeta,
+        evaluation,
+        releaseContext: releaseCtx,
+      });
+      const gate = runGate(body);
+
+      expect(evaluation.status, `unverified:${JSON.stringify(cell)}`).toBe(
+        'missing',
+      );
+      expect(evaluation.recordValid, `unverified:${JSON.stringify(cell)}`).toBe(
+        false,
+      );
+      expect(readiness.eligible, `unverified:${JSON.stringify(cell)}`).toBe(
+        false,
+      );
+      expect(readiness.reasons, `unverified:${JSON.stringify(cell)}`).toContain(
+        '未検証の必須項目と理由が未記入',
+      );
+      expect(gate.ok, `unverified:${JSON.stringify(cell)}`).toBe(false);
+      expect(gate.reason, `unverified:${JSON.stringify(cell)}`).toBe(
+        'UNVERIFIED_FIELD_MISSING',
+      );
+    }
+
+    // Paired positive control: valid body with explicit なし passes all 3 evaluators
+    const validBody = makeV3PrBody({ unverified: 'なし' });
+    const validPr = makePr({
+      number: 78,
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      user: { login: 'rymetry', type: 'User' },
+      body: validBody,
+    });
+    const validEval = evaluateVerificationRecords({
+      pr: validPr,
+      comments: [],
+    });
+    const validReadiness = evaluateAutoDeployReadiness({
+      pr: validPr,
+      evaluation: validEval,
+      releaseContext: releaseCtx,
+    });
+    const validGate = runGate(validBody);
+
+    expect(validEval.status).toBe('current');
+    expect(validEval.hasUnverifiedItems).toBe(false);
+    expect(validReadiness.eligible).toBe(true);
+    expect(validReadiness.reasons).toEqual([]);
+    expect(validGate.ok).toBe(true);
+    expect(validGate.reason).toBe('ELIGIBLE');
+  });
+
+  it('fails closed on empty releaseOwners in validateReferencedEvidenceComment and verifyPrEvidenceReferences', () => {
+    const repoFullName = 'rymetry/e2e-zero-to-hero';
+    const expectedReason =
+      'RELEASE_OWNERS が未設定のため参照コメントの作成者を検証できませんでした';
+
+    // Direct unit check on validateReferencedEvidenceComment: empty or blank releaseOwners -> unverified: true
+    for (const emptyOwners of [[], ['   ', '']]) {
+      expect(
+        validateReferencedEvidenceComment({
+          commentId: 7101,
+          authorLogin: 'rymetry',
+          body: 'pnpm check・pnpm test・pnpm build 合格',
+          releaseOwners: emptyOwners,
+        }),
+      ).toEqual({
+        ok: false,
+        unverified: true,
+        reason: expectedReason,
+      });
+
+      // Invalid/empty comment body under empty releaseOwners still fails hard without unverified: true
+      const invalidBodyUnderEmptyOwners = validateReferencedEvidenceComment({
+        commentId: 7102,
+        authorLogin: 'rymetry',
+        body: 'X-02 不合格',
+        releaseOwners: emptyOwners,
+      });
+      expect(invalidBodyUnderEmptyOwners).toEqual({
+        ok: false,
+        reason:
+          '参照コメント #issuecomment-7102 に不合格・失効または公開前必須の未検証が含まれます (EVIDENCE_COMMENT_FAILED_OR_INVALIDATED)',
+      });
+    }
+
+    // Paired positive check when releaseOwners is populated
+    expect(
+      validateReferencedEvidenceComment({
+        commentId: 7101,
+        authorLogin: 'rymetry',
+        body: 'pnpm check・pnpm test・pnpm build 合格',
+        releaseOwners: ['rymetry'],
+      }),
+    ).toEqual({ ok: true, reason: null });
+
+    // verifyPrEvidenceReferences with releaseOwners: [] MUST return status: 'unverified' (never 'verified')
+    const samePrEmptyOwnersRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'comment', commentId: 7101, repo: repoFullName }],
+      prComments: [
+        {
+          id: 7101,
+          user: { login: 'rymetry', type: 'User' },
+          body: 'pnpm check・pnpm test・pnpm build 合格',
+        },
+      ],
+      repoFullName,
+      releaseOwners: [],
+      ghFn: () => {
+        throw new Error('should not call ghFn for same-PR comment');
+      },
+    });
+    expect(samePrEmptyOwnersRes).toEqual({
+      status: 'unverified',
+      reasons: [expectedReason],
+    });
+
+    // Cross-issue fetched comments (2 refs) with releaseOwners: [] return deduplicated 'unverified' reason
+    const fetchedEmptyOwnersRes = verifyPrEvidenceReferences({
+      evidenceRefs: [
+        { kind: 'comment', commentId: 7103, repo: repoFullName },
+        { kind: 'comment', commentId: 7104, repo: repoFullName },
+      ],
+      prComments: [],
+      repoFullName,
+      releaseOwners: [],
+      ghFn: (args) => ({
+        id: args[1].endsWith('/7103') ? 7103 : 7104,
+        user: { login: 'rymetry', type: 'User' },
+        body: 'pnpm check 合格',
+      }),
+    });
+    expect(fetchedEmptyOwnersRes).toEqual({
+      status: 'unverified',
+      reasons: [expectedReason],
+    });
+
+    // Feeding this result into evaluateAutoDeployReadiness blocks auto-deploy (pending label, never eligible)
+    const prWithCommentRef = makePr({
+      number: 78,
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      user: { login: 'rymetry', type: 'User' },
+      body: makeV3PrBody({ result: '#issuecomment-7101 合格' }),
+    });
+    const readiness = evaluateAutoDeployReadiness({
+      pr: prWithCommentRef,
+      evaluation: evaluateVerificationRecords({
+        pr: prWithCommentRef,
+        comments: [],
+      }),
+      releaseContext: {
+        ...readyReleaseContext,
+        repoFullName,
+        releaseOwners: [],
+      },
+      evidenceVerification: samePrEmptyOwnersRes,
+    });
+    expect(readiness.eligible).toBe(false);
+    expect(readiness.reasons).toEqual([expectedReason]);
+    expect(readiness.label).not.toContain('自動配信対象');
+    expect(readiness.label).toContain('確認待ち');
+  });
+
+  it('rejects cross-repo references in verifyPrEvidenceReferences with ZERO ghFn calls', () => {
+    const repoFullName = 'rymetry/e2e-zero-to-hero';
+
+    // 1) Cross-repo comment and run refs (even if prComments has a colliding commentId) -> invalid with ZERO ghFn calls
+    const ghCalls: string[][] = [];
+    const crossRepoRes = verifyPrEvidenceReferences({
+      evidenceRefs: [
+        { kind: 'comment', commentId: 7201, repo: 'evil/repo' },
+        { kind: 'run', runId: 9201, repo: 'evil/repo' },
+      ],
+      prComments: [
+        {
+          id: 7201,
+          user: { login: 'rymetry', type: 'User' },
+          body: 'pnpm check 合格',
+        },
+      ],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: (args) => {
+        ghCalls.push(args);
+        return {};
+      },
+    });
+    expect(crossRepoRes).toEqual({
+      status: 'invalid',
+      reasons: [
+        '同一リポジトリ以外の参照 (evil/repo) は検証対象外です (EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE)',
+        '同一リポジトリ以外の参照 (evil/repo) は検証対象外です (EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE)',
+      ],
+    });
+    expect(ghCalls).toHaveLength(0);
+
+    // 2) Missing/blank/non-string ref.repo or missing repoFullName also fail closed with ZERO ghFn calls
+    const emptyRepoCalls: string[][] = [];
+    const emptyRefRepoRes = verifyPrEvidenceReferences({
+      evidenceRefs: [
+        { kind: 'run', runId: 9202, repo: '' },
+        {
+          kind: 'comment',
+          commentId: 7202,
+          repo: undefined as unknown as string,
+        },
+      ],
+      prComments: [],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: (args) => {
+        emptyRepoCalls.push(args);
+        return {};
+      },
+    });
+    expect(emptyRefRepoRes.status).toBe('invalid');
+    expect(emptyRefRepoRes.reasons).toEqual([
+      '同一リポジトリ以外の参照 () は検証対象外です (EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE)',
+      '同一リポジトリ以外の参照 (undefined) は検証対象外です (EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE)',
+    ]);
+    expect(emptyRepoCalls).toHaveLength(0);
+
+    const missingTargetRepoRes = verifyPrEvidenceReferences({
+      evidenceRefs: [{ kind: 'run', runId: 9203, repo: repoFullName }],
+      prComments: [],
+      repoFullName: null,
+      releaseOwners: ['rymetry'],
+      ghFn: (args) => {
+        emptyRepoCalls.push(args);
+        return {};
+      },
+    });
+    expect(missingTargetRepoRes.status).toBe('invalid');
+    expect(missingTargetRepoRes.reasons).toEqual([
+      `同一リポジトリ以外の参照 (${repoFullName}) は検証対象外です (EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE)`,
+    ]);
+    expect(emptyRepoCalls).toHaveLength(0);
+
+    // 3) Paired positive case: case-insensitive same-repo match succeeds
+    const sameRepoCaseCalls: string[][] = [];
+    const sameRepoCaseRes = verifyPrEvidenceReferences({
+      evidenceRefs: [
+        {
+          kind: 'comment',
+          commentId: 7201,
+          repo: 'Rymetry/E2E-Zero-To-Hero',
+        },
+        {
+          kind: 'run',
+          runId: 9204,
+          repo: '  RYMETRY/e2e-zero-to-hero  ',
+        },
+      ],
+      prComments: [
+        {
+          id: 7201,
+          user: { login: 'rymetry', type: 'User' },
+          body: 'pnpm check 合格',
+        },
+      ],
+      repoFullName,
+      releaseOwners: ['rymetry'],
+      ghFn: (args) => {
+        sameRepoCaseCalls.push(args);
+        return { id: 9204, status: 'completed', conclusion: 'success' };
+      },
+    });
+    expect(sameRepoCaseRes).toEqual({ status: 'verified', reasons: [] });
+    expect(sameRepoCaseCalls).toEqual([
+      ['api', `repos/${repoFullName}/actions/runs/9204`],
+    ]);
+  });
+
+  it('maintains 3-evaluator parity on unverified cell values (特になし accepted; --- / | / \\| rejected)', () => {
+    const prevSha = '1'.repeat(40);
+    const baseSha = '2'.repeat(40);
+    const headSha = '3'.repeat(40);
+    const treeSha = '4'.repeat(40);
+    const repo = 'rymetry/e2e-zero-to-hero';
+    const makePrBody = (unverifiedVal: string) =>
+      [
+        '### 差分検証メモ',
+        '',
+        '| 項目 | 内容 |',
+        '| --- | --- |',
+        `| 前回配信 SHA | \`${prevSha}\` |`,
+        `| base SHA | \`${baseSha}\` |`,
+        `| head SHA | \`${headSha}\` |`,
+        '| 保留解除基準 | `CE_1` |',
+        '| 影響範囲と選定理由 | `scripts/lib/deploy-gate.mjs` を変更 |',
+        '| 確認結果・証跡リンク | pnpm check / pnpm test 合格 |',
+        `| 未検証の必須項目と理由 | ${unverifiedVal} |`,
+        '| 公開前判定 | 公開可能 |',
+      ].join('\n');
+
+    const releaseContext = {
+      repoFullName: repo,
+      releaseOwners: ['rymetry'],
+      holdState: '公開可能' as const,
+      holdEventId: 'CE_1',
+      holdIssueNumber: 90,
+      holdFetchError: null,
+      lastDeployedSha: prevSha,
+      deployFetchError: null,
+      undeployedCommitCount: 0,
+      undeployedPrs: [],
+      cumulativeFiles: [],
+      cumulativeDiffStatus: 'ok' as const,
+      cumulativePrLookupFailedCount: 0,
+      cumulativePrLookupTruncatedCount: 0,
+    };
+
+    const runAllThree = (unverifiedVal: string) => {
+      const body = makePrBody(unverifiedVal);
+      const pr = {
+        number: 78,
+        baseSha,
+        headSha,
+        body,
+        user: { login: 'rymetry', type: 'User' },
+      };
+      const evaluation = evaluateVerificationRecords({
+        pr,
+        comments: [],
+      });
+      const readiness = evaluateAutoDeployReadiness({
+        pr,
+        evaluation,
+        releaseContext,
+        repoFullName: repo,
+        prAuthor: 'rymetry',
+      });
+      const gate = evaluateNormalPrRelease({
+        repoFullName: repo,
+        pr: {
+          number: 78,
+          author: 'rymetry',
+          editor: 'rymetry',
+          body,
+          createdAt: '2026-12-19T01:05:00Z',
+          lastEditedAt: null,
+          edits: [],
+          editsTotalCount: 0,
+          baseSha,
+          headSha,
+          mergeCommitSha: headSha,
+          firstParentSha: baseSha,
+          mergeTreeSha: treeSha,
+          headTreeSha: treeSha,
+          mergedAt: '2026-12-19T01:10:00Z',
+          mergedBy: 'rymetry',
+          requiredCheckPassed: true,
+        },
+        evidenceContext: { commentsById: new Map(), runsById: new Map() },
+        holdState: {
+          kind: 'RELEASED',
+          blocksDeploy: false,
+          reason: 'HOLD_RELEASED',
+          holdEventId: 'CE_1',
+          holdReleasedAt: '2026-12-19T01:00:00Z',
+          holdReleasedMs: Date.parse('2026-12-19T01:00:00Z'),
+        },
+        expectedHoldEventId: 'CE_1',
+        liveState: {
+          ok: true,
+          reason: 'OK',
+          lastDeployed: {
+            databaseId: 1,
+            sha: prevSha,
+            deployMode: 'baseline',
+            deployRequestId: 'baseline-1',
+            cfDeployedAt: '2026-12-19T00:00:00Z',
+            cfDeployedMs: Date.parse('2026-12-19T00:00:00Z'),
+            cfVersionId: null,
+            cfDeploymentId: null,
+            rollbackFromSha: null,
+            rollbackToVersionId: null,
+          },
+          lastRollback: null,
+          succeeded: [],
+          unresolved: [],
+        },
+        isAncestorFn: (a, b) =>
+          a === prevSha && (b === baseSha || b === headSha),
+        owners: ['rymetry'],
+      });
+      return {
+        recordStatus: evaluation.status,
+        readinessEligible: readiness.eligible,
+        gateOk: gate.ok,
+      };
+    };
+
+    expect(runAllThree('特になし')).toEqual({
+      recordStatus: 'current',
+      readinessEligible: true,
+      gateOk: true,
+    });
+
+    for (const invalidUnverified of ['---', '|', '\\|', '--']) {
+      expect(runAllThree(invalidUnverified), invalidUnverified).toEqual({
+        recordStatus: 'missing',
+        readinessEligible: false,
+        gateOk: false,
+      });
+    }
   });
 });

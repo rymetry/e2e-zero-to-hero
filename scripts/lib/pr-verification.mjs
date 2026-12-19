@@ -4,13 +4,27 @@ import {
   DEPLOY_RECORD_SCHEMA,
   evaluateHoldIssue,
   extractRealCfDeploymentMeta,
+  hasEvidenceFailureSignal,
+  isNoneOrEmptyValue,
+  isPlaceholderText,
   isSha40,
+  isTrustedOwner,
   parseCanonicalPrMemo,
   parseDeploymentPayload,
+  TEMPLATE_PLACEHOLDER_PATTERN,
   validateCanonicalMemoContent,
+  verifyEvidenceCommentBody,
 } from './release-shared.mjs';
 
-export { DEPLOY_RECORD_ENVIRONMENT, DEPLOY_RECORD_SCHEMA };
+export {
+  DEPLOY_RECORD_ENVIRONMENT,
+  DEPLOY_RECORD_SCHEMA,
+  isNoneOrEmptyValue,
+  isPlaceholderText,
+  isTrustedOwner,
+  TEMPLATE_PLACEHOLDER_PATTERN,
+  verifyEvidenceCommentBody,
+};
 
 /**
  * @typedef {'pr-body' | 'comment'} RecordSourceKind
@@ -224,6 +238,11 @@ export { DEPLOY_RECORD_ENVIRONMENT, DEPLOY_RECORD_SCHEMA };
  * }} AutoDeployReadiness
  *
  * @typedef {{
+ *   status: 'none' | 'verified' | 'invalid' | 'unverified',
+ *   reasons: string[],
+ * }} EvidenceVerificationResult
+ *
+ * @typedef {{
  *   id: number,
  *   authorLogin: string,
  * }} StandaloneOwnerHoldComment
@@ -298,12 +317,10 @@ const LABELED_SHA_PATTERN =
 
 const HTML_COMMENT_PATTERN = /<!--[\s\S]*?-->/g;
 const BR_TAG_PATTERN = /<br\s*\/?>/gi;
-const TEMPLATE_PLACEHOLDER_PATTERN = /<(?!https?:\/\/)[^<>\n]{1,120}>/;
 const FENCE_START_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
 const TABLE_SEPARATOR_CELL_PATTERN = /^:?-{3,}:?$/;
 const MATRIX_TITLE_PATTERN = /^PR\s*差分検証記録(?=$|\s|[（(])/;
 const PR_TEMPLATE_TITLE_PATTERN = /^差分検証メモ(?=$|\s|[（(])/;
-const NONE_VALUE_PATTERN = /^(?:なし|該当なし|特になし|未記入|n\/a|none|-+)$/i;
 const HOLD_EVENT_ID_PATTERN =
   /(?<![A-Za-z0-9_-])(CE_[A-Za-z0-9_-]+|MDExOkNsb3NlZEV2ZW50[A-Za-z0-9+/=]+)(?![A-Za-z0-9_-])/;
 const STANDALONE_HOLD_COMMENT_PATTERN = /公開保留|取消/;
@@ -535,14 +552,13 @@ function unwrapInlineMarkdown(value) {
 /** @param {string} rawValue */
 function hasConcreteText(rawValue) {
   const cleaned = stripCommentsAndBreaks(rawValue);
-  if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned)) return false;
+  if (isPlaceholderText(cleaned)) return false;
   return unwrapInlineMarkdown(cleaned).replace(/[|:\-\s]/g, '').length > 0;
 }
 
 /** @param {string} rawValue */
 function isNoneValue(rawValue) {
-  const plain = unwrapInlineMarkdown(stripCommentsAndBreaks(rawValue));
-  return plain.length === 0 || NONE_VALUE_PATTERN.test(plain);
+  return isNoneOrEmptyValue(stripCommentsAndBreaks(rawValue));
 }
 
 /** @param {string} text */
@@ -560,6 +576,65 @@ export function isBotSource(source) {
   const login = (source.authorLogin ?? '').trim().toLowerCase();
   if (login.endsWith('[bot]')) return true;
   return hasBotPrefix(source.body ?? '');
+}
+
+/**
+ * PR 作成者が正規の Dependabot（`type === 'Bot'` かつ login が `dependabot[bot]` または `dependabot`）かを判定する。
+ * @param {{ user?: { login?: string | null, type?: string | null } | null } | null | undefined} pr
+ * @returns {boolean}
+ */
+export function isDependabotPr(pr) {
+  if (pr?.user?.type !== 'Bot') return false;
+  const login = (pr.user.login ?? '').trim().toLowerCase();
+  return login === 'dependabot[bot]' || login === 'dependabot';
+}
+
+/**
+ * 参照証跡コメント 1 件の作成者権限と本文妥当性を検証する。
+ * @param {{
+ *   commentId: number,
+ *   authorLogin: string | null | undefined,
+ *   body: string | null | undefined,
+ *   releaseOwners?: readonly string[],
+ * }} input
+ * @returns {{ ok: true, reason: null } | { ok: false, unverified?: boolean, reason: string }}
+ */
+export function validateReferencedEvidenceComment({
+  commentId,
+  authorLogin,
+  body,
+  releaseOwners = [],
+}) {
+  const hasReleaseOwners =
+    Array.isArray(releaseOwners) &&
+    releaseOwners.some(
+      (owner) => typeof owner === 'string' && owner.trim().length > 0,
+    );
+  if (hasReleaseOwners && !isTrustedOwner(authorLogin ?? '', releaseOwners)) {
+    return {
+      ok: false,
+      reason: `参照コメント #issuecomment-${commentId} の作成者が許可オーナー外です (EVIDENCE_COMMENT_UNTRUSTED_AUTHOR)`,
+    };
+  }
+  const bodyCheck = verifyEvidenceCommentBody(body ?? '');
+  if (!bodyCheck.ok) {
+    return {
+      ok: false,
+      reason:
+        bodyCheck.reason === 'EVIDENCE_COMMENT_EMPTY'
+          ? `参照コメント #issuecomment-${commentId} に可視本文がありません (EVIDENCE_COMMENT_EMPTY)`
+          : `参照コメント #issuecomment-${commentId} に不合格・失効または公開前必須の未検証が含まれます (EVIDENCE_COMMENT_FAILED_OR_INVALIDATED)`,
+    };
+  }
+  if (!hasReleaseOwners) {
+    return {
+      ok: false,
+      unverified: true,
+      reason:
+        'RELEASE_OWNERS が未設定のため参照コメントの作成者を検証できませんでした',
+    };
+  }
+  return { ok: true, reason: null };
 }
 
 /**
@@ -652,7 +727,7 @@ function isPostDeployBoilerplate(text) {
  */
 function parseHoldEventId(rawValue) {
   const cleaned = stripCommentsAndBreaks(rawValue);
-  if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned) || isNoneValue(cleaned)) {
+  if (isPlaceholderText(cleaned) || isNoneValue(cleaned)) {
     return null;
   }
   const plain = unwrapInlineMarkdown(cleaned);
@@ -666,7 +741,7 @@ function parseHoldEventId(rawValue) {
  */
 function parsePreReleaseDecision(rawValue) {
   const cleaned = stripCommentsAndBreaks(rawValue);
-  if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned) || isNoneValue(cleaned)) {
+  if (isPlaceholderText(cleaned) || isNoneValue(cleaned)) {
     return null;
   }
   const plain = unwrapInlineMarkdown(cleaned);
@@ -684,7 +759,7 @@ function parsePreReleaseDecision(rawValue) {
  */
 function extractSingleSha(rawValue) {
   const cleaned = stripCommentsAndBreaks(rawValue);
-  if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned) || isNoneValue(cleaned)) {
+  if (isPlaceholderText(cleaned) || isNoneValue(cleaned)) {
     return null;
   }
   const match = STANDALONE_SHA_PATTERN.exec(normalizeShaText(cleaned));
@@ -697,7 +772,7 @@ function extractSingleSha(rawValue) {
  */
 function extractLabeledShas(rawValue) {
   const cleaned = stripCommentsAndBreaks(rawValue);
-  if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned)) {
+  if (isPlaceholderText(cleaned)) {
     return {
       lastDeployedSha: null,
       baseSha: null,
@@ -1144,7 +1219,13 @@ function parseMatrixBlock(block, source, authorLogin) {
       );
       const evidenceCell = row[len - 1];
 
-      if (judgment.includes('不合格')) {
+      if (
+        judgment.includes('不合格') ||
+        (judgment !== '未検証' &&
+          judgment !== '対象外' &&
+          !isPlaceholderText(judgment) &&
+          hasEvidenceFailureSignal(judgment))
+      ) {
         hasFailedResult = true;
         continue;
       }
@@ -1155,7 +1236,7 @@ function parseMatrixBlock(block, source, authorLogin) {
         !hasConcreteText(judgment) ||
         judgment === '未検証' ||
         judgment === '対象外' ||
-        TEMPLATE_PLACEHOLDER_PATTERN.test(stripCommentsAndBreaks(evidenceCell))
+        isPlaceholderText(stripCommentsAndBreaks(evidenceCell))
       ) {
         continue;
       }
@@ -1262,10 +1343,13 @@ function parsePrTemplateBlock(block, source, authorLogin) {
   const impactEntries = [];
   let hasConcreteResult = false;
   let hasFailedResult = false;
+  let hasUnverifiedMissing = false;
   /** @type {string[]} */
   const unverifiedItems = [];
 
-  for (const [rawKey, rawValue] of rows) {
+  for (const row of rows) {
+    const [rawKey, ...restCells] = row;
+    const rawValue = restCells.join(' | ').trim();
     const key = unwrapInlineMarkdown(stripCommentsAndBreaks(rawKey));
     applyMetaShaRow(key, rawValue, shas);
 
@@ -1280,18 +1364,26 @@ function parsePrTemplateBlock(block, source, authorLogin) {
         );
       }
     } else if (key.includes('確認結果') || key.includes('証跡')) {
-      if (hasConcreteText(rawValue) && !isNoneValue(rawValue)) {
-        const resultText = unwrapInlineMarkdown(
-          stripCommentsAndBreaks(rawValue),
-        );
-        if (resultText.includes('不合格')) {
-          hasFailedResult = true;
-        } else if (resultText !== '未検証') {
-          hasConcreteResult = true;
-        }
+      const cleanedResult = stripCommentsAndBreaks(rawValue);
+      const resultText = unwrapInlineMarkdown(cleanedResult);
+      if (resultText === '未検証') {
+        // 未検証のみは合格証跡として数えず、未検証理由がある記録のみ PR レビュー対象に残す。
+      } else if (hasEvidenceFailureSignal(cleanedResult)) {
+        hasFailedResult = true;
+      } else if (hasConcreteText(rawValue) && !isNoneValue(rawValue)) {
+        hasConcreteResult = true;
       }
     } else if (key.includes('未検証')) {
-      for (const rawLine of stripCommentsAndBreaks(rawValue).split('\n')) {
+      const cleanedUnverified = stripCommentsAndBreaks(rawValue);
+      if (
+        cleanedUnverified.length === 0 ||
+        isPlaceholderText(cleanedUnverified) ||
+        (isNoneOrEmptyValue(cleanedUnverified) &&
+          !classifyUnverifiedItems(cleanedUnverified).ok)
+      ) {
+        hasUnverifiedMissing = true;
+      }
+      for (const rawLine of cleanedUnverified.split('\n')) {
         const cleanedLine = rawLine.replace(/^[-*]\s+/, '').trim();
         if (!hasConcreteText(cleanedLine) || isNoneValue(cleanedLine)) {
           continue;
@@ -1303,7 +1395,7 @@ function parsePrTemplateBlock(block, source, authorLogin) {
     }
   }
 
-  if (hasFailedResult) return null;
+  if (hasFailedResult || hasUnverifiedMissing) return null;
   if (!shas.baseSha || !shas.headSha) return null;
   if (impactEntries.length === 0) return null;
   if (!hasConcreteResult && unverifiedItems.length === 0) return null;
@@ -2554,8 +2646,8 @@ export function findStandaloneOwnerHoldComments({
 }) {
   if (prBodyDecision !== '公開可能') return [];
 
-  const ownerSet = new Set(
-    releaseOwners.map((login) => login.trim().toLowerCase()).filter(Boolean),
+  const hasConfiguredOwners = releaseOwners.some(
+    (login) => typeof login === 'string' && login.trim().length > 0,
   );
 
   /** @type {StandaloneOwnerHoldComment[]} */
@@ -2575,10 +2667,9 @@ export function findStandaloneOwnerHoldComments({
     }
 
     const assoc = comment.authorAssociation ?? comment.author_association;
-    const isOwner =
-      ownerSet.size > 0
-        ? ownerSet.has(authorLogin.toLowerCase())
-        : assoc === 'OWNER';
+    const isOwner = hasConfiguredOwners
+      ? isTrustedOwner(authorLogin, releaseOwners)
+      : assoc === 'OWNER';
     if (!isOwner) continue;
 
     if (splitRecordBlocks(body).length > 0) continue;
@@ -2601,6 +2692,7 @@ export function findStandaloneOwnerHoldComments({
  *   closingMatches?: readonly string[],
  *   repoFullName?: string | null,
  *   prAuthor?: string | null,
+ *   evidenceVerification?: EvidenceVerificationResult | null,
  * }} input
  * @returns {AutoDeployReadiness}
  */
@@ -2611,9 +2703,45 @@ export function evaluateAutoDeployReadiness({
   closingMatches = [],
   repoFullName,
   prAuthor,
+  evidenceVerification = null,
 }) {
+  if (isDependabotPr(pr)) {
+    if (releaseContext.holdState === '公開保留中') {
+      const reason =
+        '公開保留中のため本番配信は停止（対象依存の自動マージ自体は継続されます）';
+      return {
+        eligible: false,
+        reasons: [reason],
+        label: `本番配信停止（${reason}）`,
+      };
+    }
+    if (releaseContext.holdState === '公開可能') {
+      return {
+        eligible: false,
+        reasons: [
+          'Dependabot PR のため通常 PR の差分検証メモは不要です（公開可能状態かつ保留解除後の自動マージ対象依存のみの連続更新で、必須 CI 成功・未配信の通常変更なしの場合に自動配信対象）',
+        ],
+        label:
+          'Dependabot 自動配信条件に依存（公開可能状態・対象依存のみ・必須 CI 成功時に自動配信対象。通常 PR の差分検証メモ記入は不要）',
+      };
+    }
+    const reason =
+      '公開保留状態が未取得（Dependabot 自動配信の可否はマージ後の配信ゲートで判定されます）';
+    return {
+      eligible: false,
+      reasons: [reason],
+      label: `配信ゲート判定待ち（${reason}）`,
+    };
+  }
+
   /** @type {string[]} */
   const reasons = [];
+  let onlyPendingEvidenceVerification = true;
+  /** @param {string} reason */
+  const pushHardReason = (reason) => {
+    onlyPendingEvidenceVerification = false;
+    reasons.push(reason);
+  };
 
   const isBotPr = Boolean(
     pr.user &&
@@ -2624,30 +2752,22 @@ export function evaluateAutoDeployReadiness({
       }),
   );
   if (isBotPr) {
-    reasons.push('Bot 作成 PR のため自動配信対象外');
+    pushHardReason('Bot 作成 PR のため自動配信対象外');
   }
 
-  const normalizedReleaseOwners = new Set(
-    (Array.isArray(releaseContext.releaseOwners)
-      ? releaseContext.releaseOwners
-      : []
-    )
-      .filter((owner) => typeof owner === 'string')
-      .map((owner) => owner.trim().toLowerCase())
-      .filter(Boolean),
-  );
+  const hasConfiguredReleaseOwners =
+    Array.isArray(releaseContext.releaseOwners) &&
+    releaseContext.releaseOwners.some(
+      (owner) => typeof owner === 'string' && owner.trim().length > 0,
+    );
   const effectivePrAuthor =
     prAuthor !== undefined ? prAuthor : (pr.user?.login ?? null);
-  const normalizedPrAuthor =
-    typeof effectivePrAuthor === 'string'
-      ? effectivePrAuthor.trim().toLowerCase()
-      : '';
   if (
     !isBotPr &&
-    normalizedReleaseOwners.size > 0 &&
-    !normalizedReleaseOwners.has(normalizedPrAuthor)
+    hasConfiguredReleaseOwners &&
+    !isTrustedOwner(effectivePrAuthor, releaseContext.releaseOwners)
   ) {
-    reasons.push(
+    pushHardReason(
       'PR 作成者が RELEASE_OWNERS に含まれないため自動配信対象外（UNTRUSTED_PR_AUTHOR）',
     );
   }
@@ -2657,30 +2777,32 @@ export function evaluateAutoDeployReadiness({
       ? releaseContext.holdEventId.trim()
       : '';
   if (releaseContext.holdState === '公開保留中') {
-    reasons.push('固定管理 Issue により公開保留中');
+    pushHardReason('固定管理 Issue により公開保留中');
   } else if (releaseContext.holdState === '公開可能') {
     if (expectedHoldEventId.length === 0) {
-      reasons.push(
+      pushHardReason(
         '保留解除基準（ClosedEvent.id）が未取得のため自動配信対象外',
       );
     }
   } else {
-    reasons.push('公開保留状態が未取得');
+    pushHardReason('公開保留状態が未取得');
   }
 
   const liveDeployed = releaseContext.lastDeployedSha
     ? releaseContext.lastDeployedSha.trim().toLowerCase()
     : null;
   if (releaseContext.deployFetchError) {
-    reasons.push('本番配信履歴が未取得');
+    pushHardReason('本番配信履歴が未取得');
   } else if (!liveDeployed) {
-    reasons.push(
+    pushHardReason(
       '本番配信の基準（前回配信 SHA）が未登録のため自動配信対象外（BASELINE_NOT_ESTABLISHED: 基準登録後に再記入してください）',
     );
   }
 
   if (closingMatches.length > 0) {
-    reasons.push('PR 本文に公開保留管理 Issue への自動クローズキーワードあり');
+    pushHardReason(
+      'PR 本文に公開保留管理 Issue への自動クローズキーワードあり',
+    );
   }
 
   const resolvedRepo =
@@ -2694,13 +2816,13 @@ export function evaluateAutoDeployReadiness({
   const parsedMemo = parseCanonicalPrMemo(pr.body ?? '', resolvedRepo);
   if (!parsedMemo.ok) {
     if (parsedMemo.reason === 'MULTIPLE_MEMO_SECTIONS') {
-      reasons.push(
+      pushHardReason(
         'PR 本文に ### 差分検証メモが複数あるため自動配信対象外（単一セクションへ統合してください）',
       );
     } else if (parsedMemo.reason === 'DUPLICATE_MEMO_ROW') {
-      reasons.push('PR 本文の ### 差分検証メモに重複した項目行がある');
+      pushHardReason('PR 本文の ### 差分検証メモに重複した項目行がある');
     } else {
-      reasons.push(
+      pushHardReason(
         evaluation.validRecords.length > 0
           ? 'PR 本文の ### 差分検証メモに有効な記録がない（コメントのみでは自動配信対象外）'
           : 'PR 本文の ### 差分検証メモに有効な記録がない',
@@ -2723,34 +2845,50 @@ export function evaluateAutoDeployReadiness({
       memo.baseSha !== targetBase ||
       memo.headSha !== targetHead
     ) {
-      reasons.push(
+      pushHardReason(
         'PR 本文の base SHA または head SHA が最新の 40 桁 SHA と一致しない',
       );
     }
 
     const contentCheck = validateCanonicalMemoContent(parsedMemo);
     const unverifiedCheck = classifyUnverifiedItems(memo.unverifiedCell);
+    const evidencePlain = unwrapInlineMarkdown(
+      stripCommentsAndBreaks(memo.evidenceCell),
+    );
     let reportedContentIssue = false;
 
     if (contentCheck.reason === 'IMPACT_SUMMARY_MISSING') {
-      reasons.push('影響範囲と選定理由が記入されていない');
+      pushHardReason('影響範囲と選定理由が記入されていない');
       reportedContentIssue = true;
     }
     if (memo.externalEvidenceUrls.length > 0) {
-      reasons.push(
+      pushHardReason(
         '確認結果・証跡リンクに同一リポジトリ以外の GitHub URL が含まれている（外部参考リンクは ## 参考 等の別セクションへ記載してください）',
       );
       reportedContentIssue = true;
     }
     if (hasFailedPrBodyRecord || memo.evidenceCell.includes('不合格')) {
-      reasons.push('不合格の検証結果が含まれている');
+      pushHardReason('不合格の検証結果が含まれている');
+      reportedContentIssue = true;
+    } else if (
+      evidencePlain.length === 0 ||
+      isPlaceholderText(memo.evidenceCell) ||
+      isNoneOrEmptyValue(memo.evidenceCell) ||
+      evidencePlain === '未検証'
+    ) {
+      pushHardReason('合格の確認結果・証跡が記入されていない');
+      reportedContentIssue = true;
+    } else if (hasEvidenceFailureSignal(memo.evidenceCell)) {
+      pushHardReason(
+        '確認結果・証跡に失敗・失効または未完了の記述が含まれている',
+      );
       reportedContentIssue = true;
     } else if (contentCheck.reason === 'EVIDENCE_INVALID_OR_FAILED') {
-      reasons.push('合格の確認結果・証跡が記入されていない');
+      pushHardReason('合格の確認結果・証跡が記入されていない');
       reportedContentIssue = true;
     }
     if (!unverifiedCheck.ok) {
-      reasons.push(
+      pushHardReason(
         unverifiedCheck.reason === 'UNVERIFIED_FIELD_MISSING'
           ? '未検証の必須項目と理由が未記入'
           : '未検証の公開前必須項目が残っている',
@@ -2758,21 +2896,45 @@ export function evaluateAutoDeployReadiness({
       reportedContentIssue = true;
     }
     if (!contentCheck.ok && !reportedContentIssue) {
-      reasons.push(
+      pushHardReason(
         `PR 本文の ### 差分検証メモが公開条件を満たしていない（${contentCheck.reason}）`,
       );
     }
 
+    if (memo.evidenceRefs.length > 0) {
+      if (!evidenceVerification || evidenceVerification.status === 'none') {
+        reasons.push(
+          '参照証跡（コメント / Actions run）が未照合のためマージ後の配信ゲートで最終確認されます',
+        );
+      } else if (evidenceVerification.status === 'invalid') {
+        const invalidReasons =
+          evidenceVerification.reasons.length > 0
+            ? evidenceVerification.reasons
+            : ['参照証跡（コメント / Actions run）が有効条件を満たしていない'];
+        for (const reason of invalidReasons) {
+          pushHardReason(reason);
+        }
+      } else if (evidenceVerification.status === 'unverified') {
+        const unverifiedReasons =
+          evidenceVerification.reasons.length > 0
+            ? evidenceVerification.reasons
+            : [
+                '参照証跡（コメント / Actions run）が未照合のためマージ後の配信ゲートで最終確認されます',
+              ];
+        reasons.push(...unverifiedReasons);
+      }
+    }
+
     if (memo.decision.startsWith('公開保留')) {
-      reasons.push('PR 本文の公開前判定が「公開保留」');
+      pushHardReason('PR 本文の公開前判定が「公開保留」');
     } else if (memo.decision !== '公開可能') {
-      reasons.push('PR 本文の公開前判定が未記入');
+      pushHardReason('PR 本文の公開前判定が未記入');
     }
 
     if (!releaseContext.deployFetchError && liveDeployed) {
       const recordedDeployed = memo.lastDeployedSha.trim();
       if (!isSha40(recordedDeployed) || recordedDeployed !== liveDeployed) {
-        reasons.push(
+        pushHardReason(
           'PR 本文の前回配信 SHA が最新の本番配信 SHA（40 桁）と一致しない',
         );
       }
@@ -2783,7 +2945,9 @@ export function evaluateAutoDeployReadiness({
       expectedHoldEventId.length > 0 &&
       memo.holdEventId !== expectedHoldEventId
     ) {
-      reasons.push('PR 本文の保留解除基準が最新の ClosedEvent.id と一致しない');
+      pushHardReason(
+        'PR 本文の保留解除基準が最新の ClosedEvent.id と一致しない',
+      );
     }
   }
 
@@ -2792,6 +2956,14 @@ export function evaluateAutoDeployReadiness({
       eligible: true,
       reasons: [],
       label: '自動配信対象（マージ後に本番配信ワークフローの対象になります）',
+    };
+  }
+
+  if (onlyPendingEvidenceVerification) {
+    return {
+      eligible: false,
+      reasons,
+      label: `配信ゲート確認待ち（理由: ${reasons.join(' / ')}）`,
     };
   }
 
@@ -2866,6 +3038,7 @@ function renderPrTemplateSnippet({ pr, releaseContext }) {
  *   comments?: readonly PullRequestComment[],
  *   releaseContext?: ReleaseContext | null,
  *   prAuthor?: string | null,
+ *   evidenceVerification?: EvidenceVerificationResult | null,
  * }} input
  * @returns {string}
  */
@@ -2876,6 +3049,7 @@ export function renderVerificationGuide({
   comments = [],
   releaseContext = null,
   prAuthor,
+  evidenceVerification = null,
 }) {
   const markerPayload = JSON.stringify({
     version: 1,
@@ -2954,6 +3128,7 @@ export function renderVerificationGuide({
       releaseContext,
       closingMatches,
       prAuthor: prAuthor !== undefined ? prAuthor : (pr.user?.login ?? null),
+      evidenceVerification,
     });
 
     const holdIssueTag = releaseContext.holdIssueNumber
@@ -3124,7 +3299,8 @@ export function renderVerificationGuide({
     );
   }
 
-  if (releaseContext) {
+  const isDependabot = isDependabotPr(pr);
+  if (releaseContext && !isDependabot) {
     blocks.push(renderPrTemplateSnippet({ pr, releaseContext }));
   }
 
@@ -3133,6 +3309,9 @@ export function renderVerificationGuide({
     nextAction = evaluation.hasUnverifiedItems
       ? '現在の `base`・`head` に対する差分検証記録を確認済みです。未検証の必須項目が残っているため、公開前判定では引き継ぎ内容を確認してください。'
       : '現在の `base`・`head` に対する差分検証記録を確認済みです。';
+  } else if (isDependabot && evaluation.status === 'missing') {
+    nextAction =
+      'Dependabot PR のため通常 PR 向けの `### 差分検証メモ` 記入は不要です。対象依存の自動マージ条件（必須 CI・ポリシー）とマージ後の本番配信ゲート（公開可能状態・未配信の通常変更なし）で判定されます。対象外依存で手動マージする場合は、通常 PR と同様に差分検証記録を記入してください。';
   } else if (evaluation.status === 'missing') {
     nextAction =
       'PR 本文の `### 差分検証メモ` を記入するか、PR コメントへ `### PR 差分検証記録` を投稿するとこの案内が更新されます（両方へ重複記入する必要はありません）。新しい記録には 40 文字の完全な SHA（比較元 `base` と対象 `head`）を記入してください。';
@@ -3167,6 +3346,7 @@ export function renderVerificationGuide({
  *   releaseContext?: ReleaseContext | null,
  *   botLogin?: string,
  *   prAuthor?: string | null,
+ *   evidenceVerification?: EvidenceVerificationResult | null,
  * }} input
  * @returns {GuidePlan}
  */
@@ -3179,6 +3359,7 @@ export function planVerificationGuide({
   releaseContext = null,
   botLogin = DEFAULT_BOT_LOGIN,
   prAuthor,
+  evidenceVerification = null,
 }) {
   if (
     livePr &&
@@ -3195,6 +3376,7 @@ export function planVerificationGuide({
     comments,
     releaseContext,
     prAuthor,
+    evidenceVerification,
   });
   const existingComments = findBotGuideComments(comments, botLogin);
   const target = existingComments[0];

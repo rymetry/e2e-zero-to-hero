@@ -7,6 +7,9 @@ import {
   DEPLOY_RECORD_SCHEMA,
   evaluateHoldIssue,
   extractRealCfDeploymentMeta,
+  hasEvidenceFailureSignal,
+  isNoneOrEmptyValue,
+  isPlaceholderText,
   isSha40,
   isTrustedOwner,
   parseCanonicalPrMemo,
@@ -14,6 +17,7 @@ import {
   parseStrictIsoMs,
   parseStructuredKeyValues,
   stripVisibleMarkdownIgnoredRegions,
+  TEMPLATE_PLACEHOLDER_PATTERN,
   validateCanonicalMemoContent,
   verifyEvidenceCommentBody,
 } from './release-shared.mjs';
@@ -24,6 +28,9 @@ export {
   DEPLOY_RECORD_SCHEMA,
   evaluateHoldIssue,
   extractRealCfDeploymentMeta,
+  hasEvidenceFailureSignal,
+  isNoneOrEmptyValue,
+  isPlaceholderText,
   isSha40,
   isTrustedOwner,
   parseCanonicalPrMemo,
@@ -31,6 +38,7 @@ export {
   parseStrictIsoMs,
   parseStructuredKeyValues,
   stripVisibleMarkdownIgnoredRegions,
+  TEMPLATE_PLACEHOLDER_PATTERN,
   validateCanonicalMemoContent,
   verifyEvidenceCommentBody,
 };
@@ -553,6 +561,13 @@ export function verifyReferencedEvidence(refs, ctx) {
       }
       const commentBodyCheck = verifyEvidenceCommentBody(comment.body);
       if (!commentBodyCheck.ok) {
+        if (commentBodyCheck.reason === 'EVIDENCE_COMMENT_EMPTY') {
+          return {
+            ok: false,
+            reason: 'EVIDENCE_COMMENT_EMPTY',
+            detail: `参照証跡コメント #issuecomment-${ref.commentId} に可視本文がありません`,
+          };
+        }
         return {
           ok: false,
           reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
@@ -1436,6 +1451,214 @@ export function parseCloudflareApiList(json, fieldName) {
   throw new Error(
     `Cloudflare API 応答の result.${fieldName} が配列ではありません`,
   );
+}
+
+/**
+ * @typedef {{
+ *   page: number | null,
+ *   perPage: number | null,
+ *   totalPages: number | null,
+ *   totalCount: number | null,
+ *   cursor: string | null,
+ * }} CloudflareResultInfo
+ */
+
+/**
+ * @param {unknown} rawValue
+ * @param {string} propName
+ * @param {number} minValue
+ * @param {string} fieldName
+ * @returns {number | null}
+ */
+function parseOptionalCloudflarePagingInt(
+  rawValue,
+  propName,
+  minValue,
+  fieldName,
+) {
+  if (rawValue === undefined) return null;
+  if (
+    typeof rawValue !== 'number' ||
+    !Number.isInteger(rawValue) ||
+    rawValue < minValue
+  ) {
+    throw new Error(
+      `Cloudflare API result_info.${propName} が不正です (${fieldName})`,
+    );
+  }
+  return rawValue;
+}
+
+/**
+ * Cloudflare REST API のページ付き一覧応答を検証する。
+ * `items` は `parseCloudflareApiList` と同一の基準で検証し、任意の `result_info` が存在する場合は
+ * 型・範囲（負数・非整数・非オブジェクト）を厳格に検証して正規化する。
+ * @param {unknown} responseJson
+ * @param {'deployments' | 'items'} fieldName
+ * @returns {{ items: any[], resultInfo: CloudflareResultInfo | null }}
+ */
+export function parseCloudflareApiPage(responseJson, fieldName) {
+  const items = parseCloudflareApiList(responseJson, fieldName);
+  const obj = /** @type {Record<string, any>} */ (responseJson);
+
+  if (obj.result_info === undefined) {
+    return { items, resultInfo: null };
+  }
+  if (
+    obj.result_info === null ||
+    typeof obj.result_info !== 'object' ||
+    Array.isArray(obj.result_info)
+  ) {
+    throw new Error(
+      `Cloudflare API 応答の result_info がオブジェクトではありません (${fieldName})`,
+    );
+  }
+
+  const rawInfo = /** @type {Record<string, unknown>} */ (obj.result_info);
+  const page = parseOptionalCloudflarePagingInt(
+    rawInfo.page,
+    'page',
+    1,
+    fieldName,
+  );
+  const perPage = parseOptionalCloudflarePagingInt(
+    rawInfo.per_page,
+    'per_page',
+    1,
+    fieldName,
+  );
+  const totalPages = parseOptionalCloudflarePagingInt(
+    rawInfo.total_pages,
+    'total_pages',
+    0,
+    fieldName,
+  );
+  const totalCount = parseOptionalCloudflarePagingInt(
+    rawInfo.total_count,
+    'total_count',
+    0,
+    fieldName,
+  );
+
+  /** @type {string | null} */
+  let cursor = null;
+  if (rawInfo.cursor !== undefined && rawInfo.cursor !== null) {
+    if (typeof rawInfo.cursor !== 'string') {
+      throw new Error(
+        `Cloudflare API result_info.cursor が文字列ではありません (${fieldName})`,
+      );
+    }
+    const trimmedCursor = rawInfo.cursor.trim();
+    cursor = trimmedCursor.length > 0 ? trimmedCursor : null;
+  }
+
+  return {
+    items,
+    resultInfo: {
+      page,
+      perPage,
+      totalPages,
+      totalCount,
+      cursor,
+    },
+  };
+}
+
+/**
+ * Cloudflare REST API のページネーション継続・終了・不完全終了を純粋関数で判定する。
+ * `fetchedCount` は現在ページまでの累計取得件数を渡す。
+ * `usedCursor` が `true` の場合はカーソル遷移時の既定 `page: 1` 応答をページ不一致とみなさない。
+ * 上限到達（`MAX_PAGES_EXCEEDED`）・件数不足（`TOTAL_COUNT_MISMATCH`）・ページ不一致（`PAGE_NUMBER_MISMATCH`）時は
+ * 静かに打ち切らず `incompleteReason` を返す。
+ * @param {{
+ *   resultInfo: CloudflareResultInfo | null | undefined,
+ *   currentPage: number,
+ *   fetchedCount: number,
+ *   maxPages: number,
+ *   usedCursor?: boolean,
+ * }} input
+ * @returns {{
+ *   hasMore: boolean,
+ *   nextPage?: number,
+ *   nextCursor?: string,
+ *   incompleteReason?: string,
+ * }}
+ */
+export function decideNextCloudflarePage({
+  resultInfo,
+  currentPage,
+  fetchedCount,
+  maxPages,
+  usedCursor = false,
+}) {
+  if (
+    !Number.isInteger(currentPage) ||
+    currentPage < 1 ||
+    !Number.isInteger(fetchedCount) ||
+    fetchedCount < 0 ||
+    !Number.isInteger(maxPages) ||
+    maxPages < 1
+  ) {
+    return { hasMore: false, incompleteReason: 'INVALID_PAGINATION_INPUT' };
+  }
+
+  if (resultInfo == null) {
+    return { hasMore: false };
+  }
+
+  if (typeof resultInfo.cursor === 'string' && resultInfo.cursor.length > 0) {
+    if (currentPage >= maxPages) {
+      return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
+    }
+    return {
+      hasMore: true,
+      nextPage: currentPage + 1,
+      nextCursor: resultInfo.cursor,
+    };
+  }
+
+  if (resultInfo.totalCount === 0 && fetchedCount === 0) {
+    return { hasMore: false };
+  }
+
+  if (
+    usedCursor !== true &&
+    resultInfo.page !== null &&
+    resultInfo.page !== currentPage
+  ) {
+    return { hasMore: false, incompleteReason: 'PAGE_NUMBER_MISMATCH' };
+  }
+
+  if (resultInfo.totalPages !== null) {
+    if (currentPage < resultInfo.totalPages) {
+      if (currentPage >= maxPages) {
+        return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
+      }
+      return { hasMore: true, nextPage: currentPage + 1 };
+    }
+    if (
+      resultInfo.totalCount !== null &&
+      fetchedCount < resultInfo.totalCount
+    ) {
+      return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
+    }
+    return { hasMore: false };
+  }
+
+  if (resultInfo.totalCount !== null) {
+    if (fetchedCount < resultInfo.totalCount) {
+      if (fetchedCount === 0) {
+        return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
+      }
+      if (currentPage >= maxPages) {
+        return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
+      }
+      return { hasMore: true, nextPage: currentPage + 1 };
+    }
+    return { hasMore: false };
+  }
+
+  return { hasMore: false };
 }
 
 /**

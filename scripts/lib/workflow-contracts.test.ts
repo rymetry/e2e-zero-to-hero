@@ -237,4 +237,16 @@ describe('workflow contracts', () => {
     expect(checkAllIf).toContain("github.event_name == 'schedule'");
     expect(checkAllIf).toContain("inputs.pr_number == ''");
   });
+
+  it('deploy-production-manual.yml triggers notify-post-deploy on both success and success_live_unverified outcomes', () => {
+    const wf = loadWorkflow('deploy-production-manual.yml');
+    const notifyIf = String(wf.jobs['notify-post-deploy'].if ?? '');
+
+    expect(notifyIf).toContain("needs.deploy.result == 'success'");
+    expect(notifyIf).toContain("needs.deploy.outputs.outcome == 'success'");
+    expect(notifyIf).toContain(
+      "needs.deploy.outputs.outcome == 'success_live_unverified'",
+    );
+    expect(notifyIf).toContain("inputs.mode != 'seed-baseline'");
+  });
 });

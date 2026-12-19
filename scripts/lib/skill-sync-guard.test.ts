@@ -1109,6 +1109,7 @@ describe('evaluatePostSyncCheck', () => {
       app: null,
     };
 
+    const shortNewHeadSha = NEW_HEAD_SHA.slice(0, 7);
     const missing = evaluatePostSyncCheck({
       newHeadSha: NEW_HEAD_SHA,
       checkRuns: [oldHeadPass, wrongName, wrongApp, missingApp],
@@ -1119,10 +1120,12 @@ describe('evaluatePostSyncCheck', () => {
       runAttempt: null,
       detailsUrl: null,
       manualSteps: [
-        `新 head コミット ${NEW_HEAD_SHA.slice(0, 7)} に対する必須チェック "check"（App ID: 15368）が未起動です。`,
-        'GITHUB_TOKEN による push は pull_request ワークフローを自動起動しないため、PR のクローズ／再オープン、または手動の再実行で新 head 上の CI を起動してください。',
+        `新 head コミット ${shortNewHeadSha} に対する必須チェック "check"（App ID: 15368）が未起動です。`,
+        `まず GitHub Actions 画面で新 head コミット ${shortNewHeadSha} に対する承認待ち・待機中の実行がないか確認し、存在する場合は承認して起動してください。`,
+        `該当する実行がない場合は、同期前の既存ランを再実行せず（再実行は旧 SHA のままになります）、PR ブランチを対象に CI ワークフロー（.github/workflows/ci.yml）を workflow_dispatch で手動起動するか、PR をクローズして再オープンし、新 head コミット ${shortNewHeadSha} 上で "check" を実行してください。`,
       ],
     });
+    expect(missing.manualSteps.join('\n')).not.toContain('手動の再実行');
 
     const invalidShaResult = evaluatePostSyncCheck({
       newHeadSha: 'invalid',

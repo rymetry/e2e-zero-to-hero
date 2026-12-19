@@ -70,6 +70,7 @@ export { DEPLOY_RECORD_ENVIRONMENT, DEPLOY_RECORD_SCHEMA };
  *   cloudflareDeploymentId: string | null,
  *   githubDeploymentId: number | null,
  *   deployedAt: string | null,
+ *   initialLiveProbeStatus?: 'match' | 'mismatch' | 'unknown' | null,
  *   rollbackFromSha: string | null,
  *   rollbackToVersionId: string | null,
  *   reason: string,
@@ -447,6 +448,7 @@ export function collectActualDeploymentTargets({
       cloudflareDeploymentId: cfMeta.cfDeploymentId,
       githubDeploymentId,
       deployedAt: cfMeta.cfDeployedAt,
+      initialLiveProbeStatus: cfMeta.liveProbeStatus,
       rollbackFromSha: normalizeSha40(payload.rollbackFromSha),
       rollbackToVersionId: nonEmptyString(payload.rollbackToVersionId),
       reason: typeof payload.reason === 'string' ? payload.reason : '',
@@ -670,6 +672,12 @@ export function renderReminderComment(target, extra = {}) {
     `| 観測した公開 URL 稼働 SHA | ${extra.liveRunningSha ? `\`${extra.liveRunningSha}\`` : '未取得（確認時に照合）'} |`,
   );
 
+  if (target.initialLiveProbeStatus === 'mismatch') {
+    tableRows.push('| 配信直後の公開 SHA 観測 | 不一致（`probe=mismatch`） |');
+  } else if (target.initialLiveProbeStatus === 'unknown') {
+    tableRows.push('| 配信直後の公開 SHA 観測 | 未取得（`probe=unknown`） |');
+  }
+
   const lines = [
     marker,
     `### 配信後確認（観点 18）待ち: \`${target.targetSha.slice(0, 7)}\`（\`${target.deployMode}\`）`,
@@ -684,6 +692,18 @@ export function renderReminderComment(target, extra = {}) {
     lines.push(
       '',
       `> **警告（配信メタデータ異常）**: ${metadataAnomaly}。GitHub の登録時刻での代用は行っていないため、並び順や稼働版（Cloudflare Version / Deployment ID）を直接確認してください。`,
+    );
+  }
+
+  if (target.initialLiveProbeStatus === 'mismatch') {
+    lines.push(
+      '',
+      '> **警告（配信直後の公開 SHA 不一致）**: 配信（切り戻し）直後の公開 URL `/build-info.json` 観測で対象 SHA との不一致（`probe=mismatch`）が検出されました。現在の観測で一致していても、切り戻し直後の反映遅延やキャッシュ残留、稼働バージョンの不整合がなかったか観点 18 で必ず確認してください。',
+    );
+  } else if (target.initialLiveProbeStatus === 'unknown') {
+    lines.push(
+      '',
+      '> **注意（配信直後の公開 SHA 未取得）**: 配信（切り戻し）直後の公開 URL `/build-info.json` 観測に失敗しました（`probe=unknown`）。現在の観測で一致していても、切り戻し後の公開サイト反映状況と稼働 SHA を観点 18 で必ず確認してください。',
     );
   }
 

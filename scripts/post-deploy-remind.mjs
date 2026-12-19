@@ -279,6 +279,14 @@ async function main(argv) {
         `[warn] ${target.deployEventId} (${target.targetSha.slice(0, 7)}): ${target.metadataWarning}`,
       );
     }
+    if (
+      target.initialLiveProbeStatus === 'mismatch' ||
+      target.initialLiveProbeStatus === 'unknown'
+    ) {
+      console.warn(
+        `[warn] ${target.deployEventId} (${target.targetSha.slice(0, 7)}): 配信直後の公開 SHA 確認結果が ${target.initialLiveProbeStatus} です`,
+      );
+    }
   }
 
   console.log(`実配信対象イベント: ${targets.length} 件`);
