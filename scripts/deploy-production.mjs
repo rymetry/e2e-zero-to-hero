@@ -1019,7 +1019,8 @@ export function createDeployProductionCli(overrides = {}) {
 
   /**
    * Cloudflare REST API の一覧エンドポイントを全ページ取得する。
-   * ページ失敗・応答不正・カーソル循環・上限超過・件数不一致・空ページ継続は
+   * ページ失敗・応答不正・途中ページでの result_info 消失・総ページ数/総件数の縮小・
+   * カーソル循環・上限超過・ページ数/件数不一致・空ページ継続は
    * CLOUDFLARE_PAGINATION_INCOMPLETE でフェイルクローズする。
    * @param {string} endpointUrl
    * @param {'deployments' | 'items'} fieldName
@@ -1042,6 +1043,11 @@ export function createDeployProductionCli(overrides = {}) {
     /** @type {string | null} */
     let currentCursor = null;
     let usedCursor = false;
+    let hadResultInfo = false;
+    /** @type {number | null} */
+    let expectedTotalPages = null;
+    /** @type {number | null} */
+    let expectedTotalCount = null;
 
     for (;;) {
       let requestHref = endpointUrl;
@@ -1098,15 +1104,34 @@ export function createDeployProductionCli(overrides = {}) {
       const decision = decideNextCloudflarePage({
         resultInfo: parsed.resultInfo,
         currentPage,
-        fetchedCount: collected.length,
+        fetchedCount: seenIds.size,
         maxPages,
         usedCursor,
+        hadResultInfo,
+        expectedTotalPages,
+        expectedTotalCount,
       });
 
       if (decision.incompleteReason) {
         throw new Error(
-          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} (${decision.incompleteReason}, page=${currentPage}, fetched=${collected.length})`,
+          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} (${decision.incompleteReason}, page=${currentPage}, fetched=${seenIds.size})`,
         );
+      }
+
+      if (parsed.resultInfo !== null) {
+        hadResultInfo = true;
+        if (parsed.resultInfo.totalPages !== null) {
+          expectedTotalPages =
+            expectedTotalPages === null
+              ? parsed.resultInfo.totalPages
+              : Math.max(expectedTotalPages, parsed.resultInfo.totalPages);
+        }
+        if (parsed.resultInfo.totalCount !== null) {
+          expectedTotalCount =
+            expectedTotalCount === null
+              ? parsed.resultInfo.totalCount
+              : Math.max(expectedTotalCount, parsed.resultInfo.totalCount);
+        }
       }
 
       if (!decision.hasMore) {
@@ -2006,16 +2031,14 @@ export function createDeployProductionCli(overrides = {}) {
     const liveSha = siteUrl ? await probePublicBuildSha(siteUrl) : null;
     const liveShaMatchesTarget =
       liveSha === null ? 'unknown' : liveSha === targetSha ? 'true' : 'false';
-    /** @type {'match' | 'mismatch' | 'unknown' | null} */
-    const liveProbeStatus = !siteUrl
-      ? null
-      : liveShaMatchesTarget === 'true'
+    /** @type {'match' | 'mismatch' | 'unknown'} */
+    const liveProbeStatus =
+      liveShaMatchesTarget === 'true'
         ? 'match'
         : liveShaMatchesTarget === 'false'
           ? 'mismatch'
           : 'unknown';
-    const isLiveUnverified =
-      Boolean(siteUrl) && liveShaMatchesTarget !== 'true';
+    const isLiveUnverified = liveShaMatchesTarget !== 'true';
 
     ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
       state: 'success',
@@ -2052,7 +2075,11 @@ export function createDeployProductionCli(overrides = {}) {
       summaryLines.push(
         `> 警告: 切り戻し後の公開 URL \`/build-info.json\` の SHA (\`${liveSha}\`) が targetSha (\`${targetSha}\`) と一致していません。観点 18 で公開サイトの実内容と稼働バージョンを直ちに確認してください。`,
       );
-    } else if (siteUrl && liveSha === null) {
+    } else if (!siteUrl) {
+      summaryLines.push(
+        '> 注意: SITE_URL が未設定のため、切り戻し後の公開 URL `/build-info.json` を照合できませんでした。観点 18 で公開サイトの稼働 SHA を直接確認してください。',
+      );
+    } else if (liveSha === null) {
       summaryLines.push(
         '> 注意: 切り戻し後の公開 URL `/build-info.json` を取得できませんでした。観点 18 で公開サイトの稼働 SHA を直接確認してください。',
       );

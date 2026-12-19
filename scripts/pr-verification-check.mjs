@@ -24,7 +24,11 @@ import {
   selectLatestProductionDeploymentWithStatus,
   validateReferencedEvidenceComment,
 } from './lib/pr-verification.mjs';
-import { isGhHttpStatus, parseCanonicalPrMemo } from './lib/release-shared.mjs';
+import {
+  isGhHttpStatus,
+  parseCanonicalPrMemo,
+  parseStrictIsoMs,
+} from './lib/release-shared.mjs';
 
 const CHAPTERS_DIR = new URL('../src/content/chapters/', import.meta.url);
 const PR_FILES_LIMIT = 3000;
@@ -554,6 +558,8 @@ export function fetchUndeployedCumulativeBestEffort(
  *     id?: number | null,
  *     user?: { login?: string | null, type?: string | null } | null,
  *     body?: string | null,
+ *     created_at?: string | null,
+ *     updated_at?: string | null,
  *   }[],
  *   repoFullName?: string | null,
  *   releaseOwners?: readonly string[],
@@ -575,7 +581,7 @@ export function verifyPrEvidenceReferences({
     return { status: 'none', reasons: [] };
   }
 
-  /** @type {Map<number, { id?: number | null, user?: { login?: string | null, type?: string | null } | null, body?: string | null }>} */
+  /** @type {Map<number, { id?: number | null, user?: { login?: string | null, type?: string | null } | null, body?: string | null, created_at?: string | null, updated_at?: string | null }>} */
   const prCommentsById = new Map();
   if (Array.isArray(prComments)) {
     for (const comment of prComments) {
@@ -650,6 +656,21 @@ export function verifyPrEvidenceReferences({
           }
         } else {
           invalidReasons.push(commentCheck.reason);
+        }
+        continue;
+      }
+
+      const createdMs = parseStrictIsoMs(comment.created_at);
+      const updatedMs = parseStrictIsoMs(comment.updated_at);
+      if (createdMs === null || updatedMs === null) {
+        const reason = `参照コメント #issuecomment-${ref.commentId} の作成・更新日時を確認できないため、編集履歴はマージ後の配信ゲートで確認されます`;
+        if (!unverifiedReasons.includes(reason)) {
+          unverifiedReasons.push(reason);
+        }
+      } else if (updatedMs !== createdMs) {
+        const reason = `参照コメント #issuecomment-${ref.commentId} は編集済みのため、編集履歴はマージ後の配信ゲートで確認されます`;
+        if (!unverifiedReasons.includes(reason)) {
+          unverifiedReasons.push(reason);
         }
       }
       continue;

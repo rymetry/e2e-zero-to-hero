@@ -151,6 +151,9 @@ matched="$(jq -r '
   def is_env_assign:
     test("^[A-Za-z_][A-Za-z0-9_]*=");
 
+  def is_help_flag:
+    . == "-h" or . == "--help" or startswith("--help=");
+
   def is_gh_pr_create:
     reduce .[] as $w (
       "start";
@@ -191,7 +194,7 @@ matched="$(jq -r '
       elif . == "gh" then
         if $w == "pr" then "pr"
         elif ($w == "-R" or $w == "--repo" or $w == "--hostname") then "gh_opt_val"
-        elif ($w == "-h" or $w == "--help" or $w == "help") then "reject"
+        elif (($w | is_help_flag) or $w == "help") then "reject"
         elif ($w | startswith("-")) then "gh"
         else "reject"
         end
@@ -199,7 +202,7 @@ matched="$(jq -r '
       elif . == "pr" then
         if $w == "create" then "create_args"
         elif ($w == "-R" or $w == "--repo" or $w == "--hostname") then "pr_opt_val"
-        elif ($w == "-h" or $w == "--help" or $w == "help") then "reject"
+        elif (($w | is_help_flag) or $w == "help") then "reject"
         elif ($w | startswith("-")) then "pr"
         else "reject"
         end
@@ -207,7 +210,7 @@ matched="$(jq -r '
       elif . == "create_opt_val" then "create_args"
       elif . == "create_args" then
         if $w == "--" then "done"
-        elif ($w == "-h" or $w == "--help") then "reject"
+        elif ($w | is_help_flag) then "reject"
         elif ($w | takes_create_value) then "create_opt_val"
         else "create_args"
         end

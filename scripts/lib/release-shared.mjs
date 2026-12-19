@@ -25,16 +25,23 @@ const PRE_RELEASE_SATISFIED_PREAMBLE_PATTERN =
 const VIEWPOINT18_ALLOWED_TOKEN_PATTERN =
   /公開前必須(?:項目)?(?:は|が)(?:すべて|全て|全件)?(?:充足|合格|確認済み|完了|済み|未検証なし|なし)(?:しており|し)?|公開環境|配信版確認|配信版|公開版|本番(?:環境|配信)?|公開\s*URL|観点\s*18(?!\d)|\bX-14\b|公開時必須(?:項目)?|デプロイ後|配信後|公開後|リリース後|確認待ち|確認予定|確認対象|確認済み|検証待ち|検証予定|検証対象|検証済み|実施予定|実施待ち|未検証|未確認|未実施|確認|検証|実施|予定|待ち|のみ|だけ|および|及び|は|が|の|に|を|で|へ|と|し(?:て)?|する|します|です|である|[\s・/／:：()（）、。,，;；\-ー〜「」『』]/gi;
 const UNCONDITIONAL_HARD_FAILURE_PATTERN = /(?:不合格|期限切れ|確認中)/;
-const UNCONDITIONAL_EVIDENCE_FAILURE_PATTERN =
-  /(?:不合格|未検証|期限切れ|確認中)/;
 const JAPANESE_ZERO_OR_NEGATED_AFTER_PATTERN =
-  /^(?:\s*(?:は|が|も)?\s*(?:なし|ない|ありません|ゼロ|して(?:いない|いません|おらず)|せず|しない)|\s*(?:(?:は|が|も)\s*)?(?:[:：=]\s*)?0(?:\s*件)?(?![0-9０-９]|\.[0-9０-９]))/;
+  /^(?:\s*(?:は|が|も)?\s*(?:(?:なし|ない|ありません|ゼロ)(?!\s*(?:ではな|じゃな|でな|以上|超|超え|以外))|して(?:いない|いません|おらず)|せず|しない)|\s*(?:(?:は|が|も)\s*)?(?:[:：=]\s*)?0(?:\s*件)?(?![0-9０-９]|\.[0-9０-９]|\s*件|\s*(?:ではな|じゃな|でな|以上|超|超え|以外)))/;
+const JAPANESE_NONZERO_AFTER_PATTERN =
+  /^\s*(?:(?:は|が|も)\s*)?(?:[:：=]\s*)?(?:[1-9１-９]|[0０]+[1-9１-９])/;
 const JAPANESE_ZERO_BEFORE_PATTERN = /(?<![0-9０-９.])0\s*(?:件(?:の)?)?$/;
+const PRECEDING_LABELED_FIELD_BEFORE_ZERO_PATTERN =
+  /(?:(?<![0-9０-９](?:件)?\s*)(?:成功|合格|通過|確認済み?|スキップ)(?:\s*[:：=])?|(?<![0-9０-９]\s*)(?<![A-Za-z0-9_])(?:passed|pass|ok|succeeded|skipped)(?:\s*[:：=])?)\s*$/i;
 const JAPANESE_CURRICULUM_FAILURE_BEFORE_PATTERN = /よくある$/;
 const ENGLISH_FAIL_PATTERN =
   /(?<![A-Za-z0-9_-])FAIL(?:ED|URES?)?(?![A-Za-z0-9_-])/gi;
 const ENGLISH_ZERO_BEFORE_PATTERN = /(?<![0-9０-９.])0\s+$/;
-const ENGLISH_ZERO_AFTER_PATTERN = /^\s*[:：=]\s*0(?![0-9０-９]|\.[0-9０-９])/;
+const ENGLISH_ZERO_AFTER_PATTERN =
+  /^\s*(?:[:：=]\s*|\s+)0(?![0-9０-９]|\.[0-9０-９])/;
+const ENGLISH_NONZERO_AFTER_PATTERN =
+  /^\s*(?:[:：=]\s*|\s+)(?:[1-9１-９]|[0０]+[1-9１-９])/;
+const INTRO_LEAD_IN_ONLY_PATTERN =
+  /^(?:(?:(?:検証|確認|テスト|実行|検査|照合)?(?:結果|詳細|ログ|証跡|出力|内容)(?:は|を)?\s*)?(?:(?:以下|下記|次)の(?:通り|とおり)(?:です)?|(?:以下|下記)(?:参照|です|(?:に|へ)?(?:記載|貼付|貼り付け|添付|掲載|示|まとめ)(?:します|しました)?|(?:に|へ)貼ります))|(?:以下|下記|次)[、,\s]+(?:検証|確認|テスト|実行|検査|照合)?(?:結果|詳細|ログ|証跡|出力|内容)(?:です)?)[。:：]?$/;
 const POST_DEPLOY_IN_PROGRESS_NOTE_PATTERN =
   /(?:配信後|デプロイ後|公開後)の確認中(?:は配信済み・未検証)?/g;
 const ALLOWED_HTML_TAG_PATTERN =
@@ -178,6 +185,20 @@ export function isPlaceholderText(value) {
 }
 
 /**
+ * 直前の `0` が隣接する先行フィールドの値（例: `成功: 0 `, `passed=0 `, `成功 0 `）ではなく、
+ * 当該トークン自身に係る単独のゼロ件表記であるか判定する。
+ * @param {string} before
+ * @param {RegExp} zeroBeforePattern
+ * @returns {boolean}
+ */
+function hasStandaloneZeroBefore(before, zeroBeforePattern) {
+  const match = zeroBeforePattern.exec(before);
+  if (!match) return false;
+  const beforeZero = before.slice(0, match.index);
+  return !PRECEDING_LABELED_FIELD_BEFORE_ZERO_PATTERN.test(beforeZero);
+}
+
+/**
  * 文字列内の対象語（`失効` / `失敗` / `未確認`）について、ゼロ件または明示的否定を伴わない出現が 1 つでもあるか判定する。
  * @param {string} text
  * @param {RegExp} tokenPattern
@@ -193,11 +214,16 @@ function hasUnnegatedJapaneseToken(
     const idx = match.index ?? 0;
     const before = text.slice(0, idx);
     const after = text.slice(idx + match[0].length);
+    if (JAPANESE_ZERO_OR_NEGATED_AFTER_PATTERN.test(after)) {
+      continue;
+    }
     if (
-      JAPANESE_ZERO_OR_NEGATED_AFTER_PATTERN.test(after) ||
-      JAPANESE_ZERO_BEFORE_PATTERN.test(before) ||
-      allowedBeforePattern?.test(before)
+      !JAPANESE_NONZERO_AFTER_PATTERN.test(after) &&
+      hasStandaloneZeroBefore(before, JAPANESE_ZERO_BEFORE_PATTERN)
     ) {
+      continue;
+    }
+    if (allowedBeforePattern?.test(before)) {
       continue;
     }
     return true;
@@ -215,9 +241,12 @@ function hasUnnegatedEnglishFailure(text) {
     const idx = match.index ?? 0;
     const before = text.slice(0, idx);
     const after = text.slice(idx + match[0].length);
+    if (ENGLISH_ZERO_AFTER_PATTERN.test(after)) {
+      continue;
+    }
     if (
-      ENGLISH_ZERO_BEFORE_PATTERN.test(before) ||
-      ENGLISH_ZERO_AFTER_PATTERN.test(after)
+      !ENGLISH_NONZERO_AFTER_PATTERN.test(after) &&
+      hasStandaloneZeroBefore(before, ENGLISH_ZERO_BEFORE_PATTERN)
     ) {
       continue;
     }
@@ -253,7 +282,7 @@ function hasHardFailureOrInvalid(text) {
 }
 
 /**
- * PR 正本メモの `確認結果・証跡リンク` 欄における不合格・未検証・未確認・失効・失敗シグナルを判定する。
+ * PR 正本メモの `確認結果・証跡リンク` 欄および証跡ログにおける不合格・未検証・未確認・失効・失敗シグナルを判定する。
  * `失敗 0 件`・`失敗は0件`・`失敗なし`・`0 failed`・`failed=0`・`失効なし`・`失効がない`・`よくある失敗`・`未確認 0 件` 等の
  * 明示的ゼロ件・否定・章節名は許容する。
  * @param {unknown} text
@@ -261,24 +290,9 @@ function hasHardFailureOrInvalid(text) {
  */
 export function hasEvidenceFailureSignal(text) {
   if (typeof text !== 'string') return false;
-  if (
-    UNCONDITIONAL_EVIDENCE_FAILURE_PATTERN.test(text) ||
-    UPPERCASE_PENDING_TOKEN_PATTERN.test(text)
-  ) {
-    return true;
-  }
-  if (hasUnnegatedJapaneseToken(text, /失効/g)) return true;
-  if (
-    hasUnnegatedJapaneseToken(
-      text,
-      /失敗/g,
-      JAPANESE_CURRICULUM_FAILURE_BEFORE_PATTERN,
-    )
-  ) {
-    return true;
-  }
-  if (hasUnnegatedJapaneseToken(text, /未確認/g)) return true;
-  return hasUnnegatedEnglishFailure(text);
+  if (hasHardFailureOrInvalid(text)) return true;
+  if (/未検証/.test(text)) return true;
+  return hasUnnegatedJapaneseToken(text, /未確認/g);
 }
 
 /**
@@ -658,14 +672,15 @@ function findClosingBacktickRun(text, fromIndex, tickCount) {
 }
 
 /**
- * Markdown 本文からコードフェンス（``` / ~~~）と HTML コメント（<!-- ... -->、未閉鎖含む）を
- * 単一パスで除いた可視本文を返す。
+ * Markdown 本文を単一パスで走査し、HTML コメント（<!-- ... -->、未閉鎖含む）を除いた本文を返す。
+ * `stripFences` が `true` の場合はコードフェンス（``` / ~~~）も除き、`false` の場合はコードフェンスを保持する。
  * HTML コメント内のフェンスを誤開始せず、CommonMark のバッククォート info 文字列規則と
  * インラインコードスパン（`<!--` など）を尊重する。
  * @param {string} markdown
+ * @param {boolean} stripFences
  * @returns {string}
  */
-export function stripVisibleMarkdownIgnoredRegions(markdown) {
+function stripMarkdownIgnoredRegions(markdown, stripFences) {
   const text = markdown.replace(/\r\n/g, '\n');
   const len = text.length;
   /** @type {string[]} */
@@ -690,6 +705,7 @@ export function stripVisibleMarkdownIgnoredRegions(markdown) {
         fenceChar = '';
         fenceLen = 0;
       }
+      if (!stripFences) out.push(line);
       if (nl !== -1) out.push('\n');
       i = nl === -1 ? len : nl + 1;
       continue;
@@ -716,6 +732,7 @@ export function stripVisibleMarkdownIgnoredRegions(markdown) {
         state = 'fence';
         fenceChar = fenceOpen[1][0];
         fenceLen = fenceOpen[1].length;
+        if (!stripFences) out.push(line);
         if (nl !== -1) out.push('\n');
         i = nl === -1 ? len : nl + 1;
         continue;
@@ -768,6 +785,26 @@ export function stripVisibleMarkdownIgnoredRegions(markdown) {
   }
 
   return out.join('');
+}
+
+/**
+ * Markdown 本文からコードフェンス（``` / ~~~）と HTML コメント（<!-- ... -->、未閉鎖含む）を
+ * 単一パスで除いた可視本文を返す。
+ * @param {string} markdown
+ * @returns {string}
+ */
+export function stripVisibleMarkdownIgnoredRegions(markdown) {
+  return stripMarkdownIgnoredRegions(markdown, true);
+}
+
+/**
+ * Markdown 本文からコードフェンスとインラインコードスパン外の HTML コメント（<!-- ... -->、未閉鎖含む）だけを
+ * 除き、コードフェンス本体はそのまま保持する。
+ * @param {string} markdown
+ * @returns {string}
+ */
+function stripHtmlCommentsPreservingFences(markdown) {
+  return stripMarkdownIgnoredRegions(markdown, false);
 }
 
 /**
@@ -1267,9 +1304,8 @@ function isAllowedUnverifiedTableRow(cells, activeTableHeaders) {
     (activeTableHeaders === null && cells.length >= 3);
 
   if (!useStructuredColumns) {
-    const rowJoined = cells.join(' ');
-    if (hasHardFailureOrInvalid(rowJoined)) return false;
-    return classifyUnverifiedItems(rowJoined).ok;
+    if (cells.some((c) => hasHardFailureOrInvalid(c))) return false;
+    return classifyUnverifiedItems(cells.join(' ')).ok;
   }
 
   const subjectIdx = activeTableHeaders
@@ -1349,10 +1385,11 @@ function isAllowedUnverifiedTableRow(cells, activeTableHeaders) {
 
 /**
  * 参照証跡コメント本文の妥当性を構造的に検証する。
- * 可視本文が空（HTML コメントやコードフェンス、見出し・空表・空 `<details>` のみ等）の場合は
+ * 可視本文が空（HTML コメント、空コードフェンス、見出し・空表・空 `<details>`・前置き文のみ等）の場合は
  * `EVIDENCE_COMMENT_EMPTY` を返す。
- * テーブルのヘッダ行＋区切り行を動的に識別し、公式マトリクスの記入済み表（再利用根拠の「失効がない」や
- * 観点 18・公開時必須のみの行）を許容しつつ、未記入テンプレート・未確認・不合格・失敗・失効・公開前必須の未検証を拒否する。
+ * コードフェンス内のログ行も失敗・不合格・失効・未検証・未確認シグナルを検査し、
+ * フェンス外ではテーブルのヘッダ行＋区切り行を動的に識別して公式マトリクスの記入済み表を許容しつつ、
+ * 未記入テンプレート・未確認・不合格・失敗・失効・公開前必須の未検証を拒否する。
  * @param {string} commentBody
  * @returns {{ ok: boolean, reason: 'OK' | 'EVIDENCE_COMMENT_EMPTY' | 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' }}
  */
@@ -1360,15 +1397,61 @@ export function verifyEvidenceCommentBody(commentBody) {
   if (typeof commentBody !== 'string') {
     return { ok: false, reason: 'EVIDENCE_COMMENT_EMPTY' };
   }
-  const visible = stripVisibleMarkdownIgnoredRegions(commentBody);
+  const visible = stripHtmlCommentsPreservingFences(commentBody);
   const lines = visible.split(/\r?\n/);
   let hasVisibleContent = false;
   let inUnverifiedSection = false;
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
   /** @type {string[] | null} */
   let activeTableHeaders = null;
 
   for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i].trim();
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (inFence) {
+      const closeMatch =
+        fenceChar === '`'
+          ? BACKTICK_FENCE_CLOSE_PATTERN.exec(rawLine)
+          : TILDE_FENCE_CLOSE_PATTERN.exec(rawLine);
+      if (closeMatch && closeMatch[1].length >= fenceLen) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        continue;
+      }
+      if (
+        hasEvidenceFailureSignal(trimmed) ||
+        BACKTICK_TEMPLATE_PLACEHOLDER_PATTERN.test(trimmed)
+      ) {
+        return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
+      }
+      if (!isNoneOrEmptyValue(trimmed)) {
+        hasVisibleContent = true;
+      }
+      continue;
+    }
+
+    const fenceOpen =
+      BACKTICK_FENCE_OPEN_PATTERN.exec(rawLine) ??
+      TILDE_FENCE_OPEN_PATTERN.exec(rawLine);
+    if (fenceOpen) {
+      const markerIndex = rawLine.indexOf(fenceOpen[1]);
+      const infoString = rawLine
+        .slice(markerIndex + fenceOpen[1].length)
+        .trim();
+      if (infoString.length > 0 && hasEvidenceFailureSignal(infoString)) {
+        return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
+      }
+      activeTableHeaders = null;
+      inFence = true;
+      fenceChar = fenceOpen[1][0];
+      fenceLen = fenceOpen[1].length;
+      continue;
+    }
+
     if (trimmed.length === 0) {
       activeTableHeaders = null;
       continue;
@@ -1403,8 +1486,9 @@ export function verifyEvidenceCommentBody(commentBody) {
           isTableSeparatorCells(splitMarkdownTableCells(nextTrimmed))
         ) {
           if (
-            cells.some((c) => isPlaceholderText(c)) ||
-            hasHardFailureOrInvalid(cells.join(' '))
+            cells.some(
+              (c) => isPlaceholderText(c) || hasHardFailureOrInvalid(c),
+            )
           ) {
             return {
               ok: false,
@@ -1455,13 +1539,13 @@ export function verifyEvidenceCommentBody(commentBody) {
         continue;
       }
 
-      const rowJoined = cells.join(' ');
-      if (hasHardFailureOrInvalid(rowJoined)) {
+      if (cells.some((c) => hasHardFailureOrInvalid(c))) {
         return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
       }
       if (
-        /未検証/.test(rowJoined) ||
-        hasUnnegatedJapaneseToken(rowJoined, /未確認/g)
+        cells.some(
+          (c) => /未検証/.test(c) || hasUnnegatedJapaneseToken(c, /未確認/g),
+        )
       ) {
         if (!isAllowedUnverifiedTableRow(cells, activeTableHeaders)) {
           return {
@@ -1493,7 +1577,13 @@ export function verifyEvidenceCommentBody(commentBody) {
       continue;
     }
 
-    if (!isNoneOrEmptyValue(contentWithoutDetailsWrapper)) {
+    const plainProse = stripMarkdownInlineFormatting(
+      contentWithoutDetailsWrapper.replace(/^\s*[-*•]\s+/, ''),
+    );
+    if (
+      !isNoneOrEmptyValue(contentWithoutDetailsWrapper) &&
+      !INTRO_LEAD_IN_ONLY_PATTERN.test(plainProse)
+    ) {
       hasVisibleContent = true;
     }
 

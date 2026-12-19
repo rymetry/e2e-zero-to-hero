@@ -1565,10 +1565,23 @@ export function parseCloudflareApiPage(responseJson, fieldName) {
 }
 
 /**
+ * @param {number | null} a
+ * @param {number | null} b
+ * @returns {number | null}
+ */
+function maxNonNull(a, b) {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.max(a, b);
+}
+
+/**
  * Cloudflare REST API のページネーション継続・終了・不完全終了を純粋関数で判定する。
  * `fetchedCount` は現在ページまでの累計取得件数を渡す。
  * `usedCursor` が `true` の場合はカーソル遷移時の既定 `page: 1` 応答をページ不一致とみなさない。
- * 上限到達（`MAX_PAGES_EXCEEDED`）・件数不足（`TOTAL_COUNT_MISMATCH`）・ページ不一致（`PAGE_NUMBER_MISMATCH`）時は
+ * ページ間状態（`hadResultInfo`・`expectedTotalPages`・`expectedTotalCount`）が渡された場合は、
+ * 途中ページでの `result_info` 消失（`RESULT_INFO_DROPPED`）や総ページ数・総件数の縮小（`TOTAL_PAGES_SHRANK` / `TOTAL_COUNT_SHRANK`）を検出し、
+ * 上限到達（`MAX_PAGES_EXCEEDED`）・ページ数不足（`TOTAL_PAGES_MISMATCH`）・件数不足（`TOTAL_COUNT_MISMATCH`）・ページ不一致（`PAGE_NUMBER_MISMATCH`）時は
  * 静かに打ち切らず `incompleteReason` を返す。
  * @param {{
  *   resultInfo: CloudflareResultInfo | null | undefined,
@@ -1576,6 +1589,9 @@ export function parseCloudflareApiPage(responseJson, fieldName) {
  *   fetchedCount: number,
  *   maxPages: number,
  *   usedCursor?: boolean,
+ *   hadResultInfo?: boolean,
+ *   expectedTotalPages?: number | null,
+ *   expectedTotalCount?: number | null,
  * }} input
  * @returns {{
  *   hasMore: boolean,
@@ -1590,6 +1606,9 @@ export function decideNextCloudflarePage({
   fetchedCount,
   maxPages,
   usedCursor = false,
+  hadResultInfo = false,
+  expectedTotalPages = null,
+  expectedTotalCount = null,
 }) {
   if (
     !Number.isInteger(currentPage) ||
@@ -1597,14 +1616,49 @@ export function decideNextCloudflarePage({
     !Number.isInteger(fetchedCount) ||
     fetchedCount < 0 ||
     !Number.isInteger(maxPages) ||
-    maxPages < 1
+    maxPages < 1 ||
+    (expectedTotalPages !== null &&
+      (!Number.isInteger(expectedTotalPages) || expectedTotalPages < 0)) ||
+    (expectedTotalCount !== null &&
+      (!Number.isInteger(expectedTotalCount) || expectedTotalCount < 0))
   ) {
     return { hasMore: false, incompleteReason: 'INVALID_PAGINATION_INPUT' };
   }
 
   if (resultInfo == null) {
+    if (
+      hadResultInfo === true ||
+      (expectedTotalPages !== null && currentPage < expectedTotalPages) ||
+      (expectedTotalCount !== null && fetchedCount < expectedTotalCount)
+    ) {
+      return { hasMore: false, incompleteReason: 'RESULT_INFO_DROPPED' };
+    }
     return { hasMore: false };
   }
+
+  if (
+    expectedTotalPages !== null &&
+    resultInfo.totalPages !== null &&
+    resultInfo.totalPages < expectedTotalPages
+  ) {
+    return { hasMore: false, incompleteReason: 'TOTAL_PAGES_SHRANK' };
+  }
+  if (
+    expectedTotalCount !== null &&
+    resultInfo.totalCount !== null &&
+    resultInfo.totalCount < expectedTotalCount
+  ) {
+    return { hasMore: false, incompleteReason: 'TOTAL_COUNT_SHRANK' };
+  }
+
+  const targetTotalPages = maxNonNull(
+    expectedTotalPages,
+    resultInfo.totalPages,
+  );
+  const targetTotalCount = maxNonNull(
+    expectedTotalCount,
+    resultInfo.totalCount,
+  );
 
   if (typeof resultInfo.cursor === 'string' && resultInfo.cursor.length > 0) {
     if (currentPage >= maxPages) {
@@ -1617,36 +1671,43 @@ export function decideNextCloudflarePage({
     };
   }
 
-  if (resultInfo.totalCount === 0 && fetchedCount === 0) {
+  if (
+    targetTotalCount === 0 &&
+    fetchedCount === 0 &&
+    (targetTotalPages === null || currentPage >= targetTotalPages)
+  ) {
     return { hasMore: false };
   }
 
-  if (
-    usedCursor !== true &&
-    resultInfo.page !== null &&
-    resultInfo.page !== currentPage
-  ) {
-    return { hasMore: false, incompleteReason: 'PAGE_NUMBER_MISMATCH' };
-  }
-
-  if (resultInfo.totalPages !== null) {
-    if (currentPage < resultInfo.totalPages) {
-      if (currentPage >= maxPages) {
-        return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
-      }
-      return { hasMore: true, nextPage: currentPage + 1 };
+  if (usedCursor === true) {
+    if (targetTotalPages !== null && currentPage < targetTotalPages) {
+      return { hasMore: false, incompleteReason: 'TOTAL_PAGES_MISMATCH' };
     }
-    if (
-      resultInfo.totalCount !== null &&
-      fetchedCount < resultInfo.totalCount
-    ) {
+    if (targetTotalCount !== null && fetchedCount < targetTotalCount) {
       return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
     }
     return { hasMore: false };
   }
 
-  if (resultInfo.totalCount !== null) {
-    if (fetchedCount < resultInfo.totalCount) {
+  if (resultInfo.page !== null && resultInfo.page !== currentPage) {
+    return { hasMore: false, incompleteReason: 'PAGE_NUMBER_MISMATCH' };
+  }
+
+  if (targetTotalPages !== null) {
+    if (currentPage < targetTotalPages) {
+      if (currentPage >= maxPages) {
+        return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
+      }
+      return { hasMore: true, nextPage: currentPage + 1 };
+    }
+    if (targetTotalCount !== null && fetchedCount < targetTotalCount) {
+      return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
+    }
+    return { hasMore: false };
+  }
+
+  if (targetTotalCount !== null) {
+    if (fetchedCount < targetTotalCount) {
       if (fetchedCount === 0) {
         return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
       }

@@ -1432,17 +1432,47 @@ describe('Finding 6: cmdRollback pair verification, CF version check, and post-r
       '### Production Rollback: Cloudflare 反映済み（公開 SHA 未確認・要確認）',
     );
     expect(probeFailed.summary).not.toContain('### Production Rollback 完了');
+    expect(probeFailed.summary).toContain('取得できませんでした');
+    expect(probeFailed.summary).not.toContain('SITE_URL が未設定');
 
-    const noSiteUrl = await runRollbackWithLiveSha(SHA_LIVE, '');
-    expect(noSiteUrl.eventOrder).toEqual(['post-success-status']);
-    expect(noSiteUrl.successStatus?.state).toBe('success');
-    expect(noSiteUrl.successStatus?.description).toBe(
-      `v1 at=2026-12-19T03:05:00Z ver=${CF_VER_PREV} dep=cfdep-rb-600`,
-    );
-    expect(noSiteUrl.outputs.outcome).toBe('success');
-    expect(noSiteUrl.summary).toContain(
-      '### Production Rollback 完了 (Deployment #600)',
-    );
+    for (const emptySiteUrl of ['', '   ']) {
+      const noSiteUrl = await runRollbackWithLiveSha(SHA_LIVE, emptySiteUrl);
+      expect(noSiteUrl.eventOrder, JSON.stringify(emptySiteUrl)).toEqual([
+        'post-success-status',
+      ]);
+      expect(noSiteUrl.successStatus?.state, JSON.stringify(emptySiteUrl)).toBe(
+        'success',
+      );
+      expect(
+        noSiteUrl.successStatus?.description,
+        JSON.stringify(emptySiteUrl),
+      ).toBe(
+        `v1 at=2026-12-19T03:05:00Z ver=${CF_VER_PREV} dep=cfdep-rb-600 probe=unknown`,
+      );
+      expect(noSiteUrl.outputs.outcome, JSON.stringify(emptySiteUrl)).toBe(
+        'success_live_unverified',
+      );
+      expect(noSiteUrl.outputs.live_sha, JSON.stringify(emptySiteUrl)).toBe('');
+      expect(
+        noSiteUrl.outputs.live_sha_matches_target,
+        JSON.stringify(emptySiteUrl),
+      ).toBe('unknown');
+      expect(noSiteUrl.summary, JSON.stringify(emptySiteUrl)).toContain(
+        '### Production Rollback: Cloudflare 反映済み（公開 SHA 未確認・要確認） (Deployment #600)',
+      );
+      expect(noSiteUrl.summary, JSON.stringify(emptySiteUrl)).not.toContain(
+        '### Production Rollback 完了',
+      );
+      expect(noSiteUrl.summary, JSON.stringify(emptySiteUrl)).toContain(
+        'SITE_URL が未設定のため、切り戻し後の公開 URL `/build-info.json` を照合できませんでした。',
+      );
+      expect(noSiteUrl.summary, JSON.stringify(emptySiteUrl)).not.toContain(
+        '取得できませんでした',
+      );
+      expect(noSiteUrl.summary, JSON.stringify(emptySiteUrl)).not.toMatch(
+        /\u2014|(?<=\s)\u2013(?=\s)/,
+      );
+    }
   });
 });
 
@@ -5059,5 +5089,763 @@ describe('Re-review P2-9: cmdSeedBaseline strict calendar date validation', () =
     validCli.cmdSeedBaseline();
     expect(validOutputs.outcome).toBe('baseline_seeded');
     expect(validSent).toHaveLength(2);
+  });
+});
+
+describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /deployments and /versions', () => {
+  it('enforces cross-page result_info presence, omitted-total continuation, monotonic totals, and unique ID counts on /deployments during cmdReconcile', async () => {
+    const requestId = 'fwd-1301-1-333333333333';
+
+    const makeUnrelatedDep = (id: string, idx: number) => ({
+      id,
+      created_on: `2026-12-18T12:${String(idx).padStart(2, '0')}:00Z`,
+      annotations: {
+        'workers/message': `deployRequestId=fwd-other-${idx} mode=forward targetSha=${SHA_OTHER}`,
+      },
+      versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+    });
+
+    const page1MatchDep = {
+      id: 'cfdep-p1-match',
+      created_on: '2026-12-19T02:02:00Z',
+      annotations: {
+        'workers/message': `deployRequestId=${requestId} mode=forward targetSha=${SHA_NEW}`,
+      },
+      versions: [{ version_id: CF_VER_NEW, percentage: 100 }],
+    };
+
+    const page3MatchDep = {
+      id: 'cfdep-p3-match',
+      created_on: '2026-12-19T02:01:00Z',
+      annotations: {
+        'workers/message': `deployRequestId=${requestId} mode=forward targetSha=${SHA_NEW}`,
+      },
+      versions: [{ version_id: CF_VER_NEW, percentage: 100 }],
+    };
+
+    const page1Others = Array.from({ length: 9 }, (_, i) =>
+      makeUnrelatedDep(`cfdep-p1-other-${i + 1}`, i + 1),
+    );
+    const page2Others = Array.from({ length: 10 }, (_, i) =>
+      makeUnrelatedDep(`cfdep-p2-other-${i + 1}`, i + 11),
+    );
+
+    type DepPaginationCase = {
+      name: string;
+      preDispatchOnly?: boolean;
+      page2ResultInfo?: Record<string, unknown>;
+      page2Items?: Array<Record<string, unknown>>;
+      page3Items?: Array<Record<string, unknown>>;
+      page3ResultInfo?: Record<string, unknown>;
+      expectPage3Requested: boolean;
+      expectedSummaryToken: string;
+      expectedErrorToken: string | null;
+    };
+
+    const cases: DepPaginationCase[] = [
+      {
+        name: 'page2-drops-result-info',
+        page2ResultInfo: undefined,
+        expectPage3Requested: false,
+        expectedSummaryToken: 'CF_API_ERROR',
+        expectedErrorToken: 'RESULT_INFO_DROPPED',
+      },
+      {
+        name: 'page2-omits-totals-continues-to-page3-conflict',
+        page2ResultInfo: { page: 2, per_page: 10, count: 10 },
+        page3Items: [page3MatchDep],
+        page3ResultInfo: { page: 3, per_page: 10, count: 1 },
+        expectPage3Requested: true,
+        expectedSummaryToken: 'CONFLICT_MULTIPLE_MATCHES',
+        expectedErrorToken: null,
+      },
+      {
+        name: 'page2-omits-totals-page3-shortfall',
+        page2ResultInfo: { page: 2, per_page: 10, count: 10 },
+        page3Items: [],
+        page3ResultInfo: { page: 3, per_page: 10, count: 0 },
+        expectPage3Requested: true,
+        expectedSummaryToken: 'CF_API_ERROR',
+        expectedErrorToken: 'TOTAL_COUNT_MISMATCH',
+      },
+      {
+        name: 'page2-shrinks-total-pages-and-count',
+        page2ResultInfo: {
+          page: 2,
+          per_page: 10,
+          count: 10,
+          total_pages: 2,
+          total_count: 20,
+        },
+        expectPage3Requested: false,
+        expectedSummaryToken: 'CF_API_ERROR',
+        expectedErrorToken: 'TOTAL_PAGES_SHRANK',
+      },
+      {
+        name: 'page2-shrinks-total-count-only',
+        page2ResultInfo: {
+          page: 2,
+          per_page: 10,
+          count: 10,
+          total_pages: 3,
+          total_count: 20,
+        },
+        expectPage3Requested: false,
+        expectedSummaryToken: 'CF_API_ERROR',
+        expectedErrorToken: 'TOTAL_COUNT_SHRANK',
+      },
+      {
+        name: 'page2-contains-idless-filler-item-failing-unique-id-count',
+        page2ResultInfo: {
+          page: 2,
+          per_page: 10,
+          count: 10,
+          total_pages: 3,
+          total_count: 21,
+        },
+        page2Items: [
+          ...page2Others.slice(0, 9),
+          {
+            id: '   ',
+            created_on: '2026-12-18T12:59:00Z',
+            annotations: { 'workers/message': 'deployRequestId=filler' },
+            versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+          },
+        ],
+        page3Items: [page3MatchDep],
+        page3ResultInfo: {
+          page: 3,
+          per_page: 10,
+          count: 1,
+          total_pages: 3,
+          total_count: 21,
+        },
+        expectPage3Requested: true,
+        expectedSummaryToken: 'CF_API_ERROR',
+        expectedErrorToken: 'TOTAL_COUNT_MISMATCH',
+      },
+      {
+        name: 'pre-dispatch-refuses-not-deployed-clear-when-page2-drops-result-info',
+        preDispatchOnly: true,
+        page2ResultInfo: undefined,
+        expectPage3Requested: false,
+        expectedSummaryToken: 'CF_API_ERROR',
+        expectedErrorToken: 'RESULT_INFO_DROPPED',
+      },
+    ];
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const tc of cases) {
+      const sent: Array<{ path: string; payload: unknown }> = [];
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const errors: string[] = [];
+      const requestedUrls: string[] = [];
+
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+          CLOUDFLARE_API_TOKEN: 'tok-1',
+          GITHUB_RUN_ID: '1301',
+        },
+        ghJson: (args) => {
+          if (args[1] === 'graphql') {
+            return makeDeploymentsGraphqlResponse([
+              makeGraphqlDeploymentNode({
+                databaseId: 1301,
+                sha: SHA_NEW,
+                deployRequestId: requestId,
+                latestState: tc.preDispatchOnly ? 'QUEUED' : 'IN_PROGRESS',
+                latestDescription: tc.preDispatchOnly
+                  ? `v1 phase=${PHASE_PRE_FENCE}`
+                  : `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+                claimedAt: '2026-12-19T02:00:00Z',
+                sourceRunId: 1301,
+              }),
+            ]);
+          }
+          const url = args[1] ?? '';
+          if (
+            url ===
+            `repos/${REPO}/deployments/1301/statuses?per_page=100&page=1`
+          ) {
+            return tc.preDispatchOnly
+              ? [
+                  {
+                    state: 'queued',
+                    description: `v1 phase=${PHASE_PRE_FENCE}`,
+                  },
+                ]
+              : [
+                  {
+                    state: 'in_progress',
+                    description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+                  },
+                ];
+          }
+          if (url === `repos/${REPO}/actions/runs/1301`) {
+            return { status: 'completed' };
+          }
+          throw new Error(`Unexpected ghJson: ${url}`);
+        },
+        ghSend: (_m, path, payload) => {
+          sent.push({ path, payload });
+          return {};
+        },
+        fetchImpl: async (url) => {
+          const href = String(url);
+          requestedUrls.push(href);
+          const parsedUrl = new URL(href);
+          if (parsedUrl.pathname.endsWith('/deployments')) {
+            const page = parsedUrl.searchParams.get('page');
+            if (page === null || page === '1') {
+              const p1Items = tc.preDispatchOnly
+                ? [makeUnrelatedDep('cfdep-p1-other-0', 0), ...page1Others]
+                : [page1MatchDep, ...page1Others];
+              return makeJsonResponse({
+                success: true,
+                result: { deployments: p1Items },
+                result_info: {
+                  page: 1,
+                  per_page: 10,
+                  count: 10,
+                  total_pages: 3,
+                  total_count: 21,
+                },
+              });
+            }
+            if (page === '2') {
+              const body: Record<string, unknown> = {
+                success: true,
+                result: { deployments: tc.page2Items ?? page2Others },
+              };
+              if (tc.page2ResultInfo !== undefined) {
+                body.result_info = tc.page2ResultInfo;
+              }
+              return makeJsonResponse(body);
+            }
+            if (page === '3') {
+              const body: Record<string, unknown> = {
+                success: true,
+                result: { deployments: tc.page3Items ?? [page3MatchDep] },
+              };
+              if (tc.page3ResultInfo !== undefined) {
+                body.result_info = tc.page3ResultInfo;
+              }
+              return makeJsonResponse(body);
+            }
+          }
+          if (parsedUrl.pathname.endsWith('/versions')) {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                items: [
+                  { id: CF_VER_NEW, annotations: { 'workers/tag': requestId } },
+                  {
+                    id: CF_VER_LIVE,
+                    annotations: { 'workers/tag': 'fwd-live' },
+                  },
+                ],
+              },
+              result_info: {
+                page: 1,
+                per_page: 10,
+                count: 2,
+                total_pages: 1,
+                total_count: 2,
+              },
+            });
+          }
+          throw new Error(`Unexpected fetch URL (${tc.name}): ${href}`);
+        },
+        writeOutputs: (out) => Object.assign(outputs, out),
+        appendSummary: (lines) => summary.push(...lines),
+        errorLog: (msg) => errors.push(String(msg)),
+      });
+
+      await expect(cli.cmdReconcile(), tc.name).rejects.toThrow(
+        /1 件残っている/,
+      );
+      expect(sent, tc.name).toEqual([]);
+      expect(outputs.outcome, tc.name).toBe('indeterminate');
+      expect(
+        requestedUrls.some(
+          (u) =>
+            new URL(u).pathname.endsWith('/deployments') &&
+            new URL(u).searchParams.get('page') === '3',
+        ),
+        tc.name,
+      ).toBe(tc.expectPage3Requested);
+      expect(summary.join('\n'), tc.name).toContain(tc.expectedSummaryToken);
+      if (tc.expectedErrorToken !== null) {
+        expect(errors.join('\n'), tc.name).toContain(
+          'CLOUDFLARE_PAGINATION_INCOMPLETE',
+        );
+        expect(errors.join('\n'), tc.name).toContain(tc.expectedErrorToken);
+      } else {
+        expect(errors, tc.name).toEqual([]);
+      }
+    }
+  });
+
+  it('enforces the same 3-page / 21-item pagination monotonicity, omitted-total continuation, and unique ID count on /versions', async () => {
+    const requestId = 'fwd-1302-1-333333333333';
+    const targetVerId = 'ver-p3-target-21';
+
+    const page1Vers = Array.from({ length: 10 }, (_, i) => ({
+      id: `ver-p1-${i + 1}`,
+      annotations: { 'workers/tag': `other-p1-${i + 1}` },
+    }));
+    const page2Vers = Array.from({ length: 10 }, (_, i) => ({
+      id: `ver-p2-${i + 1}`,
+      annotations: { 'workers/tag': `other-p2-${i + 1}` },
+    }));
+    const page3TargetVer = {
+      id: targetVerId,
+      annotations: { 'workers/tag': requestId },
+    };
+
+    type VerPaginationCase = {
+      name: string;
+      page2ResultInfo?: Record<string, unknown>;
+      page2Items?: Array<Record<string, unknown>>;
+      page3Items?: Array<Record<string, unknown>>;
+      page3ResultInfo?: Record<string, unknown>;
+      expectPage3Requested: boolean;
+      expectSuccess: boolean;
+      expectedErrorToken: string | null;
+    };
+
+    const cases: VerPaginationCase[] = [
+      {
+        name: 'versions-page2-drops-result-info',
+        page2ResultInfo: undefined,
+        expectPage3Requested: false,
+        expectSuccess: false,
+        expectedErrorToken: 'RESULT_INFO_DROPPED',
+      },
+      {
+        name: 'versions-page2-omits-totals-continues-to-page3-and-resolves',
+        page2ResultInfo: { page: 2, per_page: 10, count: 10 },
+        page3Items: [page3TargetVer],
+        page3ResultInfo: { page: 3, per_page: 10, count: 1 },
+        expectPage3Requested: true,
+        expectSuccess: true,
+        expectedErrorToken: null,
+      },
+      {
+        name: 'versions-page2-omits-totals-page3-shortfall',
+        page2ResultInfo: { page: 2, per_page: 10, count: 10 },
+        page3Items: [],
+        page3ResultInfo: { page: 3, per_page: 10, count: 0 },
+        expectPage3Requested: true,
+        expectSuccess: false,
+        expectedErrorToken: 'TOTAL_COUNT_MISMATCH',
+      },
+      {
+        name: 'versions-page2-shrinks-total-pages-and-count',
+        page2ResultInfo: {
+          page: 2,
+          per_page: 10,
+          count: 10,
+          total_pages: 2,
+          total_count: 20,
+        },
+        expectPage3Requested: false,
+        expectSuccess: false,
+        expectedErrorToken: 'TOTAL_PAGES_SHRANK',
+      },
+      {
+        name: 'versions-page2-shrinks-total-count-only',
+        page2ResultInfo: {
+          page: 2,
+          per_page: 10,
+          count: 10,
+          total_pages: 3,
+          total_count: 20,
+        },
+        expectPage3Requested: false,
+        expectSuccess: false,
+        expectedErrorToken: 'TOTAL_COUNT_SHRANK',
+      },
+      {
+        name: 'versions-page2-contains-idless-filler-item',
+        page2ResultInfo: {
+          page: 2,
+          per_page: 10,
+          count: 10,
+          total_pages: 3,
+          total_count: 21,
+        },
+        page2Items: [
+          ...page2Vers.slice(0, 9),
+          { annotations: { 'workers/tag': 'filler-no-id' } },
+        ],
+        page3Items: [page3TargetVer],
+        page3ResultInfo: {
+          page: 3,
+          per_page: 10,
+          count: 1,
+          total_pages: 3,
+          total_count: 21,
+        },
+        expectPage3Requested: true,
+        expectSuccess: false,
+        expectedErrorToken: 'TOTAL_COUNT_MISMATCH',
+      },
+    ];
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const tc of cases) {
+      const sent: Array<{ path: string; payload: unknown }> = [];
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const errors: string[] = [];
+      const requestedUrls: string[] = [];
+
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+          CLOUDFLARE_API_TOKEN: 'tok-1',
+          GITHUB_RUN_ID: '1302',
+        },
+        ghJson: (args) => {
+          if (args[1] === 'graphql') {
+            return makeDeploymentsGraphqlResponse([
+              makeGraphqlDeploymentNode({
+                databaseId: 1302,
+                sha: SHA_NEW,
+                deployRequestId: requestId,
+                latestState: 'IN_PROGRESS',
+                latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+                claimedAt: '2026-12-19T02:00:00Z',
+                sourceRunId: 1302,
+              }),
+            ]);
+          }
+          const url = args[1] ?? '';
+          if (
+            url ===
+            `repos/${REPO}/deployments/1302/statuses?per_page=100&page=1`
+          ) {
+            return [
+              {
+                state: 'in_progress',
+                description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+              },
+            ];
+          }
+          if (url === `repos/${REPO}/actions/runs/1302`) {
+            return { status: 'completed' };
+          }
+          throw new Error(`Unexpected ghJson: ${url}`);
+        },
+        ghSend: (_m, path, payload) => {
+          sent.push({ path, payload });
+          return {};
+        },
+        fetchImpl: async (url) => {
+          const href = String(url);
+          requestedUrls.push(href);
+          const parsedUrl = new URL(href);
+          if (parsedUrl.pathname.endsWith('/deployments')) {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-ver-p3-check',
+                    created_on: '2026-12-19T02:01:00Z',
+                    annotations: {
+                      'workers/message': `deployRequestId=${requestId} mode=forward targetSha=${SHA_NEW}`,
+                    },
+                    versions: [{ version_id: targetVerId, percentage: 100 }],
+                  },
+                ],
+              },
+              result_info: {
+                page: 1,
+                per_page: 10,
+                count: 1,
+                total_pages: 1,
+                total_count: 1,
+              },
+            });
+          }
+          if (parsedUrl.pathname.endsWith('/versions')) {
+            const page = parsedUrl.searchParams.get('page');
+            if (page === null || page === '1') {
+              return makeJsonResponse({
+                success: true,
+                result: { items: page1Vers },
+                result_info: {
+                  page: 1,
+                  per_page: 10,
+                  count: 10,
+                  total_pages: 3,
+                  total_count: 21,
+                },
+              });
+            }
+            if (page === '2') {
+              const body: Record<string, unknown> = {
+                success: true,
+                result: { items: tc.page2Items ?? page2Vers },
+              };
+              if (tc.page2ResultInfo !== undefined) {
+                body.result_info = tc.page2ResultInfo;
+              }
+              return makeJsonResponse(body);
+            }
+            if (page === '3') {
+              const body: Record<string, unknown> = {
+                success: true,
+                result: { items: tc.page3Items ?? [page3TargetVer] },
+              };
+              if (tc.page3ResultInfo !== undefined) {
+                body.result_info = tc.page3ResultInfo;
+              }
+              return makeJsonResponse(body);
+            }
+          }
+          throw new Error(`Unexpected fetch URL (${tc.name}): ${href}`);
+        },
+        writeOutputs: (out) => Object.assign(outputs, out),
+        appendSummary: (lines) => summary.push(...lines),
+        errorLog: (msg) => errors.push(String(msg)),
+      });
+
+      if (tc.expectSuccess) {
+        await cli.cmdReconcile();
+        expect(outputs.outcome, tc.name).toBe('success');
+        expect(
+          requestedUrls.some(
+            (u) =>
+              new URL(u).pathname.endsWith('/versions') &&
+              new URL(u).searchParams.get('page') === '3',
+          ),
+          tc.name,
+        ).toBe(true);
+        expect(
+          requestedUrls.some((u) =>
+            new URL(u).pathname.endsWith(`/versions/${targetVerId}`),
+          ),
+          tc.name,
+        ).toBe(false);
+        expect(sent, tc.name).toEqual([
+          {
+            path: `repos/${REPO}/deployments/1302/statuses`,
+            payload: {
+              state: 'success',
+              auto_inactive: false,
+              description: formatSuccessStatusDescription({
+                cfDeployedAt: '2026-12-19T02:01:00Z',
+                cfVersionId: targetVerId,
+                cfDeploymentId: 'cfdep-ver-p3-check',
+              }),
+            },
+          },
+        ]);
+        expect(errors, tc.name).toEqual([]);
+      } else {
+        await expect(cli.cmdReconcile(), tc.name).rejects.toThrow(
+          /1 件残っている/,
+        );
+        expect(sent, tc.name).toEqual([]);
+        expect(outputs.outcome, tc.name).toBe('indeterminate');
+        expect(
+          requestedUrls.some(
+            (u) =>
+              new URL(u).pathname.endsWith('/versions') &&
+              new URL(u).searchParams.get('page') === '3',
+          ),
+          tc.name,
+        ).toBe(tc.expectPage3Requested);
+        expect(summary.join('\n'), tc.name).toContain('CF_API_ERROR');
+        expect(errors.join('\n'), tc.name).toContain(
+          'CLOUDFLARE_PAGINATION_INCOMPLETE',
+        );
+        if (tc.expectedErrorToken !== null) {
+          expect(errors.join('\n'), tc.name).toContain(tc.expectedErrorToken);
+        }
+      }
+    }
+  });
+
+  it('fails closed with TOTAL_PAGES_MISMATCH when cursor pagination ends before expectedTotalPages', async () => {
+    const cli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          const cursor = parsedUrl.searchParams.get('cursor');
+          if (cursor === null) {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-cur-early-1',
+                    created_on: '2026-12-19T02:02:00Z',
+                    annotations: {},
+                    versions: [],
+                  },
+                ],
+              },
+              result_info: {
+                cursor: 'cur-2',
+                page: 1,
+                per_page: 1,
+                total_pages: 3,
+              },
+            });
+          }
+          if (cursor === 'cur-2') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-cur-early-2',
+                    created_on: '2026-12-19T02:01:00Z',
+                    annotations: {},
+                    versions: [],
+                  },
+                ],
+              },
+              result_info: { cursor: '', page: 1, per_page: 1 },
+            });
+          }
+        }
+        return makeJsonResponse({ success: true, result: { items: [] } });
+      },
+    });
+
+    await expect(
+      cli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*TOTAL_PAGES_MISMATCH/);
+
+    // Cursor-only page 1 (no totals) followed by page 2 dropping result_info fails closed via hadResultInfo
+    const droppedAfterCursorCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          const cursor = parsedUrl.searchParams.get('cursor');
+          if (cursor === null) {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-cur-drop-1',
+                    created_on: '2026-12-19T02:02:00Z',
+                    annotations: {},
+                    versions: [],
+                  },
+                ],
+              },
+              result_info: { cursor: 'cur-drop-2' },
+            });
+          }
+          if (cursor === 'cur-drop-2') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-cur-drop-2',
+                    created_on: '2026-12-19T02:01:00Z',
+                    annotations: {},
+                    versions: [],
+                  },
+                ],
+              },
+            });
+          }
+        }
+        return makeJsonResponse({ success: true, result: { items: [] } });
+      },
+    });
+
+    await expect(
+      droppedAfterCursorCli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*RESULT_INFO_DROPPED/);
+
+    // Monotonic total growth from page 1 to page 2 is retained into page 3
+    const grownTotalsCli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const parsedUrl = new URL(String(url));
+        if (parsedUrl.pathname.endsWith('/deployments')) {
+          const page = parsedUrl.searchParams.get('page');
+          if (page === null || page === '1') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-grow-1',
+                    created_on: '2026-12-19T02:03:00Z',
+                    annotations: {},
+                    versions: [],
+                  },
+                ],
+              },
+              result_info: {
+                page: 1,
+                per_page: 1,
+                total_pages: 2,
+                total_count: 2,
+              },
+            });
+          }
+          if (page === '2') {
+            return makeJsonResponse({
+              success: true,
+              result: {
+                deployments: [
+                  {
+                    id: 'cfdep-grow-2',
+                    created_on: '2026-12-19T02:02:00Z',
+                    annotations: {},
+                    versions: [],
+                  },
+                ],
+              },
+              result_info: {
+                page: 2,
+                per_page: 1,
+                total_pages: 3,
+                total_count: 3,
+              },
+            });
+          }
+          if (page === '3') {
+            return makeJsonResponse({
+              success: true,
+              result: { deployments: [] },
+              result_info: { page: 3, per_page: 1, count: 0 },
+            });
+          }
+        }
+        return makeJsonResponse({ success: true, result: { items: [] } });
+      },
+    });
+
+    await expect(
+      grownTotalsCli.fetchCloudflareState({
+        accountId: 'acc-1',
+        apiToken: 'tok-1',
+        workerName: 'e2e-zero-to-hero',
+      }),
+    ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*TOTAL_COUNT_MISMATCH/);
   });
 });

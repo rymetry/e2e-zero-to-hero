@@ -4661,20 +4661,32 @@ describe('self-review round 1 regressions', () => {
       reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
     });
 
-    // Contrast: legitimate fences (3-backtick, 4-backtick wrapping 3-backtick, tilde with backticks in info string, 3-space indent) are stripped
+    // Contrast: legitimate fences (3-backtick, 4-backtick wrapping 3-backtick, tilde with backticks in info string, 3-space indent) are stripped by stripVisibleMarkdownIgnoredRegions / parseCanonicalPrMemo, while verifyEvidenceCommentBody inspects fenced log lines
     for (const fenced of [
       '```ts\n不合格: 例示\n```',
       '````markdown\n```\n不合格: 例示\n```\n````',
       '~~~`info`~~~\n不合格: 例示\n~~~',
       '   ```sh\n不合格: 例示\n   ```',
     ]) {
+      expect(
+        stripVisibleMarkdownIgnoredRegions(`${fenced}\n確認完了`).trim(),
+      ).toBe('確認完了');
+      expect(stripVisibleMarkdownIgnoredRegions(fenced).trim()).toBe('');
+      const memoWithFencedExample = makePrBody({
+        desc: fenced.replace(
+          '不合格: 例示',
+          '### 差分検証メモ\n| 項目 | 値 |\n| --- | --- |\n| 公開前判定 | 公開保留 |',
+        ),
+      });
+      const parsedMemo = parseCanonicalPrMemo(memoWithFencedExample, REPO);
+      expect(parsedMemo.ok, fenced).toBe(true);
       expect(verifyEvidenceCommentBody(`${fenced}\n確認完了`)).toEqual({
-        ok: true,
-        reason: 'OK',
+        ok: false,
+        reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
       });
       expect(verifyEvidenceCommentBody(fenced)).toEqual({
         ok: false,
-        reason: 'EVIDENCE_COMMENT_EMPTY',
+        reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
       });
     }
 
@@ -6736,8 +6748,8 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
       '',
       '   \n\t  ',
       '<!-- 未記入 -->',
-      '```markdown\n合格\n```',
-      '<!-- 備考 -->\n```\n確認済み\n```',
+      '```markdown\n\n```',
+      '<!-- 備考 -->\n```\n   \n```',
     ]) {
       expect(
         verifyEvidenceCommentBody(emptyComment),
@@ -6745,6 +6757,17 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
       ).toEqual({
         ok: false,
         reason: 'EVIDENCE_COMMENT_EMPTY',
+      });
+    }
+
+    // Passing log inside fenced code blocks counts as visible evidence
+    for (const fencedPassing of [
+      '```markdown\n合格\n```',
+      '<!-- 備考 -->\n```\n確認済み\n```',
+    ]) {
+      expect(verifyEvidenceCommentBody(fencedPassing), fencedPassing).toEqual({
+        ok: true,
+        reason: 'OK',
       });
     }
 
@@ -7425,7 +7448,8 @@ describe('adversarial self-review regressions', () => {
     const allowedSamples = [
       'fail-closed 動作を確認済み',
       'solutions/08-debugging/read-the-failure.md 確認済み',
-      'vitest: 0 failed, 0 errors, 0 failures',
+      'vitest: 740 passed, 0 failed, 0 errors, 0 failures',
+      '0 failed, 0 errors, 0 failures',
       'failed=0',
       'failed: 0',
       'failures=0',
@@ -7912,5 +7936,701 @@ describe('adversarial self-review regressions', () => {
       hasPreReleaseUnverified: false,
       hasPostDeployWaitingOnly: false,
     });
+  });
+});
+
+describe('PR #78 re-review fixes (Wave 1-A on 82075e9)', () => {
+  it('P1-1: blocks adjacent-field zero stealing in Japanese/English and kills 失効 and 未確認 mutants', () => {
+    const rejectedSamples = [
+      // Japanese adjacent-field zero stealing and explicit non-zero count after token
+      '成功: 0 失敗: 1',
+      '成功: 0 失敗',
+      '成功=0 失敗',
+      '成功：0 失敗',
+      '合格: 0 失敗',
+      'passed: 0 失敗',
+      '成功 0 失敗',
+      '合格 0 失敗',
+      '通過 0 失敗',
+      '確認済 0 失敗',
+      '確認済み 0 失敗',
+      'passed 0 失敗',
+      'ok 0 失敗',
+      '0 失敗: 1',
+      '0 失敗: 01',
+      '0 失敗: ２',
+      '0件の失敗: 1',
+      '成功: 0 失効',
+      '0 失効: 1',
+      // English adjacent-field zero stealing and explicit non-zero count after token
+      'passed: 0 failed: 1',
+      'passed: 0 failed',
+      'passed=0 failed',
+      'passed 0 failed',
+      'ok: 0 failed',
+      '0 failed: 1',
+      '0 failed: 01',
+      '0 failed=1',
+      '0 failures: 1',
+      // Surviving mutant kills: standalone 失効 (without 期限切れ) and standalone 未確認 (without 不合格/失敗)
+      '証跡は失効済み',
+      '成功: 0 未確認: 1',
+      '成功: 0 未確認',
+      '0 未確認: 1',
+      '秘密情報除外は未確認',
+      // Adversarial bypass checks: space-separated trailing nonzero, negated/range zero, succeeded/skipped prefix
+      '0 failed 1',
+      '0 failures 1',
+      '0 fail 1',
+      '失敗は0件ではない',
+      '失敗なしではない',
+      '失敗: 0件以上',
+      '失敗0件超',
+      '失効なしではない',
+      'succeeded 0 failed',
+      'skipped 0 failed',
+    ];
+    expect(rejectedSamples.length).toBeGreaterThan(0);
+    for (const sample of rejectedSamples) {
+      expect(hasEvidenceFailureSignal(sample), sample).toBe(true);
+      const parsed = parseCanonicalPrMemo(
+        makePrBody({ evidence: sample }),
+        REPO,
+      );
+      expect(parsed.ok, sample).toBe(true);
+      if (parsed.ok) {
+        expect(validateCanonicalMemoContent(parsed), sample).toEqual({
+          ok: false,
+          reason: 'EVIDENCE_INVALID_OR_FAILED',
+        });
+      }
+      expect(verifyEvidenceCommentBody(sample), sample).toEqual({
+        ok: false,
+        reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+      });
+    }
+
+    const allowedSamples = [
+      '0件の失敗',
+      '0 失敗',
+      '成功: 1、0 失敗',
+      '成功: 1 / 0 失敗',
+      '確認済み（0 失敗）',
+      '成功: 1 失敗: 0',
+      '失敗は0件',
+      '失敗 0 件',
+      '失敗なし',
+      '未確認 0 件',
+      '秘密情報除外は未確認 0 件',
+      '未確認なし',
+      '証跡に失効なし',
+      '証跡に失効がないため',
+      '0 failed',
+      '740 passed, 0 failed',
+      '0 failures',
+      'failed=0',
+      'failed: 0',
+      'hook 0 failed',
+      // Realistic passing Vitest/summary formats must NOT false-positive
+      'Tests: 0 failed, 36 passed',
+      'Test Files: 0 failed (5)',
+      'Vitest: 0 failed',
+      'pnpm test: 0 failed',
+      'X-02: 0 failed',
+      '結果: 0 失敗',
+      '合計: 0 失敗',
+      '3 passed 0 failed',
+      '36 passed 0 failed',
+      'pass 10 fail 0',
+    ];
+    expect(allowedSamples.length).toBeGreaterThan(0);
+    for (const sample of allowedSamples) {
+      expect(hasEvidenceFailureSignal(sample), sample).toBe(false);
+      const parsed = parseCanonicalPrMemo(
+        makePrBody({ evidence: sample }),
+        REPO,
+      );
+      expect(parsed.ok, sample).toBe(true);
+      if (parsed.ok) {
+        expect(validateCanonicalMemoContent(parsed), sample).toEqual({
+          ok: true,
+          reason: 'OK',
+        });
+      }
+      expect(verifyEvidenceCommentBody(sample), sample).toEqual({
+        ok: true,
+        reason: 'OK',
+      });
+    }
+
+    // Table cell boundaries must NOT let a passing cell (e.g. 合格) bleed into an adjacent 0 failed cell
+    expect(
+      verifyEvidenceCommentBody(
+        '| 対象 | 判定 | 結果 |\n| --- | --- | --- |\n| X-02 | 合格 | 0 failed |',
+      ),
+    ).toEqual({ ok: true, reason: 'OK' });
+    expect(
+      verifyEvidenceCommentBody(
+        '| 対象 | 判定 | 結果 |\n| --- | --- | --- |\n| X-02 | 合格 | passed: 0 failed: 1 |',
+      ),
+    ).toEqual({
+      ok: false,
+      reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+    });
+  });
+
+  it('P1-2: preserves PR-body fence stripping while inspecting fenced logs and rejecting intro-only evidence comments', () => {
+    // PR body continues stripping fenced code blocks so template examples do not trigger MULTIPLE_MEMO_SECTIONS
+    const prBodyWithFencedTemplate = [
+      '```markdown',
+      '### 差分検証メモ',
+      '| 項目 | 値 |',
+      '| --- | --- |',
+      '| 公開前判定 | 公開保留 |',
+      '```',
+      '',
+      makePrBody(),
+    ].join('\n');
+    const parsedPr = parseCanonicalPrMemo(prBodyWithFencedTemplate, REPO);
+    expect(parsedPr.ok).toBe(true);
+    if (parsedPr.ok) {
+      expect(parsedPr.memo.decision).toBe('公開可能');
+    }
+
+    // Case 1: Long log inside code fence with explicit failure -> EVIDENCE_COMMENT_FAILED_OR_INVALIDATED
+    const failedFencedLogs = [
+      '検証結果は以下の通りです。\n```text\nX-04 不合格\n```',
+      '検証結果は以下の通りです。\n```text\npnpm test 失敗\n```',
+      'pnpm test 実行ログ\n```text\nTest Files 1 failed | 35 passed (36)\n1 failed\n```',
+      '```text\nFAIL src/foo.test.ts\n```',
+      '~~~text\n秘密情報除外は未確認\n~~~',
+      '検証結果は以下の通りです。\n```text\nX-04 未検証\n```',
+      '検証結果は以下の通りです。\n```text\nFAIL src/unclosed.test.ts',
+      // Closing tilde fence and exact-length 4-backtick fence restore prose-only placeholder checks (<URL>) after the fence
+      '~~~text\n740 passed (740)\n~~~\n<URL>',
+      '````text\n```\n````\n<URL>',
+      // Table header row containing placeholder or hard failure must be rejected
+      '| 項目 | <URL> |\n| --- | --- |\n| X-01 | 合格 |',
+      '| 項目 | 不合格 |\n| --- | --- |\n| X-01 | 合格 |',
+      // 2-column table inside unverified section containing hard failure (e.g. 失効) alongside 観点 18 must be rejected
+      '#### 未検証の必須項目と理由\n| 対象 | 状況 |\n| --- | --- |\n| 観点 18 | 証跡は失効済み |',
+      // Failure signal hidden in fence opening info string or unfilled template placeholder inside fence
+      '検証結果は以下の通りです。\n```X-04 不合格\n36 passed (36)\n```',
+      '検証結果は以下の通りです。\n~~~X-04 不合格\n36 passed (36)\n~~~',
+      '検証結果は以下の通りです。\n```text\n<EV-xxxx>\n```',
+    ];
+    expect(failedFencedLogs.length).toBeGreaterThan(0);
+    for (const comment of failedFencedLogs) {
+      expect(verifyEvidenceCommentBody(comment), comment).toEqual({
+        ok: false,
+        reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+      });
+    }
+
+    // Case 2: Intro sentence only (alone or with empty/none-only code fence) -> EVIDENCE_COMMENT_EMPTY
+    const introOnlyComments = [
+      '検証結果は以下の通りです。',
+      '**検証結果は以下の通りです。**',
+      '- 確認結果は以下のとおり:',
+      '以下の通りです。',
+      '以下参照',
+      '検証結果は以下の通りです。\n```text\n```',
+      '検証結果は以下の通りです。\n```text\n   \n```',
+      'テストログは以下の通りです。\n~~~\n-\n~~~',
+      '検証結果は以下の通りです。\n```text\n',
+      'テスト結果を以下に貼ります。\n```text\n\n```',
+      '以下、検証ログです。\n```text\n\n```',
+      '確認結果は下記です。\n```text\n\n```',
+    ];
+    expect(introOnlyComments.length).toBeGreaterThan(0);
+    for (const comment of introOnlyComments) {
+      expect(verifyEvidenceCommentBody(comment), comment).toEqual({
+        ok: false,
+        reason: 'EVIDENCE_COMMENT_EMPTY',
+      });
+    }
+
+    // Case 3: Passing summary + passing log (including angle-bracket tokens / HTML comments / pipes inside fence) -> OK
+    const passingFencedLogs = [
+      'pnpm test 合格\n```text\nTest Files 36 passed (36)\nTests 740 passed (740)\n0 failed\n```',
+      '検証結果は以下の通りです。\n```text\n740 passed (740), 0 failed\n```',
+      '検証結果は以下の通りです。\n```text\nTests: 0 failed, 120 passed\n```',
+      '検証結果は以下の通りです。\n```text\nstdout <Buffer 01 02> at <anonymous>:1:1\n| col1 | col2 |\n<!-- raw html log -->\n740 passed (740)\n```',
+      '```html\n<!-- unclosed inside fence\n```\n確認完了',
+      // Shorter 3-backtick line inside 4-backtick fence must NOT close the fence early
+      '````text\n```\n<Buffer 01>\n````',
+      // Opening a fence resets activeTableHeaders from an earlier unverified-header table
+      [
+        '| 対象・観点・項目 ID | 区分 | 未検証の理由 |',
+        '| --- | --- | --- |',
+        '```text',
+        '740 passed (740)',
+        '```',
+        '| X-01 | 合格 | 0 failed |',
+      ].join('\n'),
+    ];
+    expect(passingFencedLogs.length).toBeGreaterThan(0);
+    for (const comment of passingFencedLogs) {
+      expect(verifyEvidenceCommentBody(comment), comment).toEqual({
+        ok: true,
+        reason: 'OK',
+      });
+    }
+
+    // Case 4: Filled official docs/curriculum-verification-matrix.md lines 415-426 -> OK
+    const officialMatrix415To426 = [
+      '#### 再利用した過去明細と根拠',
+      '',
+      '| 対象・観点 | 再利用元 SHA | 証跡 ID | 再利用が有効である根拠 |',
+      '| --- | --- | --- | --- |',
+      `| 第 01 章・観点 01 | \`${SHA_A}\` | EV-0101 | 対象コード、依存関係、実行条件、証跡に変更と失効がないため |`,
+      '',
+      '#### 未検証の必須項目と理由',
+      '',
+      '| 対象・観点・項目 ID | 区分 | 未検証の理由 | PR レビュー可否と公開への影響 |',
+      '| --- | --- | --- | --- |',
+      '| 公開環境（配信版）・観点 18・X-14 | 公開時必須 | 公開前必須はすべて充足し、デプロイ後の確認待ちのみ | PR レビュー可。公開前判定は公開可能、配信後状態は未配信（配信後の確認中は配信済み・未検証） |',
+    ].join('\n');
+    expect(verifyEvidenceCommentBody(officialMatrix415To426)).toEqual({
+      ok: true,
+      reason: 'OK',
+    });
+  });
+
+  it('P1-3: decideNextCloudflarePage enforces cross-page result_info presence, monotonic totals, omitted total fallback, and cursor termination count completeness', () => {
+    // Anomaly 1: page 2 drops result_info -> RESULT_INFO_DROPPED
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: null,
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: true,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'RESULT_INFO_DROPPED' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: null,
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: false,
+        expectedTotalPages: 3,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'RESULT_INFO_DROPPED' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: null,
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: false,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'RESULT_INFO_DROPPED' });
+
+    // Contrast boundary: null result_info when hadResultInfo=false and expectations already met stops cleanly
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: null,
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: false,
+        expectedTotalPages: 2,
+        expectedTotalCount: 20,
+      }),
+    ).toEqual({ hasMore: false });
+
+    // Anomaly 2: page 2 omits total_pages/total_count while expectedTotalPages=3 / expectedTotalCount=21 -> continues to page 3
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 2,
+          perPage: 10,
+          totalPages: null,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: true, nextPage: 3 });
+
+    // Page 3 omitting totals still checks targetTotalCount=21 on final page
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 3,
+          perPage: 10,
+          totalPages: null,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 3,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 3,
+          perPage: 10,
+          totalPages: null,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 3,
+        fetchedCount: 21,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false });
+
+    // Count-only omission (expectedTotalPages=null, expectedTotalCount=21) still continues to page 3
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 2,
+          perPage: 10,
+          totalPages: null,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: null,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: true, nextPage: 3 });
+
+    // Anomaly 3: shrinking total_pages (3->2) or total_count (21->20) fails closed even if cursor is present
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 2,
+          perPage: 10,
+          totalPages: 2,
+          totalCount: 21,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_PAGES_SHRANK' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 2,
+          perPage: 10,
+          totalPages: 2,
+          totalCount: 21,
+          cursor: 'next-cursor',
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_PAGES_SHRANK' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 2,
+          perPage: 10,
+          totalPages: 3,
+          totalCount: 20,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_SHRANK' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 2,
+          perPage: 10,
+          totalPages: 3,
+          totalCount: 0,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 0,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_SHRANK' });
+
+    // Monotonic equality and growth remain allowed, and grown targetTotalCount is enforced on final page
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 2,
+          perPage: 10,
+          totalPages: 3,
+          totalCount: 25,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 2,
+        expectedTotalCount: 20,
+      }),
+    ).toEqual({ hasMore: true, nextPage: 3 });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 2,
+          perPage: 10,
+          totalPages: 2,
+          totalCount: 25,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 2,
+        expectedTotalCount: 20,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+
+    // Zero boundary expectations (0 is valid, not INVALID_PAGINATION_INPUT)
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 10,
+          totalPages: null,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 1,
+        fetchedCount: 0,
+        maxPages: 10,
+        expectedTotalPages: 0,
+        expectedTotalCount: 0,
+      }),
+    ).toEqual({ hasMore: false });
+
+    // Cursor pagination terminating (cursor: null) while fetchedCount < targetTotalCount fails closed with TOTAL_COUNT_MISMATCH
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 20,
+          totalPages: null,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        usedCursor: true,
+        hadResultInfo: true,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 20,
+          totalPages: null,
+          totalCount: 21,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        usedCursor: true,
+        hadResultInfo: true,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 20,
+          totalPages: null,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 21,
+        maxPages: 10,
+        usedCursor: true,
+        hadResultInfo: true,
+        expectedTotalCount: 21,
+      }),
+    ).toEqual({ hasMore: false });
+
+    // Cursor pagination terminating (cursor: null) while currentPage < targetTotalPages fails closed with TOTAL_PAGES_MISMATCH
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 10,
+          totalPages: null,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        usedCursor: true,
+        hadResultInfo: true,
+        expectedTotalPages: 3,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_PAGES_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 10,
+          totalPages: 3,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        usedCursor: true,
+        hadResultInfo: true,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_PAGES_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 10,
+          totalPages: null,
+          totalCount: null,
+          cursor: null,
+        },
+        currentPage: 2,
+        fetchedCount: 20,
+        maxPages: 10,
+        usedCursor: true,
+        hadResultInfo: true,
+        expectedTotalPages: 2,
+      }),
+    ).toEqual({ hasMore: false });
+
+    // targetTotalCount=0 & fetchedCount=0 must NOT silently mask page mismatch or remaining expectedTotalPages
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 2,
+          perPage: 10,
+          totalPages: null,
+          totalCount: 0,
+          cursor: null,
+        },
+        currentPage: 1,
+        fetchedCount: 0,
+        maxPages: 10,
+        hadResultInfo: true,
+        expectedTotalPages: 2,
+        expectedTotalCount: null,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'PAGE_NUMBER_MISMATCH' });
+
+    expect(
+      decideNextCloudflarePage({
+        resultInfo: {
+          page: 1,
+          perPage: 10,
+          totalPages: null,
+          totalCount: 0,
+          cursor: null,
+        },
+        currentPage: 1,
+        fetchedCount: 0,
+        maxPages: 10,
+        usedCursor: true,
+        hadResultInfo: true,
+        expectedTotalPages: 2,
+        expectedTotalCount: null,
+      }),
+    ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_PAGES_MISMATCH' });
+
+    // Invalid cross-page expectations fail closed
+    for (const badInput of [
+      {
+        resultInfo: null,
+        currentPage: 1,
+        fetchedCount: 0,
+        maxPages: 5,
+        expectedTotalPages: -1,
+      },
+      {
+        resultInfo: null,
+        currentPage: 1,
+        fetchedCount: 0,
+        maxPages: 5,
+        expectedTotalCount: -1,
+      },
+      {
+        resultInfo: null,
+        currentPage: 1,
+        fetchedCount: 0,
+        maxPages: 5,
+        expectedTotalPages: 1.5,
+      },
+      {
+        resultInfo: null,
+        currentPage: 1,
+        fetchedCount: 0,
+        maxPages: 5,
+        expectedTotalCount: 1.5,
+      },
+    ]) {
+      expect(
+        decideNextCloudflarePage(badInput),
+        JSON.stringify(badInput),
+      ).toEqual({
+        hasMore: false,
+        incompleteReason: 'INVALID_PAGINATION_INPUT',
+      });
+    }
   });
 });

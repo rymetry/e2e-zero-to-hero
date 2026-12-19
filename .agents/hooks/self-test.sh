@@ -285,6 +285,14 @@ expect 'pr-reminder emits guidance after here-string (<<< is not a heredoc)' "0 
   "$(out="$(run_pr_reminder_claude $'cat <<< "hello"\ngh pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder skips gh pr create --help (Claude Code)' '0 ' \
   "$(out="$(run_pr_reminder_claude 'gh pr create --help')"; echo "$? $out")"
+expect 'pr-reminder skips gh pr create --help=true' '0 ' \
+  "$(out="$(run_pr_reminder_claude 'gh pr create --help=true')"; echo "$? $out")"
+expect 'pr-reminder skips gh --help=true pr create' '0 ' \
+  "$(out="$(run_pr_reminder_codex 'gh --help=true pr create')"; echo "$? $out")"
+expect 'pr-reminder skips gh pr --help=true create' '0 ' \
+  "$(out="$(run_pr_reminder_codex 'gh pr --help=true create')"; echo "$? $out")"
+expect 'pr-reminder emits guidance when --help=true is passed as --body value' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude 'gh pr create --body "--help=true"')"; echo "$? $out")"
 expect 'pr-reminder skips gh pr create -h (Codex)' '0 ' \
   "$(out="$(run_pr_reminder_codex 'gh pr create -h')"; echo "$? $out")"
 expect 'pr-reminder skips gh pr create with flags before --help' '0 ' \
