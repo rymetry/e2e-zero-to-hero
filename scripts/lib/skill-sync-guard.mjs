@@ -1,3 +1,9 @@
+import {
+  allowedSkillsForPackages,
+  allowedSymlinksForPackages,
+  SYNCED_PACKAGE_NAMES,
+} from './skill-sync-manifest.mjs';
+
 /**
  * @typedef {{
  *   kind: 'file',
@@ -35,6 +41,7 @@
  *   prNumber: number,
  *   headRef: string,
  *   expectedHeadSha: string,
+ *   targetPackages: string[],
  *   files: RawSkillBundleEntry[],
  *   deletedPaths: string[],
  * }} SkillSyncBundle
@@ -50,6 +57,7 @@
  *
  * @typedef {{
  *   ok: true,
+ *   normalizedTargetPackages: string[],
  *   normalizedFiles: NormalizedSkillEntry[],
  *   normalizedDeletes: string[],
  *   totalBytes: number,
@@ -82,12 +90,8 @@
 
 export const BUNDLE_VERSION = 1;
 export const DEPENDABOT_LOGIN = 'dependabot[bot]';
-export const ALLOWED_SKILLS = Object.freeze(['mutator', 'mutation-test-loop']);
-export const ALLOWED_SYMLINKS = Object.freeze({
-  '.claude/skills/mutator': '../../.agents/skills/mutator',
-  '.claude/skills/mutation-test-loop':
-    '../../.agents/skills/mutation-test-loop',
-});
+export const ALLOWED_SKILLS = allowedSkillsForPackages();
+export const ALLOWED_SYMLINKS = allowedSymlinksForPackages();
 export const ALLOWED_FILE_MODE = '100644';
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
@@ -126,6 +130,35 @@ function compareCodePoint(a, b) {
   return a < b ? -1 : 1;
 }
 
+/**
+ * @param {unknown} raw
+ * @returns {string[]}
+ */
+export function parseTargetPackages(raw) {
+  if (!isNonEmptyString(raw)) {
+    throw new Error(
+      'TARGET_PACKAGES はカンマ区切りで 1 件以上指定してください',
+    );
+  }
+  const parts = /** @type {string} */ (raw)
+    .split(',')
+    .map((part) => part.trim());
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (const part of parts) {
+    if (part.length === 0) {
+      throw new Error(`TARGET_PACKAGES に空の要素が含まれています: ${raw}`);
+    }
+    if (!SYNCED_PACKAGE_NAMES.includes(part)) {
+      throw new Error(
+        `TARGET_PACKAGES に許可対象外のパッケージが含まれています: ${part}`,
+      );
+    }
+    seen.add(part);
+  }
+  return SYNCED_PACKAGE_NAMES.filter((name) => seen.has(name));
+}
+
 /** @param {unknown} path */
 export function isSafeRelativePosixPath(path) {
   if (typeof path !== 'string') return false;
@@ -144,15 +177,18 @@ export function isSafeRelativePosixPath(path) {
   return true;
 }
 
-/** @param {string} path */
-export function isAllowedSkillFilePath(path) {
+/**
+ * @param {string} path
+ * @param {readonly string[]} [allowedSkills]
+ */
+export function isAllowedSkillFilePath(path, allowedSkills = ALLOWED_SKILLS) {
   if (!isSafeRelativePosixPath(path)) return false;
   const segments = path.split('/');
   return (
     segments.length >= 4 &&
     segments[0] === '.agents' &&
     segments[1] === 'skills' &&
-    ALLOWED_SKILLS.includes(segments[2])
+    allowedSkills.includes(segments[2])
   );
 }
 
@@ -173,14 +209,60 @@ export function strictBase64ByteLength(contentBase64) {
 }
 
 /**
+ * @param {unknown} targetPackages
+ * @returns {{ ok: true, normalizedTargetPackages: string[] } | { ok: false, code: string, message: string }}
+ */
+function validateTargetPackagesField(targetPackages) {
+  if (!Array.isArray(targetPackages) || targetPackages.length === 0) {
+    return {
+      ok: false,
+      code: 'INVALID_TARGET_PACKAGES',
+      message:
+        'targetPackages は 1 件以上の同期対象パッケージ配列で指定してください',
+    };
+  }
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (const pkg of targetPackages) {
+    if (typeof pkg !== 'string' || !SYNCED_PACKAGE_NAMES.includes(pkg)) {
+      return {
+        ok: false,
+        code: 'DISALLOWED_TARGET_PACKAGE',
+        message: `許可対象外のパッケージが targetPackages に含まれています: ${String(pkg)}`,
+      };
+    }
+    if (seen.has(pkg)) {
+      return {
+        ok: false,
+        code: 'DUPLICATE_TARGET_PACKAGE',
+        message: `targetPackages に重複したパッケージが含まれています: ${pkg}`,
+      };
+    }
+    seen.add(pkg);
+  }
+  return {
+    ok: true,
+    normalizedTargetPackages: SYNCED_PACKAGE_NAMES.filter((name) =>
+      seen.has(name),
+    ),
+  };
+}
+
+/**
  * @param {{
  *   bundle: SkillSyncBundle | unknown,
  *   livePr: LiveDependabotPr | unknown,
  *   repoFullName: string,
+ *   expectedTargetPackages?: readonly string[],
  * }} input
  * @returns {BundleValidationResult}
  */
-export function validateSkillSyncBundle({ bundle, livePr, repoFullName }) {
+export function validateSkillSyncBundle({
+  bundle,
+  livePr,
+  repoFullName,
+  expectedTargetPackages,
+}) {
   if (!isPlainObject(bundle) || bundle.version !== BUNDLE_VERSION) {
     return {
       ok: false,
@@ -253,7 +335,32 @@ export function validateSkillSyncBundle({ bundle, livePr, repoFullName }) {
       message: 'バンドル生成後に PR の head SHA が更新されています',
     };
   }
-  return validateSkillSyncBundleContent(bundle);
+
+  const content = validateSkillSyncBundleContent(bundle);
+  if (!content.ok) return content;
+
+  if (expectedTargetPackages !== undefined) {
+    const expectedValidation = validateTargetPackagesField(
+      expectedTargetPackages,
+    );
+    if (!expectedValidation.ok) {
+      return expectedValidation;
+    }
+    const actual = content.normalizedTargetPackages;
+    const expected = expectedValidation.normalizedTargetPackages;
+    if (
+      actual.length !== expected.length ||
+      actual.some((pkg, index) => pkg !== expected[index])
+    ) {
+      return {
+        ok: false,
+        code: 'TARGET_PACKAGES_MISMATCH',
+        message: 'バンドルの targetPackages が想定パッケージと一致しません',
+      };
+    }
+  }
+
+  return content;
 }
 
 /**
@@ -268,6 +375,17 @@ export function validateSkillSyncBundleContent(bundle) {
       message: `未対応のバンドル形式です（version=${BUNDLE_VERSION} が必要です）`,
     };
   }
+
+  const targetPackagesResult = validateTargetPackagesField(
+    bundle.targetPackages,
+  );
+  if (!targetPackagesResult.ok) {
+    return targetPackagesResult;
+  }
+  const { normalizedTargetPackages } = targetPackagesResult;
+  const scopedSkills = allowedSkillsForPackages(normalizedTargetPackages);
+  const scopedSymlinks = allowedSymlinksForPackages(normalizedTargetPackages);
+
   if (!Array.isArray(bundle.files) || !Array.isArray(bundle.deletedPaths)) {
     return {
       ok: false,
@@ -314,7 +432,7 @@ export function validateSkillSyncBundleContent(bundle) {
     seenFilePaths.add(entry.path);
 
     if (entry.kind === 'file') {
-      if (!isAllowedSkillFilePath(entry.path)) {
+      if (!isAllowedSkillFilePath(entry.path, scopedSkills)) {
         return {
           ok: false,
           code: 'DISALLOWED_FILE_PATH',
@@ -362,17 +480,14 @@ export function validateSkillSyncBundleContent(bundle) {
     }
 
     if (entry.kind === 'symlink') {
-      if (!Object.hasOwn(ALLOWED_SYMLINKS, entry.path)) {
+      if (!Object.hasOwn(scopedSymlinks, entry.path)) {
         return {
           ok: false,
           code: 'DISALLOWED_SYMLINK_PATH',
           message: `許可対象外のシンボリックリンクパスです: ${entry.path}`,
         };
       }
-      const expectedTarget =
-        ALLOWED_SYMLINKS[
-          /** @type {keyof typeof ALLOWED_SYMLINKS} */ (entry.path)
-        ];
+      const expectedTarget = scopedSymlinks[entry.path];
       if (entry.target !== expectedTarget) {
         return {
           ok: false,
@@ -408,7 +523,7 @@ export function validateSkillSyncBundleContent(bundle) {
         message: `不正な削除パスが含まれています: ${String(path)}`,
       };
     }
-    if (!isAllowedSkillFilePath(path)) {
+    if (!isAllowedSkillFilePath(path, scopedSkills)) {
       return {
         ok: false,
         code: 'DISALLOWED_DELETE_PATH',
@@ -438,6 +553,7 @@ export function validateSkillSyncBundleContent(bundle) {
 
   return {
     ok: true,
+    normalizedTargetPackages,
     normalizedFiles,
     normalizedDeletes,
     totalBytes,
@@ -538,4 +654,60 @@ export function evaluatePostSyncCheck({
         : '実行ログを確認し、原因を解消して再実行してください。',
     ],
   };
+}
+
+/**
+ * @param {{
+ *   targetPackages: readonly string[],
+ *   newHeadSha: string,
+ *   requiredCheckName?: string,
+ *   checkResult: PostSyncCheckResult,
+ * }} input
+ * @returns {string[]}
+ */
+export function buildSkillSyncSummaryLines({
+  targetPackages,
+  newHeadSha,
+  requiredCheckName = DEFAULT_REQUIRED_CHECK_NAME,
+  checkResult,
+}) {
+  const lines = [
+    '## Dependabot スキル同期の反映結果',
+    '',
+    `- 対象パッケージ: ${targetPackages.map((pkg) => `\`${pkg}\``).join(', ')}`,
+    `- 新 head SHA: \`${newHeadSha}\``,
+    `- 必須チェック (\`${requiredCheckName}\`): \`${checkResult.state}\``,
+    ...(checkResult.detailsUrl
+      ? [`- 実行 URL: ${checkResult.detailsUrl}`]
+      : []),
+  ];
+
+  if (checkResult.manualSteps.length > 0) {
+    lines.push('', '### 手動対応手順');
+    for (const step of checkResult.manualSteps) {
+      lines.push(`- ${step}`);
+    }
+  }
+
+  /** @type {string[]} */
+  const reviewItems = [];
+  if (targetPackages.includes('e2e')) {
+    reviewItems.push(
+      '- `e2e` 更新のロック・教材確認: `tracking/release.lock.json` は自動更新していません。CI はロックと教材・解答例の更新が完了するまで失敗する設計です。',
+      '- `pnpm release:diff` で上流リリース差分を確認し、CLI・API・設定・教材・解答例への影響を点検したうえで `tracking/release.lock.json` を更新してください。',
+      '- 同梱スキル（`.agents/skills/e2e/`）の `SKILL.md`・`references/`・`LICENSE`・`NOTICE` の差分を確認してください。',
+    );
+  }
+  if (targetPackages.includes('@mizchi/mutator')) {
+    reviewItems.push(
+      '- `@mizchi/mutator` 更新のスキル・設定確認: 同梱スキル（`.agents/skills/mutator/`・`.agents/skills/mutation-test-loop/`）および `LICENSE` の差分を確認してください。',
+      '- 変異テスト設定（`mutator.config.ts`）や `pnpm mutate` の実行結果に影響がないかを確認してください。',
+    );
+  }
+
+  if (reviewItems.length > 0) {
+    lines.push('', '### 人手確認チェックリスト', ...reviewItems);
+  }
+
+  return lines;
 }

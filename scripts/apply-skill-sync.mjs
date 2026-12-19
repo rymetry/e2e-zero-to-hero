@@ -16,9 +16,11 @@ import {
 import { dirname, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
+  buildSkillSyncSummaryLines,
   DEFAULT_REQUIRED_CHECK_NAME,
   evaluatePostSyncCheck,
   GITHUB_ACTIONS_APP_ID,
+  parseTargetPackages,
   validateSkillSyncBundle,
 } from './lib/skill-sync-guard.mjs';
 
@@ -143,6 +145,9 @@ async function main(argv) {
   const prDir = resolve(process.env.PR_DIR || '.pr');
   const repo = process.env.GITHUB_REPOSITORY || '';
   const token = process.env.GH_TOKEN || '';
+  const expectedTargetPackages = process.env.EXPECTED_TARGET_PACKAGES
+    ? parseTargetPackages(process.env.EXPECTED_TARGET_PACKAGES)
+    : undefined;
   const requiredCheckName =
     process.env.REQUIRED_CHECK_NAME || DEFAULT_REQUIRED_CHECK_NAME;
   const pollAttempts = Math.max(
@@ -174,6 +179,7 @@ async function main(argv) {
     bundle,
     livePr,
     repoFullName: repo,
+    expectedTargetPackages,
   });
   if (!validation.ok) {
     throw new Error(`[${validation.code}] ${validation.message}`);
@@ -195,7 +201,7 @@ async function main(argv) {
 
   if (dryRun) {
     console.log(
-      `[dry-run] 検証成功: files=${validation.normalizedFiles.length} deletes=${validation.normalizedDeletes.length} totalBytes=${validation.totalBytes}`,
+      `[dry-run] 検証成功: targetPackages=${validation.normalizedTargetPackages.join(',')} files=${validation.normalizedFiles.length} deletes=${validation.normalizedDeletes.length} totalBytes=${validation.totalBytes}`,
     );
     return;
   }
@@ -301,22 +307,15 @@ async function main(argv) {
   console.log(
     `[post-sync-check] head=${newHeadSha.slice(0, 7)} state=${checkResult.state} runId=${checkResult.runId ?? 'none'} attempt=${checkResult.runAttempt ?? 'none'} url=${checkResult.detailsUrl ?? 'none'}`,
   );
-  const summaryLines = [
-    '## Dependabot スキル同期の反映結果',
-    '',
-    `- 新 head SHA: \`${newHeadSha}\``,
-    `- 必須チェック (\`${requiredCheckName}\`): \`${checkResult.state}\``,
-    ...(checkResult.detailsUrl
-      ? [`- 実行 URL: ${checkResult.detailsUrl}`]
-      : []),
-  ];
-  if (checkResult.manualSteps.length > 0) {
-    summaryLines.push('', '### 手動対応手順');
-    for (const step of checkResult.manualSteps) {
-      console.log(`[manual-step] ${step}`);
-      summaryLines.push(`- ${step}`);
-    }
+  for (const step of checkResult.manualSteps) {
+    console.log(`[manual-step] ${step}`);
   }
+  const summaryLines = buildSkillSyncSummaryLines({
+    targetPackages: validation.normalizedTargetPackages,
+    newHeadSha,
+    requiredCheckName,
+    checkResult,
+  });
   writeSummary(summaryPath, summaryLines);
 }
 

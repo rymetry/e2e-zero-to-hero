@@ -18,8 +18,9 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
-  issues: write
+  pull-requests: write
+  issues: read
+  deployments: read
 
 jobs:
   check-pr:
@@ -37,6 +38,8 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+      RELEASE_HOLD_ISSUE_NUMBER: ${{ vars.RELEASE_HOLD_ISSUE_NUMBER }}
+      RELEASE_OWNERS: ${{ vars.RELEASE_OWNERS || github.repository_owner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,6 +65,8 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       PR_NUMBER: ${{ inputs.pr_number }}
+      RELEASE_HOLD_ISSUE_NUMBER: ${{ vars.RELEASE_HOLD_ISSUE_NUMBER }}
+      RELEASE_OWNERS: ${{ vars.RELEASE_OWNERS || github.repository_owner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

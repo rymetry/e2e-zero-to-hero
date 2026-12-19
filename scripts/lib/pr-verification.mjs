@@ -23,17 +23,24 @@
  *   description?: string,
  * }} CoverageEntry
  *
+ * @typedef {'公開可能' | '公開保留'} PreReleaseDecision
+ * @typedef {'公開保留中' | '公開可能' | '未取得'} ReleaseHoldState
+ *
  * @typedef {{
  *   format: 'matrix' | 'pr-template',
  *   sourceKind: RecordSourceKind,
  *   sourceId: number,
  *   authorLogin: string,
+ *   lastDeployedSha: string | null,
  *   baseSha: string,
  *   headSha: string,
  *   mergeCandidateSha: string | null,
+ *   holdEventId: string | null,
+ *   preReleaseDecision: PreReleaseDecision | null,
  *   impactEntries: string[],
  *   verifiedResultCount: number,
  *   hasConcreteEvidence: boolean,
+ *   hasFailedResult: boolean,
  *   hasUnverifiedItems: boolean,
  *   unverifiedItems: string[],
  *   coverageEntries: CoverageEntry[],
@@ -75,11 +82,15 @@
  *   sourceId: number,
  *   authorLogin: string,
  *   format: 'matrix' | 'pr-template',
+ *   lastDeployedSha: string | null,
  *   recordedBaseSha: string,
  *   recordedHeadSha: string,
  *   resolvedBaseSha: string | null,
  *   resolvedHeadSha: string | null,
+ *   holdEventId: string | null,
+ *   preReleaseDecision: PreReleaseDecision | null,
  *   fromUpdateLog: boolean,
+ *   hasFailedResult: boolean,
  *   hasUnverifiedItems: boolean,
  *   unverifiedItems: string[],
  *   usedShortSha: boolean,
@@ -114,6 +125,7 @@
  * @typedef {{
  *   prFiles: readonly DiffEntry[],
  *   sinceLastReviewFiles?: readonly DiffEntry[],
+ *   undeployedCumulativeFiles?: readonly DiffEntry[],
  *   diffStatus: 'ok' | 'truncated' | 'error',
  *   diffErrorMessage?: string | null,
  *   chapterOrder: readonly ChapterOrderEntry[],
@@ -150,6 +162,7 @@
  *   diffErrorMessage: string | null,
  *   touchedPaths: string[],
  *   sinceLastReviewPaths: string[],
+ *   undeployedCumulativePaths: string[],
  *   baselineChecks: string[],
  *   x04: X04Assessment,
  *   chapters: ChapterImpact[],
@@ -157,6 +170,69 @@
  *   items: ImpactItem[],
  *   unclassifiedPaths: string[],
  * }} ImpactAnalysis
+ *
+ * @typedef {{
+ *   sha: string,
+ *   subject: string,
+ * }} UndeployedCommit
+ *
+ * @typedef {{
+ *   number: number,
+ *   title: string,
+ *   authorLogin?: string | null,
+ * }} UndeployedPullRequest
+ *
+ * @typedef {{
+ *   holdState: ReleaseHoldState,
+ *   holdIssueNumber?: number | null,
+ *   holdEventId?: string | null,
+ *   lastDeployedSha?: string | null,
+ *   lastDeployedAt?: string | null,
+ *   undeployedCommits?: readonly UndeployedCommit[],
+ *   undeployedPullRequests?: readonly UndeployedPullRequest[],
+ *   cumulativeDiffStatus?: 'ok' | 'truncated' | 'error' | 'not-applicable',
+ *   cumulativeDiffErrorMessage?: string | null,
+ *   releaseOwners?: readonly string[],
+ *   holdFetchError?: string | null,
+ *   deployFetchError?: string | null,
+ * }} ReleaseContext
+ *
+ * @typedef {{
+ *   eligible: boolean,
+ *   reasons: string[],
+ *   label: string,
+ * }} AutoDeployReadiness
+ *
+ * @typedef {{
+ *   id: number,
+ *   authorLogin: string,
+ * }} StandaloneOwnerHoldComment
+ *
+ * @typedef {{
+ *   number?: number | null,
+ *   state?: string | null,
+ *   stateReason?: string | null,
+ *   author?: { login?: string | null } | null,
+ *   timelineItems?: {
+ *     nodes?: ReadonlyArray<{
+ *       id?: string | null,
+ *       createdAt?: string | null,
+ *       actor?: { login?: string | null } | null,
+ *       closer?: { __typename?: string | null } | null,
+ *     } | null> | null,
+ *   } | null,
+ * }} GraphqlHoldIssue
+ *
+ * @typedef {{
+ *   id: number,
+ *   sha: string,
+ *   environment: string,
+ *   latestState: string | null,
+ *   latestDescription?: string | null,
+ *   latestStatusCreatedAt?: string | null,
+ *   payload?: Record<string, unknown> | string | null,
+ *   createdAt?: string | null,
+ * }} ProductionReleaseDeploymentNode
  *
  * @typedef {{
  *   kind: 'create',
@@ -175,12 +251,10 @@
 export const GUIDE_MARKER_PREFIX = '<!-- pr-verification:guide';
 export const DEFAULT_BOT_LOGIN = 'github-actions[bot]';
 export const COMMENT_BODY_LIMIT = 65536;
+export const DEPLOY_RECORD_ENVIRONMENT = 'production-release';
+export const DEPLOY_RECORD_SCHEMA = 'deploy-record-v2';
 
-const BOT_COMMENT_PREFIXES = [
-  GUIDE_MARKER_PREFIX,
-  '<!-- release-gate:',
-  '<!-- post-deploy-check:',
-];
+const BOT_COMMENT_PREFIXES = [GUIDE_MARKER_PREFIX, '<!-- post-deploy-check:'];
 
 const AUTHORIZED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
@@ -194,7 +268,7 @@ const STANDALONE_SHA_PATTERN = /(?<![0-9a-z_-])([0-9a-f]{7,40})(?![0-9a-z_-])/i;
 const RANGE_SHA_PATTERN =
   /(?<![0-9a-z_-])([0-9a-f]{7,40})\s*\.{2,3}\s*([0-9a-f]{7,40})(?![0-9a-z_-])/i;
 const LABELED_SHA_PATTERN =
-  /(?<![0-9a-z_])(比較元|base|対象|head|統合候補|merge)(?:\s*SHA)?\s*[:：=]?\s*([0-9a-f]{7,40})(?![0-9a-z_-])/gi;
+  /(?<![0-9a-z_])(前回実?配信|基準|比較元|base|対象|head|統合候補|merge)(?:\s*SHA)?\s*[:：=]?\s*([0-9a-f]{7,40})(?![0-9a-z_-])/gi;
 
 const HTML_COMMENT_PATTERN = /<!--[\s\S]*?-->/g;
 const BR_TAG_PATTERN = /<br\s*\/?>/gi;
@@ -204,8 +278,13 @@ const TABLE_SEPARATOR_CELL_PATTERN = /^:?-{3,}:?$/;
 const MATRIX_TITLE_PATTERN = /^PR\s*差分検証記録(?=$|\s|[（(])/;
 const PR_TEMPLATE_TITLE_PATTERN = /^差分検証メモ(?=$|\s|[（(])/;
 const NONE_VALUE_PATTERN = /^(?:なし|該当なし|特になし|未記入|n\/a|none|-+)$/i;
-const BOILERPLATE_POST_DEPLOY_REASON =
-  '公開前必須はすべて充足し、デプロイ後の確認待ちのみ';
+const HOLD_EVENT_ID_PATTERN =
+  /(?<![A-Za-z0-9_-])(CE_[A-Za-z0-9_-]+|MDExOkNsb3NlZEV2ZW50[A-Za-z0-9+/=]+)(?![A-Za-z0-9_-])/;
+const NON_POST_DEPLOY_CHECK_ID_PATTERN =
+  /(?<![A-Za-z0-9])(?:X-(?!14(?![0-9]))\d{2}|観点\s*(?!18(?![0-9]))\d{1,2})(?![0-9])/i;
+const POST_DEPLOY_BOILERPLATE_PATTERN =
+  /(?:公開時必須|観点\s*18|X-14|デプロイ後)/i;
+const STANDALONE_HOLD_COMMENT_PATTERN = /公開保留|取消/;
 
 const FRONTMATTER_BLOCK_PATTERN = /^---\n([\s\S]*?)\n---(?=\n|$)/;
 const ASSET_CHAPTER_REF_PATTERN =
@@ -346,7 +425,10 @@ const STATIC_IMPACT_RULES = [
       path === '.agents/hooks.json' ||
       path.startsWith('.claude/') ||
       path.startsWith('.codex/') ||
-      path === '.github/scripts/sync-skills.sh',
+      path === '.github/scripts/sync-skills.sh' ||
+      path === 'scripts/sync-skills.mjs' ||
+      path === 'scripts/lib/skill-sync-manifest.json' ||
+      path === 'scripts/lib/skill-sync-manifest.mjs',
     target: 'スキル・hook 定義',
     checks: () => [
       '`bash .github/scripts/sync-skills.sh --check`',
@@ -536,28 +618,75 @@ function normalizeShaText(cleaned) {
   );
 }
 
+/** @param {string} text */
+function isPostDeployBoilerplate(text) {
+  if (NON_POST_DEPLOY_CHECK_ID_PATTERN.test(text)) return false;
+  return POST_DEPLOY_BOILERPLATE_PATTERN.test(text);
+}
+
+/**
+ * @param {string} rawValue
+ * @returns {string | null}
+ */
+function parseHoldEventId(rawValue) {
+  const cleaned = stripCommentsAndBreaks(rawValue);
+  if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned) || isNoneValue(cleaned)) {
+    return null;
+  }
+  const plain = unwrapInlineMarkdown(cleaned);
+  const match = HOLD_EVENT_ID_PATTERN.exec(plain);
+  return match ? match[1] : null;
+}
+
+/**
+ * @param {string} rawValue
+ * @returns {PreReleaseDecision | null}
+ */
+function parsePreReleaseDecision(rawValue) {
+  const cleaned = stripCommentsAndBreaks(rawValue);
+  if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned) || isNoneValue(cleaned)) {
+    return null;
+  }
+  const plain = unwrapInlineMarkdown(cleaned);
+  const hasAllow = plain.includes('公開可能');
+  const hasHold = plain.includes('公開保留');
+  if (hasAllow && hasHold) return null;
+  if (hasAllow) return '公開可能';
+  if (hasHold) return '公開保留';
+  return null;
+}
+
 /**
  * @param {string} rawValue
  * @returns {string | null}
  */
 function extractSingleSha(rawValue) {
   const cleaned = stripCommentsAndBreaks(rawValue);
-  if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned)) return null;
+  if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned) || isNoneValue(cleaned)) {
+    return null;
+  }
   const match = STANDALONE_SHA_PATTERN.exec(normalizeShaText(cleaned));
   return match ? match[1].toLowerCase() : null;
 }
 
 /**
  * @param {string} rawValue
- * @returns {{ baseSha: string | null, headSha: string | null, mergeCandidateSha: string | null }}
+ * @returns {{ lastDeployedSha: string | null, baseSha: string | null, headSha: string | null, mergeCandidateSha: string | null }}
  */
 function extractLabeledShas(rawValue) {
   const cleaned = stripCommentsAndBreaks(rawValue);
   if (TEMPLATE_PLACEHOLDER_PATTERN.test(cleaned)) {
-    return { baseSha: null, headSha: null, mergeCandidateSha: null };
+    return {
+      lastDeployedSha: null,
+      baseSha: null,
+      headSha: null,
+      mergeCandidateSha: null,
+    };
   }
 
   const normalized = normalizeShaText(cleaned);
+  /** @type {string | null} */
+  let lastDeployedSha = null;
   /** @type {string | null} */
   let baseSha = null;
   /** @type {string | null} */
@@ -568,7 +697,9 @@ function extractLabeledShas(rawValue) {
   for (const match of normalized.matchAll(LABELED_SHA_PATTERN)) {
     const label = match[1].toLowerCase();
     const sha = match[2].toLowerCase();
-    if (label === '比較元' || label === 'base') {
+    if (label === '前回配信' || label === '前回実配信' || label === '基準') {
+      lastDeployedSha ??= sha;
+    } else if (label === '比較元' || label === 'base') {
       baseSha ??= sha;
     } else if (label === '対象' || label === 'head') {
       headSha ??= sha;
@@ -593,37 +724,51 @@ function extractLabeledShas(rawValue) {
       VALID_SHA_PATTERN.test(parts[1]) &&
       VALID_SHA_PATTERN.test(parts[2])
     ) {
+      if (VALID_SHA_PATTERN.test(parts[0])) {
+        lastDeployedSha ??= parts[0].toLowerCase();
+      }
       baseSha = parts[1].toLowerCase();
       headSha = parts[2].toLowerCase();
     }
   }
 
-  return { baseSha, headSha, mergeCandidateSha };
+  return { lastDeployedSha, baseSha, headSha, mergeCandidateSha };
 }
 
 /**
  * @param {string} key
  * @param {string} rawValue
- * @param {{ baseSha: string | null, headSha: string | null, mergeCandidateSha: string | null }} shas
+ * @param {{ lastDeployedSha: string | null, baseSha: string | null, headSha: string | null, mergeCandidateSha: string | null }} shas
  */
 function applyMetaShaRow(key, rawValue, shas) {
   const lower = key.toLowerCase();
-  if (!lower.includes('sha')) return;
+  const mentionsLastDeployed =
+    lower.includes('前回配信') || lower.includes('前回実配信');
+  if (!lower.includes('sha') && !mentionsLastDeployed) return;
+
+  const hasBaseKeyword = lower.includes('比較元') || lower.includes('base');
+  const hasHeadKeyword = lower.includes('対象') || lower.includes('head');
   if (
-    (lower.includes('基準') || lower.includes('比較元')) &&
-    lower.includes('対象')
+    ((mentionsLastDeployed || lower.includes('基準') || hasBaseKeyword) &&
+      hasHeadKeyword) ||
+    (mentionsLastDeployed && hasBaseKeyword)
   ) {
     const extracted = extractLabeledShas(rawValue);
+    shas.lastDeployedSha ??= extracted.lastDeployedSha;
     shas.baseSha ??= extracted.baseSha;
     shas.headSha ??= extracted.headSha;
     shas.mergeCandidateSha ??= extracted.mergeCandidateSha;
     return;
   }
-  if (lower.includes('比較元') || lower.includes('base')) {
+  if (mentionsLastDeployed || lower.includes('基準')) {
+    shas.lastDeployedSha ??= extractSingleSha(rawValue);
+    return;
+  }
+  if (hasBaseKeyword) {
     shas.baseSha ??= extractSingleSha(rawValue);
     return;
   }
-  if (lower.includes('対象') || lower.includes('head')) {
+  if (hasHeadKeyword) {
     shas.headSha ??= extractSingleSha(rawValue);
     return;
   }
@@ -839,11 +984,26 @@ function parseMatrixBlock(block, source, authorLogin) {
   const { intro, sections } = splitSubsections(block.lines, block.headingLevel);
   const metaRows = extractTableDataRows(intro);
 
-  /** @type {{ baseSha: string | null, headSha: string | null, mergeCandidateSha: string | null }} */
-  const shas = { baseSha: null, headSha: null, mergeCandidateSha: null };
+  /** @type {{ lastDeployedSha: string | null, baseSha: string | null, headSha: string | null, mergeCandidateSha: string | null }} */
+  const shas = {
+    lastDeployedSha: null,
+    baseSha: null,
+    headSha: null,
+    mergeCandidateSha: null,
+  };
+  /** @type {string | null} */
+  let holdEventId = null;
+  /** @type {PreReleaseDecision | null} */
+  let preReleaseDecision = null;
+
   for (const [rawKey, rawValue] of metaRows) {
     const key = unwrapInlineMarkdown(stripCommentsAndBreaks(rawKey));
     applyMetaShaRow(key, rawValue, shas);
+    if (key.includes('保留解除基準')) {
+      holdEventId ??= parseHoldEventId(rawValue);
+    } else if (key.includes('公開前判定')) {
+      preReleaseDecision ??= parsePreReleaseDecision(rawValue);
+    }
   }
   if (!shas.baseSha || !shas.headSha) return null;
 
@@ -904,6 +1064,7 @@ function parseMatrixBlock(block, source, authorLogin) {
   }
 
   let verifiedResultCount = 0;
+  let hasFailedResult = false;
   if (resultSection) {
     for (const row of extractTableDataRows(resultSection.lines)) {
       if (row.length < 5) continue;
@@ -914,6 +1075,11 @@ function parseMatrixBlock(block, source, authorLogin) {
         stripCommentsAndBreaks(row[len - 2]),
       );
       const evidenceCell = row[len - 1];
+
+      if (judgment.includes('不合格')) {
+        hasFailedResult = true;
+        continue;
+      }
 
       if (
         !hasConcreteText(target) ||
@@ -938,13 +1104,12 @@ function parseMatrixBlock(block, source, authorLogin) {
 
   /** @type {string[]} */
   const unverifiedItems = [];
-  /** @type {string[]} */
-  const nonBoilerplateUnverified = [];
   if (unverifiedSection) {
     const rows = extractTableDataRows(unverifiedSection.lines);
     if (rows.length > 0) {
       for (const row of rows) {
         const target = row[0];
+        const category = row.length >= 3 ? row[1] : '';
         const reason = row[2] ?? row[1];
         if (
           !hasConcreteText(target) ||
@@ -955,22 +1120,26 @@ function parseMatrixBlock(block, source, authorLogin) {
           continue;
         }
         const targetText = unwrapInlineMarkdown(stripCommentsAndBreaks(target));
+        const categoryText = unwrapInlineMarkdown(
+          stripCommentsAndBreaks(category),
+        );
         const reasonText = unwrapInlineMarkdown(stripCommentsAndBreaks(reason));
-        const item = `${targetText}（${reasonText}）`;
-        unverifiedItems.push(item);
-        if (reasonText !== BOILERPLATE_POST_DEPLOY_REASON) {
-          nonBoilerplateUnverified.push(item);
+        if (
+          isPostDeployBoilerplate(`${targetText} ${categoryText} ${reasonText}`)
+        ) {
+          continue;
         }
+        unverifiedItems.push(`${targetText}（${reasonText}）`);
       }
     } else {
       for (const item of extractTextItems(unverifiedSection.lines)) {
+        if (isPostDeployBoilerplate(item)) continue;
         unverifiedItems.push(item);
-        nonBoilerplateUnverified.push(item);
       }
     }
   }
 
-  if (!hasConcreteEvidence && nonBoilerplateUnverified.length === 0) {
+  if (!hasConcreteEvidence && unverifiedItems.length === 0) {
     return null;
   }
 
@@ -985,10 +1154,14 @@ function parseMatrixBlock(block, source, authorLogin) {
     sourceKind: source.kind,
     sourceId: source.id,
     authorLogin,
+    lastDeployedSha: shas.lastDeployedSha,
     ...resolvedShas,
+    holdEventId,
+    preReleaseDecision,
     impactEntries,
     verifiedResultCount,
     hasConcreteEvidence,
+    hasFailedResult,
     hasUnverifiedItems: unverifiedItems.length > 0,
     unverifiedItems,
     coverageEntries: buildCoverageEntries(resolvedShas, sections),
@@ -1005,11 +1178,21 @@ function parsePrTemplateBlock(block, source, authorLogin) {
   const { intro, sections } = splitSubsections(block.lines, block.headingLevel);
   const rows = extractTableDataRows(intro);
 
-  /** @type {{ baseSha: string | null, headSha: string | null, mergeCandidateSha: string | null }} */
-  const shas = { baseSha: null, headSha: null, mergeCandidateSha: null };
+  /** @type {{ lastDeployedSha: string | null, baseSha: string | null, headSha: string | null, mergeCandidateSha: string | null }} */
+  const shas = {
+    lastDeployedSha: null,
+    baseSha: null,
+    headSha: null,
+    mergeCandidateSha: null,
+  };
+  /** @type {string | null} */
+  let holdEventId = null;
+  /** @type {PreReleaseDecision | null} */
+  let preReleaseDecision = null;
   /** @type {string[]} */
   const impactEntries = [];
   let hasConcreteResult = false;
+  let hasFailedResult = false;
   /** @type {string[]} */
   const unverifiedItems = [];
 
@@ -1017,29 +1200,41 @@ function parsePrTemplateBlock(block, source, authorLogin) {
     const key = unwrapInlineMarkdown(stripCommentsAndBreaks(rawKey));
     applyMetaShaRow(key, rawValue, shas);
 
-    if (key.includes('影響範囲') || key.includes('影響先')) {
+    if (key.includes('保留解除基準')) {
+      holdEventId ??= parseHoldEventId(rawValue);
+    } else if (key.includes('公開前判定')) {
+      preReleaseDecision ??= parsePreReleaseDecision(rawValue);
+    } else if (key.includes('影響範囲') || key.includes('影響先')) {
       if (hasConcreteText(rawValue) && !isNoneValue(rawValue)) {
         impactEntries.push(
           unwrapInlineMarkdown(stripCommentsAndBreaks(rawValue)),
         );
       }
     } else if (key.includes('確認結果') || key.includes('証跡')) {
-      if (
-        hasConcreteText(rawValue) &&
-        !isNoneValue(rawValue) &&
-        unwrapInlineMarkdown(stripCommentsAndBreaks(rawValue)) !== '未検証'
-      ) {
-        hasConcreteResult = true;
+      if (hasConcreteText(rawValue) && !isNoneValue(rawValue)) {
+        const resultText = unwrapInlineMarkdown(
+          stripCommentsAndBreaks(rawValue),
+        );
+        if (resultText.includes('不合格')) {
+          hasFailedResult = true;
+        } else if (resultText !== '未検証') {
+          hasConcreteResult = true;
+        }
       }
     } else if (key.includes('未検証')) {
-      if (hasConcreteText(rawValue) && !isNoneValue(rawValue)) {
-        unverifiedItems.push(
-          unwrapInlineMarkdown(stripCommentsAndBreaks(rawValue)),
-        );
+      for (const rawLine of stripCommentsAndBreaks(rawValue).split('\n')) {
+        const cleanedLine = rawLine.replace(/^[-*]\s+/, '').trim();
+        if (!hasConcreteText(cleanedLine) || isNoneValue(cleanedLine)) {
+          continue;
+        }
+        const plainLine = unwrapInlineMarkdown(cleanedLine);
+        if (isPostDeployBoilerplate(plainLine)) continue;
+        unverifiedItems.push(plainLine);
       }
     }
   }
 
+  if (hasFailedResult) return null;
   if (!shas.baseSha || !shas.headSha) return null;
   if (impactEntries.length === 0) return null;
   if (!hasConcreteResult && unverifiedItems.length === 0) return null;
@@ -1055,10 +1250,14 @@ function parsePrTemplateBlock(block, source, authorLogin) {
     sourceKind: source.kind,
     sourceId: source.id,
     authorLogin,
+    lastDeployedSha: shas.lastDeployedSha,
     ...resolvedShas,
+    holdEventId,
+    preReleaseDecision,
     impactEntries,
     verifiedResultCount: hasConcreteResult ? 1 : 0,
     hasConcreteEvidence: hasConcreteResult,
+    hasFailedResult,
     hasUnverifiedItems: unverifiedItems.length > 0,
     unverifiedItems,
     coverageEntries: buildCoverageEntries(resolvedShas, sections),
@@ -1172,11 +1371,15 @@ function toRecordSummary(record, entry, resolution) {
     sourceId: record.sourceId,
     authorLogin: record.authorLogin,
     format: record.format,
+    lastDeployedSha: record.lastDeployedSha,
     recordedBaseSha: entry.baseSha,
     recordedHeadSha: entry.headSha,
     resolvedBaseSha: resolution.resolvedBaseSha,
     resolvedHeadSha: resolution.resolvedHeadSha,
+    holdEventId: record.holdEventId,
+    preReleaseDecision: record.preReleaseDecision,
     fromUpdateLog: entry.fromUpdateLog,
+    hasFailedResult: record.hasFailedResult,
     hasUnverifiedItems: record.hasUnverifiedItems,
     unverifiedItems: [...record.unverifiedItems],
     usedShortSha: resolution.usedShortSha,
@@ -1484,6 +1687,7 @@ function collectTouchedPaths(entries) {
 export function analyzeImpact({
   prFiles,
   sinceLastReviewFiles = [],
+  undeployedCumulativeFiles = [],
   diffStatus,
   diffErrorMessage = null,
   chapterOrder,
@@ -1491,9 +1695,13 @@ export function analyzeImpact({
 }) {
   const diffIndeterminate = diffStatus !== 'ok';
   const sinceLastReviewPaths = collectTouchedPaths(sinceLastReviewFiles);
+  const undeployedCumulativePaths = collectTouchedPaths(
+    undeployedCumulativeFiles,
+  );
   const touchedPaths = collectTouchedPaths([
     ...prFiles,
     ...sinceLastReviewFiles,
+    ...undeployedCumulativeFiles,
   ]);
 
   const chapterIndexBySlug = new Map(
@@ -1783,6 +1991,7 @@ export function analyzeImpact({
     diffErrorMessage,
     touchedPaths,
     sinceLastReviewPaths,
+    undeployedCumulativePaths,
     baselineChecks,
     x04,
     chapters,
@@ -1832,15 +2041,624 @@ function formatRecordLocation(summary) {
   return summary.authorLogin ? `${where}（${summary.authorLogin}）` : where;
 }
 
+/** @param {string} text */
+function stripFencedCodeAndComments(text) {
+  const lines = normalizeNewlines(text).split('\n');
+  /** @type {{ char: string | null, length: number }} */
+  const fence = { char: null, length: 0 };
+  /** @type {string[]} */
+  const kept = [];
+  for (const line of lines) {
+    if (updateFenceState(line, fence) || fence.char) continue;
+    kept.push(line);
+  }
+  return kept.join('\n').replace(HTML_COMMENT_PATTERN, '');
+}
+
+/** @param {unknown} value */
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** @param {unknown} value */
+function normalizeIsoTimestamp(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || Number.isNaN(Date.parse(trimmed))) return null;
+  return trimmed;
+}
+
 /**
+ * GitHub Deployment の payload（オブジェクトまたは JSON 文字列）を解釈する。
+ * @param {unknown} rawPayload
+ * @returns {Record<string, unknown> | null}
+ */
+export function parseDeployRecordPayload(rawPayload) {
+  let current = rawPayload;
+  for (let pass = 0; pass < 2 && typeof current === 'string'; pass += 1) {
+    const trimmed = current.trim();
+    if (!trimmed) return null;
+    try {
+      current = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  return isPlainObject(current)
+    ? /** @type {Record<string, unknown>} */ (current)
+    : null;
+}
+
+/**
+ * DeploymentStatus の description（例: `v1 at=<iso> ver=<id> dep=<id>`）から
+ * Cloudflare 実配信日時・Version ID・Deployment ID を抽出する。
+ * @param {string | null | undefined} description
+ * @returns {{ cfDeployedAt: string | null, cloudflareVersionId: string | null, cloudflareDeploymentId: string | null }}
+ */
+export function parseDeployStatusDescription(description) {
+  if (typeof description !== 'string' || description.trim().length === 0) {
+    return {
+      cfDeployedAt: null,
+      cloudflareVersionId: null,
+      cloudflareDeploymentId: null,
+    };
+  }
+  const atMatch = /(?:^|\s)at=([^\s]+)/.exec(description);
+  const verMatch = /(?:^|\s)ver=([^\s]+)/.exec(description);
+  const depMatch = /(?:^|\s)dep=([^\s]+)/.exec(description);
+
+  const cfDeployedAt = atMatch ? normalizeIsoTimestamp(atMatch[1]) : null;
+  const rawVer = verMatch ? verMatch[1] : null;
+  const rawDep = depMatch ? depMatch[1] : null;
+
+  return {
+    cfDeployedAt,
+    cloudflareVersionId:
+      rawVer && rawVer !== 'none' && rawVer !== '-' ? rawVer : null,
+    cloudflareDeploymentId:
+      rawDep && rawDep !== 'none' && rawDep !== '-' ? rawDep : null,
+  };
+}
+
+/**
+ * `production-release`（`deploy-record-v2`・`SUCCESS`）の中から、
+ * Cloudflare の実配信日時（`cfDeployedAt`）順で最新の本番配信レコードを選ぶ。
+ * @param {readonly ProductionReleaseDeploymentNode[]} deployments
+ * @returns {{ sha: string, deployedAt: string | null, deployMode: string, deployEventId: string, githubDeploymentId: number | null } | null}
+ */
+export function selectLatestProductionDeployment(deployments) {
+  /** @type {Array<{ sha: string, deployedAt: string | null, deployMode: string, deployEventId: string, githubDeploymentId: number | null, ts: number }>} */
+  const candidates = [];
+
+  for (const dep of deployments) {
+    if (dep?.environment !== DEPLOY_RECORD_ENVIRONMENT) continue;
+    if (typeof dep.sha !== 'string') continue;
+    const sha = dep.sha.trim().toLowerCase();
+    if (!FULL_SHA_PATTERN.test(sha)) continue;
+
+    const state =
+      typeof dep.latestState === 'string'
+        ? dep.latestState.trim().toLowerCase()
+        : '';
+    if (state !== 'success') continue;
+
+    const payload = parseDeployRecordPayload(dep.payload);
+    if (!payload || payload.schema !== DEPLOY_RECORD_SCHEMA) continue;
+
+    const statusMeta = parseDeployStatusDescription(dep.latestDescription);
+    const deployedAt =
+      statusMeta.cfDeployedAt ??
+      normalizeIsoTimestamp(payload.cfDeployedAt) ??
+      normalizeIsoTimestamp(dep.latestStatusCreatedAt) ??
+      normalizeIsoTimestamp(dep.createdAt);
+
+    const deployMode =
+      typeof payload.deployMode === 'string' && payload.deployMode.trim()
+        ? payload.deployMode.trim()
+        : 'forward';
+    const deployEventId =
+      typeof payload.deployEventId === 'string' && payload.deployEventId.trim()
+        ? payload.deployEventId.trim()
+        : typeof payload.deployRequestId === 'string' &&
+            payload.deployRequestId.trim()
+          ? payload.deployRequestId.trim()
+          : `gh-deployment-${dep.id}`;
+
+    candidates.push({
+      sha,
+      deployedAt,
+      deployMode,
+      deployEventId,
+      githubDeploymentId:
+        Number.isInteger(dep.id) && dep.id > 0 ? dep.id : null,
+      ts: deployedAt ? Date.parse(deployedAt) : 0,
+    });
+  }
+
+  if (candidates.length === 0) return null;
+
+  candidates.sort((a, b) => {
+    if (b.ts !== a.ts) return b.ts - a.ts;
+    return (b.githubDeploymentId ?? 0) - (a.githubDeploymentId ?? 0);
+  });
+
+  const latest = candidates[0];
+  return {
+    sha: latest.sha,
+    deployedAt: latest.deployedAt,
+    deployMode: latest.deployMode,
+    deployEventId: latest.deployEventId,
+    githubDeploymentId: latest.githubDeploymentId,
+  };
+}
+
+/**
+ * GraphQL から取得した固定の公開保留管理 Issue を評価し、公開保留状態と最新の有効な ClosedEvent.id を返す。
+ * 無効な close（非オーナー・自動 close・NOT_PLANNED 等）は安全側で `公開保留中` とみなす。
+ * @param {GraphqlHoldIssue | null | undefined} issue
+ * @param {readonly string[]} releaseOwners
+ * @returns {{ holdState: ReleaseHoldState, holdEventId: string | null, holdIssueNumber: number | null, holdFetchError: string | null }}
+ */
+export function evaluateHoldIssueState(issue, releaseOwners) {
+  if (!issue) {
+    return {
+      holdState: '未取得',
+      holdEventId: null,
+      holdIssueNumber: null,
+      holdFetchError: '公開保留管理 Issue を取得できませんでした',
+    };
+  }
+
+  const holdIssueNumber =
+    Number.isInteger(issue.number) && /** @type {number} */ (issue.number) > 0
+      ? /** @type {number} */ (issue.number)
+      : null;
+
+  const ownerSet = new Set(
+    releaseOwners.map((login) => login.trim().toLowerCase()).filter(Boolean),
+  );
+  if (ownerSet.size === 0) {
+    return {
+      holdState: '未取得',
+      holdEventId: null,
+      holdIssueNumber,
+      holdFetchError: 'RELEASE_OWNERS が未設定のため検証できませんでした',
+    };
+  }
+
+  const authorLogin = (issue.author?.login ?? '').trim().toLowerCase();
+  if (!ownerSet.has(authorLogin)) {
+    return {
+      holdState: '公開保留中',
+      holdEventId: null,
+      holdIssueNumber,
+      holdFetchError:
+        '公開保留管理 Issue の作成者が RELEASE_OWNERS と一致しないため公開保留扱いです',
+    };
+  }
+
+  const state = (issue.state ?? '').trim().toUpperCase();
+  if (state === 'OPEN') {
+    return {
+      holdState: '公開保留中',
+      holdEventId: null,
+      holdIssueNumber,
+      holdFetchError: null,
+    };
+  }
+
+  if (state !== 'CLOSED') {
+    return {
+      holdState: '未取得',
+      holdEventId: null,
+      holdIssueNumber,
+      holdFetchError: `公開保留管理 Issue の state が不明です（${issue.state ?? 'null'}）`,
+    };
+  }
+
+  const stateReason = (issue.stateReason ?? '').trim().toUpperCase();
+  if (stateReason && stateReason !== 'COMPLETED') {
+    return {
+      holdState: '公開保留中',
+      holdEventId: null,
+      holdIssueNumber,
+      holdFetchError: `公開保留管理 Issue の stateReason が ${stateReason} のため公開保留扱いです（COMPLETED が必要です）`,
+    };
+  }
+
+  const nodes = (issue.timelineItems?.nodes ?? []).filter(
+    (node) => node && typeof node.id === 'string' && node.id.trim().length > 0,
+  );
+  const latest = nodes.length > 0 ? nodes[nodes.length - 1] : null;
+  if (!latest?.id) {
+    return {
+      holdState: '公開保留中',
+      holdEventId: null,
+      holdIssueNumber,
+      holdFetchError: '有効な ClosedEvent が取得できないため公開保留扱いです',
+    };
+  }
+
+  if (latest.closer !== null && latest.closer !== undefined) {
+    return {
+      holdState: '公開保留中',
+      holdEventId: null,
+      holdIssueNumber,
+      holdFetchError:
+        'PR またはコミットによる自動 close のため公開保留扱いです（オーナーによる手動 close が必要です）',
+    };
+  }
+
+  const actorLogin = (latest.actor?.login ?? '').trim().toLowerCase();
+  if (!ownerSet.has(actorLogin)) {
+    return {
+      holdState: '公開保留中',
+      holdEventId: null,
+      holdIssueNumber,
+      holdFetchError:
+        '最新の close 操作者が RELEASE_OWNERS ではないため公開保留扱いです',
+    };
+  }
+
+  return {
+    holdState: '公開可能',
+    holdEventId: latest.id.trim(),
+    holdIssueNumber,
+    holdFetchError: null,
+  };
+}
+
+/**
+ * PR 本文に固定の公開保留管理 Issue を自動 close するキーワードが含まれていないか検出する。
+ * @param {string | null | undefined} prBody
+ * @param {number | null | undefined} holdIssueNumber
+ * @returns {string[]}
+ */
+export function detectHoldIssueClosingKeywords(prBody, holdIssueNumber) {
+  if (
+    typeof prBody !== 'string' ||
+    !prBody.trim() ||
+    !Number.isInteger(holdIssueNumber) ||
+    /** @type {number} */ (holdIssueNumber) <= 0
+  ) {
+    return [];
+  }
+
+  const cleaned = stripFencedCodeAndComments(prBody);
+  const pattern = new RegExp(
+    `\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s*(?:(?:[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+)?#${holdIssueNumber}|https?:\\/\\/github\\.com\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/issues\\/${holdIssueNumber})(?!\\d)`,
+    'gi',
+  );
+  /** @type {string[]} */
+  const matches = [];
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (const match of cleaned.matchAll(pattern)) {
+    const value = match[0].trim();
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    matches.push(value);
+  }
+  return matches;
+}
+
+/**
+ * PR 本文の `### 差分検証メモ` から公開ゲート関連フィールドを抽出する（他項目の未記入に関わらず取得）。
+ * @param {string | null | undefined} prBody
+ * @returns {{ lastDeployedSha: string | null, baseSha: string | null, headSha: string | null, holdEventId: string | null, preReleaseDecision: PreReleaseDecision | null }}
+ */
+export function extractPrBodyReleaseFields(prBody) {
+  const empty = {
+    lastDeployedSha: null,
+    baseSha: null,
+    headSha: null,
+    holdEventId: null,
+    preReleaseDecision: null,
+  };
+  if (typeof prBody !== 'string' || !prBody.trim()) return empty;
+
+  const templateBlocks = splitRecordBlocks(prBody).filter(
+    (block) => block.format === 'pr-template',
+  );
+  if (templateBlocks.length === 0) return empty;
+
+  let result = empty;
+  for (const block of templateBlocks) {
+    const { intro } = splitSubsections(block.lines, block.headingLevel);
+    const rows = extractTableDataRows(intro);
+    /** @type {{ lastDeployedSha: string | null, baseSha: string | null, headSha: string | null, mergeCandidateSha: string | null }} */
+    const shas = {
+      lastDeployedSha: null,
+      baseSha: null,
+      headSha: null,
+      mergeCandidateSha: null,
+    };
+    /** @type {string | null} */
+    let holdEventId = null;
+    /** @type {PreReleaseDecision | null} */
+    let preReleaseDecision = null;
+
+    for (const [rawKey, rawValue] of rows) {
+      const key = unwrapInlineMarkdown(stripCommentsAndBreaks(rawKey));
+      applyMetaShaRow(key, rawValue, shas);
+      if (key.includes('保留解除基準')) {
+        holdEventId ??= parseHoldEventId(rawValue);
+      } else if (key.includes('公開前判定')) {
+        preReleaseDecision ??= parsePreReleaseDecision(rawValue);
+      }
+    }
+
+    if (
+      shas.lastDeployedSha ||
+      shas.baseSha ||
+      shas.headSha ||
+      holdEventId ||
+      preReleaseDecision
+    ) {
+      result = {
+        lastDeployedSha: shas.lastDeployedSha,
+        baseSha: shas.baseSha,
+        headSha: shas.headSha,
+        holdEventId,
+        preReleaseDecision,
+      };
+    }
+  }
+  return result;
+}
+
+/**
+ * PR 本文の `公開前判定` が `公開可能` のまま、オーナーが単独コメントで
+ * 「公開保留」または「取消」を投稿していないか検出する。
  * @param {{
- *   pr: Pick<PullRequestMeta, 'number' | 'baseSha' | 'headSha' | 'mergeCandidateSha'>,
+ *   comments: readonly PullRequestComment[],
+ *   prBodyDecision: PreReleaseDecision | null,
+ *   releaseOwners?: readonly string[],
+ * }} input
+ * @returns {StandaloneOwnerHoldComment[]}
+ */
+export function findStandaloneOwnerHoldComments({
+  comments,
+  prBodyDecision,
+  releaseOwners = [],
+}) {
+  if (prBodyDecision !== '公開可能') return [];
+
+  const ownerSet = new Set(
+    releaseOwners.map((login) => login.trim().toLowerCase()).filter(Boolean),
+  );
+
+  /** @type {StandaloneOwnerHoldComment[]} */
+  const matches = [];
+  for (const comment of comments) {
+    const body = comment.body ?? '';
+    if (!body.trim()) continue;
+    const authorLogin = (comment.user?.login ?? '').trim();
+    if (
+      isBotSource({
+        authorLogin,
+        authorType: comment.user?.type,
+        body,
+      })
+    ) {
+      continue;
+    }
+
+    const assoc = comment.authorAssociation ?? comment.author_association;
+    const isOwner =
+      ownerSet.size > 0
+        ? ownerSet.has(authorLogin.toLowerCase())
+        : assoc === 'OWNER';
+    if (!isOwner) continue;
+
+    if (splitRecordBlocks(body).length > 0) continue;
+
+    const cleaned = stripFencedCodeAndComments(body);
+    if (!STANDALONE_HOLD_COMMENT_PATTERN.test(cleaned)) continue;
+
+    matches.push({ id: comment.id, authorLogin });
+  }
+  return matches;
+}
+
+/**
+ * マージ後の自動配信見込み（v3 PR 本文正本モデル）をプレビュー判定する。
+ * @param {{
+ *   pr: Pick<PullRequestMeta, 'baseSha' | 'headSha'> & { body?: string | null, user?: { login?: string | null, type?: string | null } },
  *   evaluation: RecordEvaluation,
- *   impact: ImpactAnalysis,
+ *   releaseContext: ReleaseContext,
+ *   closingMatches?: readonly string[],
+ * }} input
+ * @returns {AutoDeployReadiness}
+ */
+export function evaluateAutoDeployReadiness({
+  pr,
+  evaluation,
+  releaseContext,
+  closingMatches = [],
+}) {
+  /** @type {string[]} */
+  const reasons = [];
+
+  if (
+    pr.user &&
+    isBotSource({
+      authorLogin: pr.user.login,
+      authorType: pr.user.type,
+      body: '',
+    })
+  ) {
+    reasons.push('Bot 作成 PR のため自動配信対象外');
+  }
+
+  if (releaseContext.holdState === '公開保留中') {
+    reasons.push('固定管理 Issue により公開保留中');
+  } else if (releaseContext.holdState === '未取得') {
+    reasons.push('公開保留状態が未取得');
+  }
+
+  if (releaseContext.deployFetchError) {
+    reasons.push('本番配信履歴が未取得');
+  }
+
+  if (closingMatches.length > 0) {
+    reasons.push('PR 本文に公開保留管理 Issue への自動クローズキーワードあり');
+  }
+
+  const targetBase = pr.baseSha.trim().toLowerCase();
+  const targetHead = pr.headSha.trim().toLowerCase();
+  const prBodyRecords = evaluation.validRecords.filter(
+    (rec) => rec.sourceKind === 'pr-body' && rec.format === 'pr-template',
+  );
+  const matchingPrBodyRecord =
+    [...prBodyRecords]
+      .reverse()
+      .find((rec) =>
+        rec.coverageEntries.some(
+          (entry) =>
+            FULL_SHA_PATTERN.test(entry.baseSha) &&
+            FULL_SHA_PATTERN.test(entry.headSha) &&
+            entry.baseSha.toLowerCase() === targetBase &&
+            entry.headSha.toLowerCase() === targetHead,
+        ),
+      ) ?? null;
+
+  if (!matchingPrBodyRecord) {
+    if (prBodyRecords.length === 0) {
+      reasons.push(
+        evaluation.validRecords.length > 0
+          ? 'PR 本文の ### 差分検証メモに有効な記録がない（コメントのみでは自動配信対象外）'
+          : 'PR 本文の ### 差分検証メモに有効な記録がない',
+      );
+    } else {
+      reasons.push(
+        'PR 本文の base SHA または head SHA が最新の 40 桁 SHA と一致しない',
+      );
+    }
+  } else {
+    if (matchingPrBodyRecord.hasFailedResult) {
+      reasons.push('不合格の検証結果が含まれている');
+    }
+    if (!matchingPrBodyRecord.hasConcreteEvidence) {
+      reasons.push('合格の確認結果・証跡が記入されていない');
+    }
+    if (matchingPrBodyRecord.hasUnverifiedItems) {
+      reasons.push('未検証の公開前必須項目が残っている');
+    }
+
+    if (matchingPrBodyRecord.preReleaseDecision === '公開保留') {
+      reasons.push('PR 本文の公開前判定が「公開保留」');
+    } else if (matchingPrBodyRecord.preReleaseDecision !== '公開可能') {
+      reasons.push('PR 本文の公開前判定が未記入');
+    }
+
+    if (!releaseContext.deployFetchError) {
+      const liveDeployed = releaseContext.lastDeployedSha
+        ? releaseContext.lastDeployedSha.trim().toLowerCase()
+        : null;
+      const recordedDeployed = matchingPrBodyRecord.lastDeployedSha
+        ? matchingPrBodyRecord.lastDeployedSha.trim().toLowerCase()
+        : null;
+      if (liveDeployed) {
+        if (recordedDeployed !== liveDeployed) {
+          reasons.push(
+            'PR 本文の前回配信 SHA が最新の本番配信 SHA（40 桁）と一致しない',
+          );
+        }
+      } else if (recordedDeployed !== null) {
+        reasons.push('本番配信履歴がない状態で前回配信 SHA が指定されている');
+      }
+    }
+
+    if (
+      releaseContext.holdState === '公開可能' &&
+      releaseContext.holdEventId &&
+      matchingPrBodyRecord.holdEventId !== releaseContext.holdEventId
+    ) {
+      reasons.push('PR 本文の保留解除基準が最新の ClosedEvent.id と一致しない');
+    }
+  }
+
+  if (reasons.length === 0) {
+    return {
+      eligible: true,
+      reasons: [],
+      label: '自動配信対象（マージ後に本番配信ワークフローの対象になります）',
+    };
+  }
+
+  return {
+    eligible: false,
+    reasons,
+    label: `マージのみ（理由: ${reasons.join(' / ')}）`,
+  };
+}
+
+/**
+ * PR 本文へそのまま貼り付けられる `### 差分検証メモ` ひな形（最新 40 桁 SHA・保留解除基準を記入済み）を生成する。
+ * @param {{
+ *   pr: Pick<PullRequestMeta, 'baseSha' | 'headSha'>,
+ *   releaseContext: ReleaseContext,
  * }} input
  * @returns {string}
  */
-export function renderVerificationGuide({ pr, evaluation, impact }) {
+function renderPrTemplateSnippet({ pr, releaseContext }) {
+  const prevDeployCell = releaseContext.lastDeployedSha
+    ? `\`${releaseContext.lastDeployedSha}\``
+    : releaseContext.deployFetchError
+      ? '未取得'
+      : 'なし';
+
+  let holdRefCell = '未取得';
+  if (releaseContext.holdState === '公開保留中') {
+    holdRefCell = '公開保留中';
+  } else if (releaseContext.holdState === '公開可能') {
+    holdRefCell = releaseContext.holdEventId
+      ? `\`${releaseContext.holdEventId}\``
+      : 'なし';
+  }
+
+  return [
+    '<details>',
+    '<summary>PR 本文に貼り付けられる <code>### 差分検証メモ</code> ひな形（最新 40 桁 SHA・保留解除基準を記入済み）</summary>',
+    '',
+    '```markdown',
+    '### 差分検証メモ',
+    '',
+    '| 項目 | 内容 |',
+    '| --- | --- |',
+    `| 前回配信 SHA | ${prevDeployCell} |`,
+    `| 比較元 SHA（base） | \`${pr.baseSha}\` |`,
+    `| 対象 SHA（head） | \`${pr.headSha}\` |`,
+    `| 保留解除基準 | ${holdRefCell} |`,
+    '| 公開前判定 | <公開可能 / 公開保留> |',
+    '| 影響範囲と選定理由 | <変更箇所、影響する章・機能・経路と選定理由> |',
+    '| 確認結果・証跡リンク | <実施した確認結果と証跡要約または証跡リンク> |',
+    '| 未検証の必須項目と理由 | なし（公開時必須の観点 18・X-14 はデプロイ後に確認） |',
+    '```',
+    '',
+    '</details>',
+  ].join('\n');
+}
+
+/**
+ * @param {{
+ *   pr: Pick<PullRequestMeta, 'number' | 'baseSha' | 'headSha' | 'mergeCandidateSha'> & { body?: string | null, user?: { login?: string | null, type?: string | null } },
+ *   evaluation: RecordEvaluation,
+ *   impact: ImpactAnalysis,
+ *   comments?: readonly PullRequestComment[],
+ *   releaseContext?: ReleaseContext | null,
+ * }} input
+ * @returns {string}
+ */
+export function renderVerificationGuide({
+  pr,
+  evaluation,
+  impact,
+  comments = [],
+  releaseContext = null,
+}) {
   const markerPayload = JSON.stringify({
     version: 1,
     pr: pr.number,
@@ -1877,6 +2695,159 @@ export function renderVerificationGuide({ pr, evaluation, impact }) {
     `${marker}\n### PR 差分検証ガイド（${statusLabel}）`,
     statusRows.join('\n'),
   ];
+
+  if (releaseContext) {
+    const closingMatches = detectHoldIssueClosingKeywords(
+      pr.body,
+      releaseContext.holdIssueNumber,
+    );
+    if (closingMatches.length > 0 && releaseContext.holdIssueNumber) {
+      const matchedList = closingMatches.map((m) => `\`${m}\``).join('、');
+      blocks.push(
+        `> **警告**: PR 本文に公開保留管理 Issue \`#${releaseContext.holdIssueNumber}\` への自動クローズキーワード（${matchedList}）が含まれています。このままマージすると公開保留管理 Issue が意図せず close され公開保留が解除される恐れがあるため、自動クローズキーワードを削除してください。`,
+      );
+    }
+
+    const prBodyFields = extractPrBodyReleaseFields(pr.body);
+    const standaloneHoldComments = findStandaloneOwnerHoldComments({
+      comments,
+      prBodyDecision: prBodyFields.preReleaseDecision,
+      releaseOwners: releaseContext.releaseOwners,
+    });
+    if (standaloneHoldComments.length > 0) {
+      const refs = standaloneHoldComments
+        .map((item) =>
+          item.authorLogin
+            ? `コメント #${item.id}（${item.authorLogin}）`
+            : `コメント #${item.id}`,
+        )
+        .join('、');
+      const holdIssueRef = releaseContext.holdIssueNumber
+        ? `（#${releaseContext.holdIssueNumber}）`
+        : '';
+      blocks.push(
+        `> **注意（単独コメントでは自動配信は取り消されません）**: オーナーによる単独コメント（${refs}）に「公開保留」または「取消」が含まれていますが、PR 本文の \`### 差分検証メモ\` にある \`公開前判定\` は依然として \`公開可能\` のままです。単独コメントは自動配信の正式な取消になりません。マージ前にこの PR の自動配信を止めるには PR 本文の \`### 差分検証メモ\` の \`公開前判定\` を \`公開保留\` へ更新してください。全体の配信停止やマージ後の停止には固定の公開保留管理 Issue${holdIssueRef} を reopen してください。`,
+      );
+    }
+
+    const readiness = evaluateAutoDeployReadiness({
+      pr,
+      evaluation,
+      releaseContext,
+      closingMatches,
+    });
+
+    const holdIssueTag = releaseContext.holdIssueNumber
+      ? `（#${releaseContext.holdIssueNumber}）`
+      : '';
+    const holdStateText = releaseContext.holdFetchError
+      ? `${releaseContext.holdState}${holdIssueTag}（${releaseContext.holdFetchError}）`
+      : `${releaseContext.holdState}${holdIssueTag}`;
+
+    const lastDeployText = releaseContext.lastDeployedSha
+      ? releaseContext.lastDeployedAt
+        ? `\`${releaseContext.lastDeployedSha}\`（${releaseContext.lastDeployedAt}）`
+        : `\`${releaseContext.lastDeployedSha}\``
+      : releaseContext.deployFetchError
+        ? `未取得（${releaseContext.deployFetchError}）`
+        : 'なし（初回配信前または未登録）';
+
+    let holdEventText = '未取得';
+    if (releaseContext.holdState === '公開保留中') {
+      holdEventText = '公開保留中（解除後に確定）';
+    } else if (releaseContext.holdState === '公開可能') {
+      holdEventText = releaseContext.holdEventId
+        ? `\`${releaseContext.holdEventId}\``
+        : 'なし（履歴なし）';
+    }
+
+    const undeployedCommits = releaseContext.undeployedCommits ?? [];
+    const undeployedPrs = releaseContext.undeployedPullRequests ?? [];
+    let undeployedSummary = '基準なし（初回配信前または未取得）';
+    if (releaseContext.lastDeployedSha) {
+      if (
+        releaseContext.lastDeployedSha.toLowerCase() ===
+        pr.baseSha.toLowerCase()
+      ) {
+        undeployedSummary = 'なし（base SHA は前回配信 SHA と一致）';
+      } else if (
+        releaseContext.cumulativeDiffStatus === 'truncated' ||
+        releaseContext.cumulativeDiffStatus === 'error'
+      ) {
+        undeployedSummary = releaseContext.cumulativeDiffErrorMessage
+          ? `確認不能（要確認: ${releaseContext.cumulativeDiffErrorMessage}）`
+          : '確認不能（要確認）';
+      } else {
+        undeployedSummary = `${undeployedCommits.length} コミット / ${undeployedPrs.length} PR`;
+      }
+    }
+
+    const releaseRows = [
+      '| 項目 | 値 |',
+      '| --- | --- |',
+      `| 現在の公開状態 | ${escapeTableCell(holdStateText)} |`,
+      `| 前回配信 SHA（本番） | ${escapeTableCell(lastDeployText)} |`,
+      `| 最新の保留解除基準（ClosedEvent.id） | ${escapeTableCell(holdEventText)} |`,
+      `| 未配信の累積範囲（前回配信..base） | ${escapeTableCell(undeployedSummary)} |`,
+      `| マージ後の自動配信見込み | ${escapeTableCell(readiness.label)} |`,
+    ];
+
+    blocks.push(
+      '#### 公開ゲート・未配信累積差分の状態',
+      releaseRows.join('\n'),
+    );
+
+    if (
+      releaseContext.cumulativeDiffStatus === 'truncated' ||
+      releaseContext.cumulativeDiffStatus === 'error'
+    ) {
+      const detail = releaseContext.cumulativeDiffErrorMessage
+        ? `（${releaseContext.cumulativeDiffErrorMessage}）`
+        : '';
+      blocks.push(
+        `> **確認不能（要確認）**: 前回配信 SHA から \`base\` までの未配信累積差分を完全に取得できませんでした${detail}。手元で \`git diff --name-status -M ${releaseContext.lastDeployedSha}...${pr.baseSha}\` を確認してください。`,
+      );
+    }
+
+    if (undeployedPrs.length > 0 || undeployedCommits.length > 0) {
+      /** @type {string[]} */
+      const detailLines = [];
+      if (undeployedPrs.length > 0) {
+        const shownPrs = undeployedPrs.slice(0, 10);
+        detailLines.push(
+          `未配信 PR（${undeployedPrs.length} 件）:`,
+          ...shownPrs.map((item) => {
+            const author = item.authorLogin ? ` (${item.authorLogin})` : '';
+            return `- #${item.number} ${item.title}${author}`;
+          }),
+        );
+        if (undeployedPrs.length > shownPrs.length) {
+          detailLines.push(`- 他 ${undeployedPrs.length - shownPrs.length} 件`);
+        }
+      }
+      if (undeployedCommits.length > 0) {
+        const shownCommits = undeployedCommits.slice(0, 10);
+        detailLines.push(
+          `未配信コミット（${undeployedCommits.length} 件）:`,
+          ...shownCommits.map(
+            (commit) => `- \`${commit.sha.slice(0, 7)}\` ${commit.subject}`,
+          ),
+        );
+        if (undeployedCommits.length > shownCommits.length) {
+          detailLines.push(
+            `- 他 ${undeployedCommits.length - shownCommits.length} 件`,
+          );
+        }
+      }
+      blocks.push(detailLines.join('\n'));
+    }
+
+    if (impact.undeployedCumulativePaths.length > 0) {
+      blocks.push(
+        `> 補足: 未配信累積差分（前回配信 SHA から \`base\` まで）の変更ファイル ${impact.undeployedCumulativePaths.length} 件（${formatPathList(impact.undeployedCumulativePaths, 10)}）も下の確認候補と X-04 判定に含めています。`,
+      );
+    }
+  }
 
   if (impact.diffIndeterminate) {
     const detail = impact.diffErrorMessage
@@ -1921,6 +2892,10 @@ export function renderVerificationGuide({ pr, evaluation, impact }) {
     );
   }
 
+  if (releaseContext) {
+    blocks.push(renderPrTemplateSnippet({ pr, releaseContext }));
+  }
+
   let nextAction;
   if (evaluation.status === 'current') {
     nextAction = evaluation.hasUnverifiedItems
@@ -1952,11 +2927,12 @@ export function renderVerificationGuide({ pr, evaluation, impact }) {
 
 /**
  * @param {{
- *   pr: Pick<PullRequestMeta, 'number' | 'baseSha' | 'headSha' | 'mergeCandidateSha'>,
+ *   pr: Pick<PullRequestMeta, 'number' | 'baseSha' | 'headSha' | 'mergeCandidateSha'> & { body?: string | null, user?: { login?: string | null, type?: string | null } },
  *   livePr?: { baseSha: string, headSha: string } | null,
  *   comments: readonly PullRequestComment[],
  *   evaluation: RecordEvaluation,
  *   impact: ImpactAnalysis,
+ *   releaseContext?: ReleaseContext | null,
  *   botLogin?: string,
  * }} input
  * @returns {GuidePlan}
@@ -1967,6 +2943,7 @@ export function planVerificationGuide({
   comments,
   evaluation,
   impact,
+  releaseContext = null,
   botLogin = DEFAULT_BOT_LOGIN,
 }) {
   if (
@@ -1977,7 +2954,13 @@ export function planVerificationGuide({
     return { kind: 'noop', reason: 'stale-run' };
   }
 
-  const body = renderVerificationGuide({ pr, evaluation, impact });
+  const body = renderVerificationGuide({
+    pr,
+    evaluation,
+    impact,
+    comments,
+    releaseContext,
+  });
   const existingComments = findBotGuideComments(comments, botLogin);
   const target = existingComments[0];
 

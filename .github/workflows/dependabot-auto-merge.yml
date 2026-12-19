@@ -1,124 +1,54 @@
-name: Dependabot Skill Sync
+name: Dependabot Auto-Merge
 
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize]
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: '評価対象の Dependabot PR 番号'
+        required: true
+        type: string
+
+concurrency:
+  group: dependabot-auto-merge-pr-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: false
 
 permissions: {}
 
 jobs:
-  prepare-skill-sync:
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      has_diff: ${{ steps.prepare.outputs.has-diff }}
-
-    steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Checkout trusted base scripts
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: .base
-          sparse-checkout: |
-            scripts
-            .github/scripts
-          persist-credentials: false
-
-      - name: Checkout PR head (read-only)
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: .pr
-          persist-credentials: false
-
-      - name: Set up pnpm
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Set up Node.js
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          package-manager-cache: false
-
-      - name: Install dependencies without lifecycle scripts
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        run: pnpm --dir .pr install --frozen-lockfile --ignore-scripts
-
-      - name: Prepare skill sync bundle
-        id: prepare
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        env:
-          PR_DIR: .pr
-          SYNC_SCRIPT: .base/.github/scripts/sync-skills.sh
-          BUNDLE_OUT: skill-sync-bundle.json
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node .base/scripts/prepare-skill-sync.mjs
-
-      - name: Upload skill sync bundle
-        if: steps.prepare.outputs.has-diff == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: skill-sync-bundle
-          path: skill-sync-bundle.json
-          retention-days: 1
-          if-no-files-found: error
-
-  apply-skill-sync:
-    needs: prepare-skill-sync
-    if: needs.prepare-skill-sync.outputs.has_diff == 'true'
+  auto-merge:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.user.login == 'dependabot[bot]' &&
+       github.event.pull_request.user.type == 'Bot' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: read
+      pull-requests: write
+      issues: read
       checks: read
-
     steps:
-      - name: Checkout trusted base scripts
+      - name: Checkout trusted default branch scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.repository.default_branch }}
           path: .base
           sparse-checkout: scripts
           persist-credentials: false
 
-      - name: Download skill sync bundle
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: skill-sync-bundle
-          path: .bundle
-
-      - name: Checkout PR head without running PR code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: .pr
-          persist-credentials: false
-
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
-      - name: Validate and apply skill sync bundle
+      - name: Evaluate Dependabot auto-merge eligibility and enable auto-merge
         env:
-          BUNDLE_PATH: .bundle/skill-sync-bundle.json
-          PR_DIR: .pr
-          GITHUB_REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node .base/scripts/apply-skill-sync.mjs
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          DEPENDABOT_AUTO_MERGE_PAUSED: ${{ vars.DEPENDABOT_AUTO_MERGE_PAUSED }}
+        run: node .base/scripts/dependabot-auto-merge.mjs

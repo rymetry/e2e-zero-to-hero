@@ -34,8 +34,8 @@
 - CI が通ることを確認する
 - PR 作成前・レビュー・マージ前・公開後の確認手順と公開可否の基準は [docs/release-checklist.md](./docs/release-checklist.md)、公開ゲートと配信後リマインドの運用は [docs/release-gate-operations.md](./docs/release-gate-operations.md) を参照する
 - PR ごとの差分検証や証跡の記録には [docs/curriculum-verification-matrix.md](./docs/curriculum-verification-matrix.md) のテンプレートを使い、新規記録は完全 40 桁 SHA を記入する
-- PR 本文の `### 差分検証メモ` または PR コメントのどちらか一方で要件を満たしていれば二重投稿は不要。`gh pr create` など CLI から PR を作成するときは `.github/PULL_REQUEST_TEMPLATE.md` が自動展開されないため、本文に差分検証記録を含めるか PR 作成直後に PR コメントへ残す
-- 差分検証記録の案内（`pr-verification.yml`）と公開担当のマージ許可（`release-gate-command.yml`・`release-gate-reconcile.yml`）は別管理であり、記録の投稿だけでは公開許可にならない
+- PR 本文の `### 差分検証メモ` を公開判定・取消の正本とし、長大な証跡を PR コメントへ置く場合も本文からコメント ID（`#issuecomment-<id>`）で参照する（二重投稿は不要）。`gh pr create` など CLI から PR を作成するときは `.github/PULL_REQUEST_TEMPLATE.md` が自動展開されないため、本文に `### 差分検証メモ` を含めるか PR 作成直後に PR 本文へ追記する
+- 差分検証記録の案内（`pr-verification.yml`）、マージ連動の自動本番配信（`deploy-production.yml`）、承認付き例外操作（`deploy-production-manual.yml`）、保留状態通知（`release-hold-status.yml`）、および配信後確認リマインド（`post-deploy-reminder.yml`）は責務を分けて管理している
 
 ## Issue
 

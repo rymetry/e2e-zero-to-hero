@@ -11,6 +11,7 @@ import {
 import { resolve } from 'node:path';
 import {
   BUNDLE_VERSION,
+  parseTargetPackages,
   validateSkillSyncBundleContent,
 } from './lib/skill-sync-guard.mjs';
 
@@ -46,6 +47,7 @@ function main() {
   const prNumber = Number(process.env.PR_NUMBER);
   const headRef = process.env.HEAD_REF || '';
   const expectedHeadSha = process.env.EXPECTED_HEAD_SHA || '';
+  const targetPackages = parseTargetPackages(process.env.TARGET_PACKAGES);
   const outputPath = process.env.GITHUB_OUTPUT || '';
 
   if (!Number.isInteger(prNumber) || prNumber <= 0) {
@@ -136,6 +138,7 @@ function main() {
     prNumber,
     headRef,
     expectedHeadSha,
+    targetPackages,
     files,
     deletedPaths: [...deletedPaths].sort(),
   };
@@ -148,7 +151,7 @@ function main() {
   writeFileSync(bundleOut, `${JSON.stringify(bundle, null, 2)}\n`, 'utf8');
   writeOutput(outputPath, 'has-diff', 'true');
   console.log(
-    `スキル同期バンドルを作成しました: files=${validation.normalizedFiles.length} deletes=${validation.normalizedDeletes.length} totalBytes=${validation.totalBytes}`,
+    `スキル同期バンドルを作成しました: targetPackages=${validation.normalizedTargetPackages.join(',')} files=${validation.normalizedFiles.length} deletes=${validation.normalizedDeletes.length} totalBytes=${validation.totalBytes}`,
   );
 }
 

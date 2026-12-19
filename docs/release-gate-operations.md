@@ -1,192 +1,102 @@
-# 公開ゲート・差分検証・配信後確認の運用手順
+# 公開制御・本番配信・配信後確認の運用手順（案 C 改）
 
-この文書は、PR の差分検証記録の追従、公開保留中のマージ制御（Release Gate）、Dependabot スキル同期の権限分離、ローカル案内フック、および配信後の観点 18 リマインドの運用手順と設定復旧方法をまとめたものです。判定基準の正本は [公開前チェックリスト](./release-checklist.md)、記録様式の正本は [検証マトリクス](./curriculum-verification-matrix.md) に置きます。
+この文書は、PR 段階の公開判定とマージ連動の自動本番配信（案 C 改）、固定の保留管理 Issue による公開保留制御、Dependabot 自動マージおよび共通スキル同期、配信後確認（観点 18）の運用と復旧手順を定めます。公開可否の判定基準（23 観点）は [docs/release-checklist.md](./release-checklist.md)、記録様式は [docs/curriculum-verification-matrix.md](./curriculum-verification-matrix.md) を正本とします。
 
-## 責務と強制力の分離
+## 1. 全体構成と責務の分離
 
-各仕組みの責務と強制力を次の 3 層に分け、同じ判定ロジックを重複させません。
+単一ブランチ `main` 上で「マージ可否」と「本番配信可否」を独立して制御し、通常 PR は PR 上の公開判定とマージだけで追加承認なしに本番配信します。専用 GitHub App、秘密鍵、RSA 署名付き台帳、独自マージ許可コマンドは採用しません。
 
-| 仕組み | 対象ワークフロー・スクリプト | 責務 | 強制力 |
-| --- | --- | --- | --- |
-| ローカル hook | `.agents/hooks/pre-tool-use-pr-reminder.sh`（Claude Code・Codex 共通） | `gh pr create` 実行直前の記録忘れ防止（案内のみ） | なし |
-| GitHub Actions（差分検証案内） | `.github/workflows/pr-verification.yml` | 記録の不足・陳腐化・base 先行更新の検知と確認範囲の案内 | 案内 |
-| Release Gate | `.github/workflows/release-gate-command.yml`・`.github/workflows/release-gate-reconcile.yml` | 公開担当による明示的な許可・保留・取消と、専用 GitHub App による Commit Status `release-gate` の発行・失効 | 強制 |
-| 配信後確認リマインド | `.github/workflows/post-deploy-reminder.yml` | `main` 反映後の確定 SHA ごとに観点 18 の確認リマインドを 1 件ずつ残す | 案内 |
-
-手動の `pnpm cf:deploy`（`wrangler deploy`）は GitHub のブランチ保護および Release Gate の管理外です。本番環境への直接実行は障害復旧など公開担当が明示した例外に限り、通常反映は必ず `main` への PR 経由で行います。
-
-### 人間が判断することと機械が取得・照合すること
-
-- **人間（公開担当: 当面 `rymetry` 単独）が判断・入力すること**: 対象 PR 番号、判断理由、根拠の選択（PR 本文・PR コメント・独立保全 URL と再利用理由）、および先行反映時の引き継ぎ先と配信同意。
-- **機械が自動取得・照合すること**: 対象 PR の `base`・`head`・統合候補の完全 40 桁 SHA、台帳の現在世代（`generation`・`holdGeneration`）、証跡行の正規化ダイジェスト、確認トークン（`confirm_token`）、および要求 ID（`gha-run-<run_id>`）の重複検査。確認後に SHA・世代・証跡内容のいずれかが変わった場合は実行を拒否し、新しい候補に対する再確認を求めます。
-
-## 変更前スナップショットと 2026-12-19 実施済みの初期対応
-
-### リポジトリ変更前スナップショット（2026-12-19 取得）
-
-`rymetry/e2e-zero-to-hero` の設定変更前の基準値です。`main` HEAD は `c85a85e9841116d9dde0e36ec1e6f61965ae441e`、オープン中の PR・自動マージ予約・実行中ワークフローは 0 件でした。
-
-| 対象 | 変更前の値 |
-| --- | --- |
-| リポジトリ設定 | `default_branch: main`、`visibility: public`、`allow_auto_merge: true`、`allow_merge_commit: true`、`allow_squash_merge: true`、`allow_rebase_merge: true`、`delete_branch_on_merge: true`、`allow_update_branch: false` |
-| 共同作業者 | `rymetry`（`admin`、1 名のみ） |
-| `main` ブランチ保護 | `required_status_checks: { strict: false, contexts: ["check"], checks: [{ context: "check", app_id: 15368 }] }`、`required_approving_review_count: 0`、`enforce_admins: false`、`allow_force_pushes: false`、`allow_deletions: false` |
-| Repository Rulesets | なし（`[]`） |
-| Actions ワークフロー権限 | `default_workflow_permissions: read`、`can_approve_pull_request_reviews: true` |
-| Actions Variables / Environments | いずれも 0 件 |
-| 本番配信先（`c85a85e`） | Cloudflare Workers Builds（Check Run `Workers Builds: e2e-zero-to-hero`、`app_id: 85455`、`success`）。プレビューブランチビルドは無効 |
-
-### 旧 Dependabot Auto-Merge の一時停止記録（2026-12-19 実施済み）
-
-| 項目 | 変更前 | 変更後 |
+| 仕組み | ファイル | 責務 |
 | --- | --- | --- |
-| `Dependabot Auto-Merge`（ID `432335022`、`.github/workflows/dependabot-auto-merge.yml`） | `active` | `disabled_manually` |
-| `CI`（ID `432335021`、`.github/workflows/ci.yml`） | `active` | `active`（維持） |
-| `Dependabot Updates`（ID `432335076`） | `active` | `active`（維持） |
-| 実行中・待機中ワークフロー / オープン PR / 自動マージ予約 | 各 0 件 | 各 0 件 |
+| ローカル hook | `.agents/hooks/pre-tool-use-pr-reminder.sh` | Claude Code / Codex 共通で `gh pr create` 直前に記録忘れを軽量案内（ブロックなし） |
+| PR Verification | `.github/workflows/pr-verification.yml` | 差分検証メモの不足・旧 SHA・未配信累積差分・影響範囲・貼り付けスニペット・自動配信見込みを案内 |
+| CI | `.github/workflows/ci.yml` | `pnpm check`・`pnpm test`・`pnpm build`・`sync-skills.sh --check` の機械検証（API `context: "check"`, `app_id: 15368`, UI 表示 `CI / check`） |
+| 通常自動配信＋無人照合 | `.github/workflows/deploy-production.yml` | `push: [main]` と 30 分間隔の定期実行（ベストエフォート）で、公開条件を満たす通常 PR・Dependabot PR を 3 ジョブ分離で自動配信。あわせて読み取り専用の稼働 SHA 乖離・未確定検知を無人実行 |
+| 承認付き例外操作 | `.github/workflows/deploy-production-manual.yml` | `production-manual` Environment（Required Reviewer あり）で `catch-up` / `early-deploy` / `rollback` / `seed-baseline` / `reconcile` を実行 |
+| 保留状態通知 | `.github/workflows/release-hold-status.yml` | 固定の保留管理 Issue の Reopen / Close 時に停止確認状態（4 状態）や解除結果を即時コメント |
+| 配信後確認（観点 18） | `.github/workflows/post-deploy-reminder.yml` | 実配信（`production-release` の `SUCCESS`、かつ `baseline`・`notifyPostDeploy: false` 除外）1 回につき 1 件の観点 18 リマインドを単一追跡 Issue へ収束 |
+| Dependabot 自動マージ | `.github/workflows/dependabot-auto-merge.yml` | 公開保留中も通常 npm patch/minor（`0.x`・ルート開発用 `wrangler` 含む）と許可済み非 major Actions（案 2a）を自動承認・自動マージ |
+| 共通スキル同期 | `.github/workflows/dependabot-skill-sync.yml` | `@mizchi/mutator` と `e2e`（`LICENSE`・`NOTICE` 含む）の同梱スキルを権限分離して `.agents/skills/` へ同期 |
 
-停止中に `@mizchi/mutator` 更新 PR が作成された場合は、手元で `bash .github/scripts/sync-skills.sh` を実行してスキル写しを補います。
+## 2. 公開状態（固定の保留管理 Issue）と停止確認
 
-### GitHub プラン確認結果（2026-12-19 取得）
+公開状態の正本は、Repository Variable `RELEASE_HOLD_ISSUE_NUMBER` で指定する本リポジトリの固定 Issue（ラベル `release-hold`、タイトルに `Closes # で参照禁止` を明記）です。
 
-既存の private リポジトリへ読み取り専用の `GET /branches/main/protection` と `GET /rulesets` を確認したところ、いずれも `HTTP 403`（`Upgrade to GitHub Pro or make this repository public to enable this feature.`）でした。現在の GitHub Free プランでは private リポジトリのブランチ保護・Rulesets・Environment 制限を利用できないため、第 2 段階の検証先には事前の相談・承認のもとで方式を決めます。
+- **公開可能（`HOLD_RELEASED`）**: 対象が本リポジトリの通常 Issue であり、`state === 'CLOSED'`、`stateReason === 'COMPLETED'`、作成者が許可オーナー（`vars.RELEASE_OWNERS || github.repository_owner`）、かつ GraphQL `timelineItems(itemTypes: [CLOSED_EVENT], last: 1)` の最新 `ClosedEvent` について `actor ∈ 許可オーナー` かつ `closer === null`（PR/コミットの `Closes #` 自動クローズを拒否）のすべてを満たす場合のみ。
+- **フェイルクローズ**: 上記を 1 つでも欠く場合（`OPEN`・自動クローズ・非オーナー操作・API 取得失敗・変数未設定）は自動配信を停止します。`ClosedEvent.id` は同一性照合（`===`）のみに使い、時系列比較には使いません。
+- **停止確認の 4 状態**:
+  - `STOP_CONFIRMED`: 正しい管理 Issue が `OPEN` で、`deploy-production.yml` と `deploy-production-manual.yml` の両方に実行中 `deploy` ジョブが 0 件、かつ未確定の `production-release` Deployment が 0 件とライブ確認できた状態。
+  - `STOP_PENDING_IN_FLIGHT`: 管理 Issue は `OPEN` だが、未確定 Deployment または実行中 `deploy` ジョブが残存している状態（停止完了とは扱わない）。
+  - `STOP_INDETERMINATE`: 管理 Issue や一覧の取得不能・不正、または非オーナーによるクローズ等で確認不能な状態（配信は止めつつ停止完了とは扱わない）。
+  - `NOT_ON_HOLD`: 公開可能状態。
 
-## Release Gate の設計と操作
+## 3. PR 段階の公開判定・取消モデル・実マージ差分照合
 
-### 署名付き追記イベント台帳とワークフロー分離
+- **正本と取消**: マージ前の PR 単位の公開判定と取消は、削除不能な **PR 本文の単一セクション `### 差分検証メモ`** に集約します。長大な検証証跡を PR コメントへ置く場合も、PR 本文から `#issuecomment-<id>` で参照し、参照先が消えた場合は即座に配信を止めます（別の古い記録へ戻りません）。マージ後の停止と全体の緊急停止は保留管理 Issue の再オープンで行います。単独コメントの `公開保留` 投稿は正式な取消条件に含めず、PR Verification が正式な停止手順を注意喚起します。
+- **保留解除後の明示的な判定限定**: `### 差分検証メモ` に `保留解除基準`（最新 `ClosedEvent.id`、`pr-verification.yml` のスニペットからコピー）を記入します。GraphQL `UserContentEdit.diff`（各リビジョンの全文スナップショット）から `(公開前判定 === '公開可能', 保留解除基準 === liveHoldEventId, base SHA, head SHA, 前回配信 SHA)` が最終本文まで途切れず成立し始めた最初の時刻を算出し、`holdReleasedAt < decisionEstablishedAt < pr.mergedAt`（境界同時刻は拒否）を必須とします。証跡リンクの表示名や理由・本文の誤字訂正だけでは成立時刻を進めません。
+- **実マージ差分照合（Squash / Merge commit 両対応）**: `targetSha === pr.merge_commit_sha`、記録した `base SHA === pr.base.sha === git rev-parse "${targetSha}^1"`、記録した `head SHA === pr.head.sha`、検証対象ツリーとマージ結果ツリーの一致（`targetSha^{tree} === pr.head.sha^{tree}`）、前回配信 SHA からの累積差分をすべて照合します。`push` と 30 分間隔の定期実行（ベストエフォート）は同一の選定ロジックを使い、未処理の適格な通常 PR も補完します。
 
-1. **台帳の信頼性**: 公開判定の正本は、台帳 Issue（`release-gate` ラベル・1 行目 `<!-- release-gate:state -->`）へ追記する **RSA-SHA256 署名付きイベントコメント**（`<!-- release-gate:event {...,"sig":"..."} -->`）の決定論的リプレイです。台帳 Issue の本文は人間向け要約と **署名付きチェックポイント**（`<!-- release-gate:checkpoint {...,"sig":"..."} -->`）のみを保持し、本文の書き換え・チェックポイント破損・不正署名イベント・署名済みイベント削除による履歴欠落はいずれもフェイルクローズ（`failure`）にします。
-2. **保留・取消要求の消失防止**: 状態を変更する `.github/workflows/release-gate-command.yml`（`workflow_dispatch` 専用、実行単位の `concurrency: release-gate-cmd-${{ github.run_id }}`）と、現在状態を再計算する `.github/workflows/release-gate-reconcile.yml`（`pull_request_target`・`issue_comment`・`push`・`schedule`・`workflow_dispatch`）を別ワークフロー・別 `concurrency` へ分離しています。コメントや再照合が連続しても待機中の `hold-start` や `revoke-pr` は置き換えられず、追記コメントとして必ず残ります。
-3. **取消済み承認の復活防止**: すべての状態変更コマンドに `requestId`（Actions では `gha-run-${{ github.run_id }}`）を付与し、リプレイ済み `requestId` の再適用を拒否します。さらに `approve-release`・`approve-early-merge`・`hold-release` には操作確認時の `expectedGeneration` と `confirm_token` を必須とし、古い承認ワークフローの Re-run では承認が復活しません。
-4. **証跡の有効性検証**: PR 本文またはコメントの証跡は、承認時に検証結果・証跡台帳の正規化行ダイジェスト（`snapshotDigest`）を保存します。後から `合格` を `不合格` または `未検証` へ書き換えたり、結果行を削除したり、失効マーカーを付けた場合は、証跡 ID 文字列が残っていても失効します。一方、無関係なコメントの削除や、証跡テーブル外への無関係な追記では失効しません。独立保全された有効な証跡（`url:<https://...>`）は再利用理由（`reuse_reason`）と任意期限（`expiresAt`）付きで再利用できます。
-5. **専用 GitHub App 必須・`GITHUB_TOKEN` へのフォールバック禁止**: 両ワークフローは `environment: release-gate`（既定ブランチ限定）で動作し、`actions/create-github-app-token` で専用 GitHub App のトークンを無条件に発行します。App 未設定・秘密鍵不備・トークン発行失敗時はエラーで停止し、`GITHUB_TOKEN` へ切り替えて許可しません。
+## 4. 配信環境分離・排他・切り戻し・一意復旧
 
-### 操作手順（`release-gate-command.yml`）
+- **Environment と配信記録の分離**: 秘密情報を保持する `production`（通常自動配信・承認者なし・`main` 限定）と `production-manual`（例外操作・Required Reviewer `rymetry`・`prevent_self_review: false`・`main` 限定）はともに `deployment: false` とし、明示的な配信記録は別環境名 `production-release`（`payload.schema === "deploy-record-v2"`）へ記録します。
+- **Worker 単位の共有排他**: `deploy-production.yml` と `deploy-production-manual.yml` の `deploy` ジョブは同一の `concurrency: { group: production-deploy, queue: max, cancel-in-progress: false }` を共有します。実行順に依存せず `isAncestor(targetSha, liveLastDeployedSha)` で古い候補を `ALREADY_SUPERSEDED` として除外します。
+- **稼働版順序と一意復旧**: 稼働版（`lastDeployedSha`）の順序は Cloudflare の実配信時刻（`cfDeployedAt`）のみを使い、GitHub 登録時刻で代用しません。配信は 2 段階（Phase 1: `queued` `v1 phase=pre-fence` → Dekker フェンス → Phase 2: `in_progress` `v1 phase=cf-dispatch-started` → 隔離済み `.github/wrangler/` の `wrangler deploy`）で記録します。
+  - **配信開始前の中断（`phase=pre-fence` のみ）**: 実行元 run が `completed` かつ `phase=cf-dispatch-started` 未到達かつ Cloudflare API 一致 0 件を証明できた場合のみ、`deploy-production-manual.yml` の `reconcile` が未配信として監査記録を残し解消します。
+  - **配信開始後の中断（`phase=cf-dispatch-started` 到達後）**: Cloudflare REST API で要求 ID の完全一致（重複キー・前方一致不可）・対象版と 100% 配信割合一致・要求時刻（`claimedAt`）以降・1 件のみ一致を満たす場合だけ再配信せず実配信時刻で記録と観点 18 の不足分を補完します。`build-info.json` と時刻だけで任意の Deployment を選ばず、一致 0 件や複数一致・API エラー時は停止を維持して Cloudflare 手動確認手順を表示します。
+- **切り戻し（`rollback`）**: 事前に保留管理 Issue を Reopen し、`deploy-production-manual.yml` の `rollback` を実行します。共有排他取得後に同じ run の別ジョブを除外せず自分の `(runId, jobId)` だけを除外して `STOP_CONFIRMED` を再確認し、`wrangler rollback <version_id>` で既知版へ復帰します。切り戻し後の旧候補は「保留解除境界」と「切り戻し境界（`lastRollback.rollbackFromSha` / `cfDeployedAt`）」の両方で再配信を遮断します。切り戻し先の `build-info.json` と今回の切り戻し要求 ID（`rb-...`）は別々に追跡します。
 
-| 操作（`command`） | 人間が入力する項目 | 機械側の処理 |
-| --- | --- | --- |
-| `init` | `reason`・`handoff_ref` | 署名付き初期台帳を `globalHold: true` で作成 |
-| `prepare-approval` | `pr_number`・`evidence_source`（既定 `latest-record`）・必要時 `evidence_ids` / `reuse_reason` | 最新の `base`・`head`・統合候補 40 桁 SHA、現在世代、証跡要約、および確認トークン `confirm_token` を自動取得して表示 |
-| `approve-release` | `pr_number`・`reason`・`evidence_source`・`confirm_token` | ライブ PR・世代・証跡が `confirm_token` と一致した場合のみ通常許可を記録し、専用 App で `release-gate = success` を配信 |
-| `approve-early-merge` | 上記に加え `handoff_ref`・`acknowledges_deployment=true` | 公開保留を維持したまま指定 1 PR のみ許可を配信。他 PR は `failure` を維持 |
-| `hold-start` | `reason`・`handoff_ref` | 全体の公開保留を開始し、全有効承認を失効。全 open PR へ `failure` を配信して要求時刻・拒否確認時刻・既受理マージの有無を記録 |
-| `hold-release` | `reason`・`confirm_token` | 全体の公開保留を解除。失効済みの旧承認は復活しない |
-| `revoke-pr` | `pr_number`・`reason` | 対象 PR の許可を取消し、`failure` 配信後に要求時刻・拒否確認時刻・既受理マージの有無を記録 |
+## 5. Dependabot 自動マージ・スキル同期・緊急停止
 
-### 専用 GitHub App の作成と秘密鍵登録手順（チャットへ秘密鍵を貼らない運用）
+- **自動マージ対象**: 公開保留中・公開可能時とも、通常 npm patch/minor（`0.x` minor・ルート開発用 `wrangler` 含む、cooldown なし）と許可済み非 major Actions（案 2a: 7 日 cooldown・許可 Action・40 桁 SHA 固定・GitHub Tags API 実コミット照合・バージョン更新のみの差分）を自動承認・自動マージします。`pnpm-lock.yaml` は標準 `YAML.safe_load` で直接解決版と peer 依存を区別します（PR #39 回帰対策）。
+- **手動確認対象**: `major`、`e2e`、`@e2e-dev/*`、`@mizchi/mutator`、隔離した配信用 `.github/wrangler/`（7 日 cooldown）、およびこれらを 1 件でも含むグループ更新。`e2e` と `@mizchi/mutator` は同期差分がない場合も手動確認を維持します。
+- **共通スキル同期**: 単一マニフェスト（`scripts/lib/skill-sync-manifest.json`）で `@mizchi/mutator` と `e2e` を `.agents/skills/` へ同期し、`.claude/skills/` は相対シンボリックリンクで管理します。ローカルでも `bash .github/scripts/sync-skills.sh` / `--check` を利用できます。
+- **独立緊急停止**: Repository Variable `DEPENDABOT_AUTO_MERGE_PAUSED=true` で Dependabot 自動マージのみを停止できます（通常 CI とスキル同期は継続）。停止時は既存の自動マージ予約も `gh pr merge --disable-auto` で解除し、状態を `gh api` で読み戻して確認します。
+- **60 日無更新時の注意**: 公開リポジトリでは 60 日間コミットがないと GitHub が `schedule` ワークフロー（`deploy-production.yml`・`post-deploy-reminder.yml`）を自動停止します。長期無更新後は Actions 画面または `gh workflow enable` で再有効化してください。
 
-1. GitHub の **Settings > Developer settings > GitHub Apps > New GitHub App** を開きます。
-2. 名前（例: `e2e-zero-to-hero-release-gate`）と任意の Homepage URL を入力し、Webhook は **Active のチェックを外します**。
-3. **Repository permissions** で **Commit statuses** のみ **Read and write** に設定します（他の権限はすべて **No access** のまま）。
-4. **Where can this GitHub App be installed?** は **Only on this account** を選び、App を作成します。
-5. 作成後の画面で **App ID** を控え、**Private keys > Generate a private key** で `.pem` ファイルをローカルへダウンロードします（チャットには貼り付けません）。
-6. **Install App** から対象リポジトリ（第 2 段階では検証先リポジトリのみ。本番リポジトリへの導入は別途承認後）へ限定インストールします。
-7. 対象リポジトリの **Settings > Environments** で `release-gate` Environment を作成し、**Deployment branches and tags** を **Selected branches: `main`**（既定ブランチのみ）に制限します。
-8. ローカル端末から以下を実行し、秘密鍵ファイルを直接 GitHub Environment Secret へ登録したうえで、不要になったローカル `.pem` を安全に削除します。
+## 6. 本番移行手順（別途承認後に実施）
 
-```bash
-# <TARGET_REPO> は検証先または本番リポジトリ（例: owner/repo）
-# <APP_ID> は手順 5 の App ID、<KEY_PATH> はダウンロードした .pem のパス
-gh variable set RELEASE_GATE_APP_ID --repo "<TARGET_REPO>" --body "<APP_ID>"
-gh variable set RELEASE_GATE_OWNERS --repo "<TARGET_REPO>" --body "rymetry"
-gh secret set RELEASE_GATE_APP_PRIVATE_KEY --repo "<TARGET_REPO>" --env release-gate < "<KEY_PATH>"
-rm -P "<KEY_PATH>"
-```
+`#77` 自身が旧 Workers Builds 経路で誤配信される事故を防ぎ、基準登録前に保護設定を確定するため、以下の順序を厳守します。
 
-## 初回導入手順（デッドロック・保護の空白を防ぐ順序）
+1. 実リポジトリの旧 `Dependabot Auto-Merge`（`432335022`）停止状態を維持する。
+2. **旧配信経路の停止と稼働版確定**: Cloudflare Workers Builds の `main` 自動本番デプロイを停止し、進行中の処理が 0 件であることと、現在の実稼働 SHA・Cloudflare Version ID・Deployment ID・実配信時刻（`created_on`）を確認・記録する。
+3. **マージ前のフェイルクローズ準備**: オーナーが固定の保留管理 Issue を **Open（公開保留中）** で作成し、Repository Variable `RELEASE_HOLD_ISSUE_NUMBER` と `SITE_URL` を設定する。`production`（`main` 限定・承認者なし）と `production-manual`（`main` 限定・Required Reviewer `rymetry`・`prevent_self_review: false`）Environment を作成し、この Worker 専用に権限を絞った `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を登録する。
+4. **PR の `main` マージ**: 旧経路停止済み・新経路は「管理 Issue Open」かつ「`lastDeployedSha === null`」の二重フェイルクローズ状態でマージし、本番稼働版が変わらないことを確認する。
+5. **ブランチ保護・マージ設定の適用と読み戻し（基準登録より先に実施）**:
+   - 現行設定を退避する:
+     ```bash
+     gh api repos/rymetry/e2e-zero-to-hero/branches/main/protection > /tmp/main-protection-backup.json
+     ```
+   - Rebase merge を無効化し、`strict: true`・`enforce_admins: true`・必須チェック API `context: "check"`（`app_id: 15368`, UI 表示 `CI / check`）のみを適用する:
+     ```bash
+     gh repo edit rymetry/e2e-zero-to-hero --enable-rebase-merge=false
+     gh api -X PUT repos/rymetry/e2e-zero-to-hero/branches/main/protection --input - <<'JSON'
+     {
+       "required_status_checks": {
+         "strict": true,
+         "checks": [{ "context": "check", "app_id": 15368 }]
+       },
+       "enforce_admins": true,
+       "required_pull_request_reviews": {
+         "required_approving_review_count": 0
+       },
+       "restrictions": null,
+       "allow_force_pushes": false,
+       "allow_deletions": false
+     }
+     JSON
+     ```
+   - 適用後に読み戻して一致を確認する:
+     ```bash
+     gh api repos/rymetry/e2e-zero-to-hero/branches/main/protection --jq '{required_status_checks, enforce_admins: .enforce_admins.enabled, allow_force_pushes: .allow_force_pushes.enabled, allow_deletions: .allow_deletions.enabled}'
+     ```
+6. **基準登録（`seed-baseline`）**: `deploy-production-manual.yml` の `seed-baseline`（`production-manual` 承認付き）で手順 2 の稼働 SHA・Version ID・Deployment ID・Cloudflare 実配信時刻を `production-release` へ登録する（`notifyPostDeploy: false` のため観点 18 通知は出ない）。
+7. **Cloudflare 実環境確認（本番通常運用前）**: 実 Cloudflare Worker に対する `wrangler deploy --tag --message` と `wrangler rollback --message` の注釈保持、切り戻し、および部分失敗復旧の動作を確認する。
+8. **分離確認と Dependabot 自動マージ再有効化**: 公開保留（Issue Open）のままテスト変更または依存更新をマージし、本番稼働版が不変かつ通知ゼロであることを確認してから新 `dependabot-auto-merge.yml` を有効化する。
 
-1. 旧 `Dependabot Auto-Merge` ワークフローの停止状態と、自動マージ予約 0 件を維持します（2026-12-19 実施済み）。
-2. 専用 GitHub App を対象リポジトリへ限定インストールし、`release-gate` Environment（`main` 限定）・`RELEASE_GATE_APP_ID`・`RELEASE_GATE_APP_PRIVATE_KEY`・`RELEASE_GATE_OWNERS` を設定します。
-3. `release-gate-command.yml`・`release-gate-reconcile.yml`・`pr-verification.yml`・`post-deploy-reminder.yml` を `main` へ反映し、`release-gate-command.yml` の `init` を実行して初期公開保留の署名付き台帳を作成します。
-4. 確認用 PR で `release-gate-reconcile.yml` を実行し、専用 GitHub App ID から Commit Status `release-gate` が発行されることを確認します（GitHub 側へチェック名と発行元 App ID を認識させるため）。
-5. 最後に `main` のブランチ保護（`strict: true`・`enforce_admins: true`・必須チェック `check` (`app_id: 15368`) と `release-gate` (`app_id: <RELEASE_GATE_APP_ID>`)）を適用し、直後に読み戻します。
-6. `POST_DEPLOY_START_SHA` に導入時の `main` HEAD SHA を登録します。
+## 7. ブランチ保護の緊急復旧手順
 
-### 本番 `main` ブランチ保護の適用コマンド（第 6 段階・別途承認後）
+管理者の常時除外は設けません。障害対応等でやむを得ず `main` ブランチ保護を一時変更する場合は、必ず以下を実施します。
 
-```bash
-# <RELEASE_GATE_APP_ID> は検証済みの専用 GitHub App ID に置き換える。
-gh api -X PUT repos/rymetry/e2e-zero-to-hero/branches/main/protection --input - <<'JSON'
-{
-  "required_pull_request_reviews": {
-    "required_approving_review_count": 0
-  },
-  "enforce_admins": true,
-  "restrictions": null,
-  "required_status_checks": {
-    "strict": true,
-    "checks": [
-      { "context": "check", "app_id": 15368 },
-      { "context": "release-gate", "app_id": <RELEASE_GATE_APP_ID> }
-    ]
-  },
-  "allow_force_pushes": false,
-  "allow_deletions": false
-}
-JSON
-
-gh api repos/rymetry/e2e-zero-to-hero/branches/main/protection
-```
-
-### 緊急復旧手順（`enforce_admins: true` 運用時）
-
-管理者の常時除外は設けません。GitHub Actions 障害や専用 App 失効で通常マージが詰まった場合は、必ず次の順で作業します。
-
-1. **現在設定の退避**: 変更前の保護設定をローカルへ保存します。
-   ```bash
-   gh api repos/rymetry/e2e-zero-to-hero/branches/main/protection > /tmp/main-protection-backup-$(date +%Y%m%dT%H%M%S).json
-   ```
-2. **変更理由の記録**: 関連 Issue（または障害対応追跡表）へ、緊急変更の理由・対象 SHA・実施者・復旧予定を記録します。
-3. **一時的な緩和と復旧作業**: 必要な最小範囲だけ一時変更し、復旧コミット反映と稼働 SHA 確認を行います。
-4. **元の保護設定への復元と読み戻し**: 復旧完了後ただちに `strict: true`・`enforce_admins: true`・両必須チェック（`check` と `release-gate`）へ復元し、`gh api repos/rymetry/e2e-zero-to-hero/branches/main/protection` の読み戻し結果を記録します。
-
-変更前（2026-12-19 時点）の保護設定へ戻す場合も同じ退避・理由記録・読み戻し手順に従い、次の値へ戻します。
-
-```bash
-gh api -X PUT repos/rymetry/e2e-zero-to-hero/branches/main/protection --input - <<'JSON'
-{
-  "required_pull_request_reviews": {
-    "required_approving_review_count": 0
-  },
-  "enforce_admins": false,
-  "restrictions": null,
-  "required_status_checks": {
-    "strict": false,
-    "checks": [
-      { "context": "check", "app_id": 15368 }
-    ]
-  },
-  "allow_force_pushes": false,
-  "allow_deletions": false
-}
-JSON
-
-gh api repos/rymetry/e2e-zero-to-hero/branches/main/protection
-```
-
-## Dependabot スキル同期の切り替え手順と自動マージ停止方針
-
-### 同一ファイル名での切り替え手順（旧停止状態 -> 新スキル同期）
-
-`.github/workflows/dependabot-auto-merge.yml` は現在 `disabled_manually` で停止しています。新しい権限分離スキル同期を `main` へ反映して再有効化するときは、次の順で確認します。
-
-1. `main` 上の `.github/workflows/dependabot-auto-merge.yml` に旧 `gh pr review --approve` と `gh pr merge --auto` が残っていないことを確認します。
-2. オープン PR の自動マージ予約が 0 件であること、旧ワークフローの実行中・待機中ジョブが 0 件であることを確認します。
-3. ワークフローを再有効化し、状態を読み戻します。
-   ```bash
-   gh api -X PUT repos/rymetry/e2e-zero-to-hero/actions/workflows/432335022/enable
-   gh api repos/rymetry/e2e-zero-to-hero/actions/workflows/432335022 --jq '{id, name, path, state}'
-   ```
-4. `@mizchi/mutator` 更新 PR で `prepare-skill-sync`（読み取り専用）-> `apply-skill-sync`（書き込み・データ検証のみ）が新 `head` SHA を作成したことを確認します。
-5. 新 `head` SHA に対する `CI / check` の結果を確認します。旧 `head` の成功は流用しません。`action_required` の場合は新 `head` の差分を確認して **Approve and run**、未起動（`missing`）の場合は PR の Close / Reopen 等で新 `head` に対する `check` を起動して成功を確認します。
-
-### 自動承認・自動マージの停止理由と再開条件
-
-- **停止理由**: 公開保留中に依存更新が公開前判定を経ず本番配信されるリスクを断つため、自動承認・自動マージは停止を維持します（Dependabot の PR 作成、通常 CI、権限分離されたスキル同期は維持します）。
-- **再開条件**: (1) 初回全件検証と公開阻害事項の解消により全体の公開保留（`globalHold.active`）が解除されていること、(2) 本番 `main` ブランチ保護で `strict: true`・`enforce_admins: true`・専用 App の `release-gate` が有効化されていること、(3) 保留開始・個別取消と自動マージ予約の競合を防げることを検証先で実証し、公開担当が再開を承認したこと。
-
-## ローカル hook の採用方針
-
-- **採用内容**: `.agents/hooks/pre-tool-use-pr-reminder.sh` を Claude Code（`.claude/settings.json`）と Codex（`.codex/hooks.json`）の `PreToolUse`（`timeout: 5`）で共通使用します。
-- **役割と制限**: `gh pr create` 実行直前に「`PR 本文または作成後のコメントに、差分検証記録を含めてください。記録済みの場合は追加投稿不要です。`」を案内するだけに限定します。`gh pr create --help` / `-h` / `gh help pr create` や無関係なコマンドでは発火しません。テスト・型検査・GitHub API 呼び出し・記録内容検証は行わず、入力不備や `jq` 不在でも常に終了コード `0` で PR 作成を妨げません。
-- **実測負荷（スクリプト単体計測）**: 通常コマンド（`pnpm test`）は `p50=2.7ms`（最大 `4.1ms`）、`gh pr create` は `p50=20.0ms`（最大 `24.3ms`）。
+1. 変更前に現行保護設定を退避し、変更理由・対象時刻・復旧予定を Issue 等へ記録する（`gh api repos/rymetry/e2e-zero-to-hero/branches/main/protection > /tmp/main-protection-backup.json`）。
+2. 最小限の変更のみを実施する。
+3. 対応完了後、ただちに手順 6-5 の `PUT .../branches/main/protection` で元の設定（`strict: true`, `enforce_admins: true`, `checks: [{ "context": "check", "app_id": 15368 }]`）へ復元し、`gh api` による読み戻し結果を確認・記録する。

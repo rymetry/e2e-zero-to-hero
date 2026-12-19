@@ -5,7 +5,7 @@
 ## コマンド
 
 - Dev: `pnpm dev`（`astro dev`）
-- Build: `pnpm build`（`astro build && pagefind --site dist && node scripts/check-dist-links.mjs`）
+- Build: `pnpm build`（`astro build && pagefind --site dist && node scripts/write-build-info.mjs && node scripts/check-dist-links.mjs`）
 - Preview (Workers ローカル): `pnpm preview`（`wrangler dev`）
 - Deploy (手動): `pnpm cf:deploy`（`wrangler deploy`）
 - Check (型・Astro・解答例・Biome): `pnpm check`（`astro check && tsc -p tsconfig.solutions.json && biome check .`）
@@ -47,7 +47,7 @@
 ### このサイト固有のルール
 
 - 構成の正本は [docs/architecture/overview.md](docs/architecture/overview.md)。最初の土台を作る前、新しい種類の I/O(DB・外部 API・LLM など)を足す前、構造を変える前に読む。overview.md の層と入口に反しないと実装できないときは、勝手に変えずに相談する。
-- 公開前・カリキュラムの大幅改定時・日常 PR の差分検証は、[docs/release-checklist.md](docs/release-checklist.md) を正本として確認し、記録様式は [docs/curriculum-verification-matrix.md](docs/curriculum-verification-matrix.md)、公開ゲート・配信後リマインド・ブランチ保護の運用と復旧手順は [docs/release-gate-operations.md](docs/release-gate-operations.md) を使う。
+- 公開前・カリキュラムの大幅改定時・日常 PR の差分検証は、[docs/release-checklist.md](docs/release-checklist.md) を正本として確認し、記録様式は [docs/curriculum-verification-matrix.md](docs/curriculum-verification-matrix.md)、公開制御・本番配信・配信後リマインド・ブランチ保護の運用と復旧手順は [docs/release-gate-operations.md](docs/release-gate-operations.md) を使う。
 - サイトの動作は `verify-e2e-zero-to-hero` スキルで確かめる。このスキルはローカルビルド限定の検証であり、公開環境の確認である [docs/release-checklist.md](docs/release-checklist.md) 第 12 節・観点 18 とは別に扱う。スキルの手順が古くなっていたら、あわせて直す。
 - サイトの変更でアクセシビリティを損なわない。
 - サイトに掲載する文章（章の本文・解説ページ・UI の説明文）は、読者の隣で落ち着いて教えるような、自然で読みやすい「です・ます」調を基本とする。事実や理由を簡潔に伝え、命令口調や過度な敬語を避ける。

@@ -1,1530 +1,1246 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyPostDeployObservation,
-  extractReleaseGateContext,
-  extractWorkersBuildStatus,
-  findUnmatchedIssueCandidates,
+  collectActualDeploymentTargets,
+  collectAlreadyNotifiedKeys,
+  DEPLOY_RECORD_ENVIRONMENT,
+  DEPLOY_RECORD_SCHEMA,
+  findTrackingIssueCandidates,
   formatReminderMarker,
-  type GitHubComment,
-  type GitHubIssue,
-  type LandedTarget,
   POST_DEPLOY_BOT_LOGIN,
   POST_DEPLOY_LABEL,
-  type PullRequestSummary,
+  parseDeployRecordPayload,
+  parseDeployStatusDescription,
   parseReminderMarker,
   planPostDeployReminders,
-  type ReminderAction,
   renderReminderComment,
-  renderUnmatchedIssueBody,
-  resolveLandedTargets,
-  type TargetMetadata,
-  UNMATCHED_ISSUE_MARKER,
-  UNMATCHED_ISSUE_TITLE,
-  WORKERS_BUILDS_CHECK_NAME,
+  renderTrackingIssueBody,
+  TRACKING_ISSUE_MARKER,
+  TRACKING_ISSUE_TITLE,
 } from './post-deploy-reminder.mjs';
 
-const BOT = { login: POST_DEPLOY_BOT_LOGIN };
-const MAINTAINER = { login: 'maintainer' };
-const OUTSIDER = { login: 'outsider' };
+const SHA_A = 'a'.repeat(40);
+const SHA_B = 'b'.repeat(40);
+const SHA_C = 'c'.repeat(40);
 
-const SHA_39 = '3939393939393939393939393939393939393939';
-const SHA_72 = '32961bd000000000000000000000000000000072';
-const SHA_76 = 'c85a85e000000000000000000000000000000076';
-const SHA_99_C1 = '9900000000000000000000000000000000000001';
-const SHA_99_C2 = '9900000000000000000000000000000000000002';
-const SHA_99_C3 = '9900000000000000000000000000000000000003';
-const SHA_DIRECT = 'dddddddddddddddddddddddddddddddddddddddd';
-const SHA_LOOKUP_FAIL = 'ffffffffffffffffffffffffffffffffffffffff';
-const SHA_PREV = '1111111111111111111111111111111111111111';
-const SHA_NEXT = '2222222222222222222222222222222222222222';
-const SHA_CANDIDATE = 'cccccccccccccccccccccccccccccccccccccccc';
-
-type FakeIssue = GitHubIssue & { comments: GitHubComment[] };
-type FakeRepoState = {
-  prComments: Record<number, GitHubComment[]>;
-  fallbackIssues: FakeIssue[];
-};
-
-function prSummary(
-  overrides: Partial<PullRequestSummary> & { number: number },
-): PullRequestSummary {
+function makePayload(overrides: Record<string, unknown> = {}) {
   return {
-    title: `PR #${overrides.number}`,
-    mergedAt: '2026-12-18T10:00:00Z',
-    mergeCommitSha: SHA_72,
-    baseRef: 'main',
-    state: 'closed',
+    schema: DEPLOY_RECORD_SCHEMA,
+    deployEventId: 'deploy-run-1',
+    deployMode: 'forward',
+    baseDeployedSha: null,
+    preReleaseDecision: '公開可能',
+    notifyPostDeploy: true,
     ...overrides,
   };
 }
 
-function fromBot(body: string): GitHubComment {
-  return { body, user: BOT };
-}
-
-function fromHuman(body: string, user = MAINTAINER): GitHubComment {
-  return { body, user };
-}
-
-function planWithState(
-  state: FakeRepoState,
-  targets: LandedTarget[],
-  metadataBySha: Record<string, TargetMetadata> = {},
-) {
-  const candidates = findUnmatchedIssueCandidates(state.fallbackIssues);
-  return planPostDeployReminders({
-    targets,
-    commentsByPr: state.prComments,
-    fallbackIssueCandidates: candidates,
-    fallbackIssueComments:
-      candidates.length === 1 ? candidates[0].comments : [],
-    metadataBySha,
+describe('parseDeployRecordPayload & parseDeployStatusDescription', () => {
+  it('exports stable contract constants for workflows and tracking issues', () => {
+    expect(DEPLOY_RECORD_ENVIRONMENT).toBe('production-release');
+    expect(DEPLOY_RECORD_SCHEMA).toBe('deploy-record-v2');
+    expect(POST_DEPLOY_BOT_LOGIN).toBe('github-actions[bot]');
+    expect(POST_DEPLOY_LABEL).toBe('post-deploy-check');
+    expect(TRACKING_ISSUE_MARKER).toBe(
+      '<!-- post-deploy-check:deployments -->',
+    );
+    expect(TRACKING_ISSUE_TITLE).toBe(
+      '配信後確認（観点 18）: 本番配信版の追跡',
+    );
   });
-}
 
-function apply(
-  state: FakeRepoState,
-  actions: ReminderAction[],
-  failOnTargetShas: readonly string[] = [],
-): { state: FakeRepoState; failedShas: string[] } {
-  const failSet = new Set(failOnTargetShas);
-  const nextPrComments: Record<number, GitHubComment[]> = {};
-  for (const [prNum, comments] of Object.entries(state.prComments)) {
-    nextPrComments[Number(prNum)] = [...comments];
-  }
-  const nextFallbackIssues: FakeIssue[] = state.fallbackIssues.map((issue) => ({
-    ...issue,
-    comments: [...issue.comments],
-  }));
-  const failedShas: string[] = [];
-
-  for (const action of actions) {
-    if (action.kind === 'fail') {
-      throw new Error(action.message);
-    }
-    if (action.kind === 'comment-pr') {
-      if (failSet.has(action.targetSha)) {
-        failedShas.push(action.targetSha);
-        continue;
-      }
-      nextPrComments[action.prNumber] ??= [];
-      nextPrComments[action.prNumber].push(fromBot(action.body));
-      continue;
-    }
-    if (action.kind === 'comment-fallback-issue') {
-      if (failSet.has(action.targetSha)) {
-        failedShas.push(action.targetSha);
-        continue;
-      }
-      const targetIssue = nextFallbackIssues.find(
-        (issue) => issue.number === action.issueNumber,
-      );
-      if (!targetIssue) throw new Error(`no issue #${action.issueNumber}`);
-      targetIssue.comments.push(fromBot(action.body));
-      continue;
-    }
-    const nextNumber =
-      Math.max(100, ...nextFallbackIssues.map((issue) => issue.number)) + 1;
-    const created: FakeIssue = {
-      number: nextNumber,
-      title: action.title,
-      body: action.body,
-      user: BOT,
-      comments: [],
-    };
-    nextFallbackIssues.push(created);
-    for (const notification of action.notifications) {
-      if (failSet.has(notification.targetSha)) {
-        failedShas.push(notification.targetSha);
-        continue;
-      }
-      created.comments.push(fromBot(notification.body));
-    }
-  }
-
-  return {
-    state: { prComments: nextPrComments, fallbackIssues: nextFallbackIssues },
-    failedShas,
-  };
-}
-
-describe('resolveLandedTargets', () => {
-  it('returns an empty list when no first-parent commits exist', () => {
+  it('parses plain objects, JSON strings, and double-encoded JSON strings while rejecting triple-encoded and malformed inputs', () => {
+    const obj = makePayload({ deployEventId: 'ev-1' });
+    expect(parseDeployRecordPayload(obj)).toEqual(obj);
+    expect(parseDeployRecordPayload(JSON.stringify(obj))).toEqual(obj);
     expect(
-      resolveLandedTargets({ firstParentShas: [], prsByCommit: {} }),
-    ).toEqual([]);
+      parseDeployRecordPayload(JSON.stringify(JSON.stringify(obj))),
+    ).toEqual(obj);
+    expect(
+      parseDeployRecordPayload(
+        JSON.stringify(JSON.stringify(JSON.stringify(obj))),
+      ),
+    ).toBeNull();
+
+    for (const invalid of [
+      null,
+      undefined,
+      '',
+      '   ',
+      '{bad',
+      '[]',
+      '123',
+      [],
+    ]) {
+      expect(parseDeployRecordPayload(invalid)).toBeNull();
+    }
   });
 
-  it('resolves consecutive squash and merge commits (6d9253d..c85a85e) into exactly 2 PR targets in order', () => {
-    const targets = resolveLandedTargets({
-      firstParentShas: [SHA_72, SHA_76],
-      prsByCommit: {
-        [SHA_72]: [
-          prSummary({
-            number: 72,
-            title: 'docs: 公開前チェックリストを整備',
-            mergeCommitSha: SHA_72,
-            mergedAt: '2026-12-18T08:00:00Z',
-          }),
-        ],
-        [SHA_76]: [
-          prSummary({
-            number: 76,
-            title: 'fix: 観点 18 の判定条件を更新',
-            mergeCommitSha: SHA_76,
-            mergedAt: '2026-12-18T09:00:00Z',
-          }),
-        ],
-      },
-    });
-
-    expect(targets).toEqual([
-      {
-        kind: 'pr',
-        prNumber: 72,
-        prTitle: 'docs: 公開前チェックリストを整備',
-        targetSha: SHA_72,
-        mergedAt: '2026-12-18T08:00:00Z',
-      },
-      {
-        kind: 'pr',
-        prNumber: 76,
-        prTitle: 'fix: 観点 18 の判定条件を更新',
-        targetSha: SHA_76,
-        mergedAt: '2026-12-18T09:00:00Z',
-      },
-    ]);
-  });
-
-  it('reconciles a bot-merged PR whose push event was skipped when scanned on schedule', () => {
-    const targets = resolveLandedTargets({
-      firstParentShas: [SHA_39],
-      prsByCommit: {
-        [SHA_39]: [
-          prSummary({
-            number: 39,
-            title: 'chore(deps): bump vitest from 5.0.0 to 5.0.1',
-            mergeCommitSha: SHA_39,
-            mergedAt: '2026-12-17T01:00:00Z',
-          }),
-        ],
-      },
-    });
-
-    expect(targets).toEqual([
-      {
-        kind: 'pr',
-        prNumber: 39,
-        prTitle: 'chore(deps): bump vitest from 5.0.0 to 5.0.1',
-        targetSha: SHA_39,
-        mergedAt: '2026-12-17T01:00:00Z',
-      },
-    ]);
-  });
-
-  it('emits only the tip commit for a 3-commit rebase-and-merge PR', () => {
-    const rebasePr = prSummary({
-      number: 99,
-      title: 'feat: 3 commits rebased onto main',
-      mergeCommitSha: SHA_99_C3,
-      mergedAt: '2026-12-18T11:00:00Z',
-    });
-
-    const targets = resolveLandedTargets({
-      firstParentShas: [SHA_99_C1, SHA_99_C2, SHA_99_C3],
-      prsByCommit: {
-        [SHA_99_C1]: [rebasePr],
-        [SHA_99_C2]: [rebasePr],
-        [SHA_99_C3]: [rebasePr],
-      },
-    });
-
-    expect(targets).toEqual([
-      {
-        kind: 'pr',
-        prNumber: 99,
-        prTitle: 'feat: 3 commits rebased onto main',
-        targetSha: SHA_99_C3,
-        mergedAt: '2026-12-18T11:00:00Z',
-      },
-    ]);
-  });
-
-  it.each([
-    ['mergeCommitSha is null', null],
-    ['mergeCommitSha is outside firstParentShas', SHA_NEXT],
-  ])(
-    'falls back to the last associated commit once when %s',
-    (_, mergeCommitSha) => {
-      const rebasePr = prSummary({
-        number: 105,
-        title: 'refactor: rebase fallback',
-        mergeCommitSha,
-        mergedAt: '2026-12-18T12:00:00Z',
-      });
-
-      const targets = resolveLandedTargets({
-        firstParentShas: [SHA_99_C1, SHA_99_C2, SHA_99_C3],
-        prsByCommit: {
-          [SHA_99_C1]: [rebasePr],
-          [SHA_99_C2]: [rebasePr],
-          [SHA_99_C3]: [rebasePr],
-        },
-      });
-
-      expect(targets).toEqual([
-        {
-          kind: 'pr',
-          prNumber: 105,
-          prTitle: 'refactor: rebase fallback',
-          targetSha: SHA_99_C3,
-          mergedAt: '2026-12-18T12:00:00Z',
-        },
-      ]);
-    },
-  );
-
-  it('skips intermediate rebase commits when the tip commit failed PR lookup and marks the tip unmatched', () => {
-    const rebasePr = prSummary({
-      number: 99,
-      title: 'feat: tip lookup failed',
-      mergeCommitSha: SHA_99_C3,
-      mergedAt: '2026-12-18T11:00:00Z',
-    });
-
-    const targets = resolveLandedTargets({
-      firstParentShas: [SHA_99_C1, SHA_99_C2, SHA_99_C3],
-      prsByCommit: {
-        [SHA_99_C1]: [rebasePr],
-        [SHA_99_C2]: [rebasePr],
-      },
-      lookupFailedShas: [SHA_99_C3],
-    });
-
-    expect(targets).toEqual([
-      {
-        kind: 'unmatched',
-        targetSha: SHA_99_C3,
-        reason: 'PR 照会に失敗したため対象 PR を特定できませんでした',
-      },
-    ]);
-  });
-
-  it('routes direct commits, unmerged PRs, non-main PRs, and lookup failures to unmatched targets', () => {
-    const targets = resolveLandedTargets({
-      firstParentShas: [SHA_DIRECT, SHA_72, SHA_76, SHA_LOOKUP_FAIL],
-      prsByCommit: {
-        [SHA_DIRECT]: [],
-        [SHA_72]: [
-          prSummary({
-            number: 80,
-            baseRef: 'develop',
-            mergeCommitSha: SHA_72,
-          }),
-          prSummary({
-            number: 81,
-            baseRef: 'main',
-            mergedAt: null,
-            mergeCommitSha: SHA_72,
-            state: 'open',
-          }),
-        ],
-        [SHA_76]: [
-          prSummary({
-            number: 82,
-            baseRef: 'main',
-            mergedAt: '',
-            mergeCommitSha: SHA_76,
-          }),
-        ],
-        [SHA_LOOKUP_FAIL]: [
-          prSummary({ number: 83, mergeCommitSha: SHA_LOOKUP_FAIL }),
-        ],
-      },
-      lookupFailedShas: [SHA_LOOKUP_FAIL],
-    });
-
-    expect(targets).toEqual([
-      {
-        kind: 'unmatched',
-        targetSha: SHA_DIRECT,
-        reason:
-          '対応するマージ済み PR を特定できませんでした（直接 push または PR 紐付けなし）',
-      },
-      {
-        kind: 'unmatched',
-        targetSha: SHA_72,
-        reason:
-          '対応するマージ済み PR を特定できませんでした（直接 push または PR 紐付けなし）',
-      },
-      {
-        kind: 'unmatched',
-        targetSha: SHA_76,
-        reason:
-          '対応するマージ済み PR を特定できませんでした（直接 push または PR 紐付けなし）',
-      },
-      {
-        kind: 'unmatched',
-        targetSha: SHA_LOOKUP_FAIL,
-        reason: 'PR 照会に失敗したため対象 PR を特定できませんでした',
-      },
-    ]);
-  });
-
-  it('prefers exact mergeCommitSha over the last associated commit when both appear in firstParentShas', () => {
-    const pr = prSummary({
-      number: 99,
-      title: 'feat: mergeCommitSha is C2',
-      mergeCommitSha: SHA_99_C2,
-      mergedAt: '2026-12-18T11:00:00Z',
+  it('extracts cfDeployedAt, cloudflareVersionId, and cloudflareDeploymentId from status description and ignores sentinel or embedded keys', () => {
+    expect(
+      parseDeployStatusDescription(
+        'v1 at=2026-12-19T01:23:45.000Z ver=cf-ver-101 dep=cf-dep-202',
+      ),
+    ).toEqual({
+      cfDeployedAt: '2026-12-19T01:23:45.000Z',
+      cloudflareVersionId: 'cf-ver-101',
+      cloudflareDeploymentId: 'cf-dep-202',
     });
 
     expect(
-      resolveLandedTargets({
-        firstParentShas: [SHA_99_C1, SHA_99_C2, SHA_99_C3],
-        prsByCommit: {
-          [SHA_99_C1]: [pr],
-          [SHA_99_C2]: [pr],
-          [SHA_99_C3]: [pr],
-        },
-      }),
-    ).toEqual([
-      {
-        kind: 'pr',
-        prNumber: 99,
-        prTitle: 'feat: mergeCommitSha is C2',
-        targetSha: SHA_99_C2,
-        mergedAt: '2026-12-18T11:00:00Z',
-      },
-    ]);
-  });
-
-  it('deduplicates repeated SHAs (both PR and unmatched) and duplicate PR entries, sorting multiple PRs on the same SHA by number', () => {
-    const pr76 = prSummary({ number: 76, mergeCommitSha: SHA_76 });
-    const pr72 = prSummary({ number: 72, mergeCommitSha: SHA_76 });
-    const pr72Duplicate = prSummary({
-      number: 72,
-      title: 'duplicate should be ignored',
-      mergeCommitSha: SHA_76,
+      parseDeployStatusDescription('at=not-a-date ver=none dep=-'),
+    ).toEqual({
+      cfDeployedAt: null,
+      cloudflareVersionId: null,
+      cloudflareDeploymentId: null,
     });
 
-    const targets = resolveLandedTargets({
-      firstParentShas: [SHA_76, SHA_76, SHA_DIRECT, SHA_DIRECT],
-      prsByCommit: {
-        [SHA_76]: [pr76, pr72, pr72Duplicate, pr76],
-      },
+    expect(parseDeployStatusDescription('ver=- dep=none')).toEqual({
+      cfDeployedAt: null,
+      cloudflareVersionId: null,
+      cloudflareDeploymentId: null,
     });
 
-    expect(targets).toEqual([
-      {
-        kind: 'pr',
-        prNumber: 72,
-        prTitle: 'PR #72',
-        targetSha: SHA_76,
-        mergedAt: '2026-12-18T10:00:00Z',
-      },
-      {
-        kind: 'pr',
-        prNumber: 76,
-        prTitle: 'PR #76',
-        targetSha: SHA_76,
-        mergedAt: '2026-12-18T10:00:00Z',
-      },
-      {
-        kind: 'unmatched',
-        targetSha: SHA_DIRECT,
-        reason:
-          '対応するマージ済み PR を特定できませんでした（直接 push または PR 紐付けなし）',
-      },
-    ]);
+    expect(
+      parseDeployStatusDescription(
+        'cat=2026-12-19T01:23:45.000Z over=cf-ver-999 indep=cf-dep-999',
+      ),
+    ).toEqual({
+      cfDeployedAt: null,
+      cloudflareVersionId: null,
+      cloudflareDeploymentId: null,
+    });
+
+    for (const empty of [null, undefined, '', '   ', 'v1']) {
+      expect(parseDeployStatusDescription(empty)).toEqual({
+        cfDeployedAt: null,
+        cloudflareVersionId: null,
+        cloudflareDeploymentId: null,
+      });
+    }
   });
 });
 
-describe('domain constants', () => {
-  it('exports exact bot login, label, check name, and fallback issue metadata', () => {
-    expect(POST_DEPLOY_BOT_LOGIN).toBe('github-actions[bot]');
-    expect(POST_DEPLOY_LABEL).toBe('post-deploy-check');
-    expect(WORKERS_BUILDS_CHECK_NAME).toBe('Workers Builds: e2e-zero-to-hero');
-    expect(UNMATCHED_ISSUE_MARKER).toBe('<!-- post-deploy-check:unmatched -->');
-    expect(UNMATCHED_ISSUE_TITLE).toBe(
-      '配信後確認（観点 18）: 対象 PR 未特定コミットの追跡',
+describe('formatReminderMarker & parseReminderMarker', () => {
+  it('round-trips deployEventId + 40-char sha marker and rejects malformed markers', () => {
+    const marker = formatReminderMarker('deploy-run-100', SHA_A);
+    expect(parseReminderMarker(`${marker}\nbody`)).toEqual({
+      deployEventId: 'deploy-run-100',
+      sha: SHA_A,
+    });
+    for (const malformed of [
+      null,
+      undefined,
+      '',
+      '\nsecond-line',
+      'plain text',
+      `prefix\n${marker}`,
+      `prefix ${marker}`,
+      `${marker} suffix`,
+      '<!-- post-deploy-check:v2 {not-json -->',
+      '<!-- post-deploy-check:v2 [] -->',
+      '<!-- post-deploy-check:v2 123 -->',
+      '<!-- post-deploy-check:v2 null -->',
+      `<!-- post-deploy-check:v2 {"deployEventId":"","sha":"${SHA_A}"} -->`,
+      `<!-- post-deploy-check:v2 {"deployEventId":"   ","sha":"${SHA_A}"} -->`,
+      `<!-- post-deploy-check:v2 {"deployEventId":42,"sha":"${SHA_A}"} -->`,
+      '<!-- post-deploy-check:v2 {"deployEventId":"r1","sha":12345} -->',
+      '<!-- post-deploy-check:v2 {"deployEventId":"r1","sha":"short"} -->',
+      `<!-- post-deploy-check:v2 {"deployEventId":"r1","sha":"0${SHA_A}"} -->`,
+      `<!-- post-deploy-check:v2 {"deployEventId":"r1","sha":"${SHA_A}0"} -->`,
+    ]) {
+      expect(parseReminderMarker(malformed)).toBeNull();
+    }
+  });
+});
+
+describe('collectActualDeploymentTargets', () => {
+  it('returns empty list when no production-release deploy occurred', () => {
+    expect(collectActualDeploymentTargets({ githubDeployments: [] })).toEqual(
+      [],
     );
+    expect(collectActualDeploymentTargets()).toEqual([]);
+  });
+
+  it('includes ONLY SUCCESS production-release deploy-record-v2 targets and excludes non-success states, baseline, notifyPostDeploy=false, wrong env/schema', () => {
+    const nonSuccessStates = [
+      'in_progress',
+      'IN_PROGRESS',
+      'queued',
+      'QUEUED',
+      'pending',
+      'PENDING',
+      'failure',
+      'FAILURE',
+      'error',
+      'ERROR',
+      'inactive',
+      null,
+    ];
+
+    const excludedDeployments = [
+      ...nonSuccessStates.map((state, idx) => ({
+        id: 100 + idx,
+        sha: SHA_A,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        latestState: state,
+        payload: makePayload({ deployEventId: `non-success-${idx}` }),
+        createdAt: '2026-12-19T01:00:00Z',
+      })),
+      // seed-baseline must never trigger post-deploy reminders
+      {
+        id: 201,
+        sha: SHA_A,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        latestState: 'SUCCESS',
+        payload: makePayload({
+          deployEventId: 'seed-baseline-1',
+          deployMode: 'baseline',
+          notifyPostDeploy: true,
+        }),
+        createdAt: '2026-12-19T01:10:00Z',
+      },
+      // Explicit notifyPostDeploy: false must never notify
+      {
+        id: 202,
+        sha: SHA_A,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        latestState: 'SUCCESS',
+        payload: makePayload({
+          deployEventId: 'silent-deploy-1',
+          deployMode: 'forward',
+          notifyPostDeploy: false,
+        }),
+        createdAt: '2026-12-19T01:15:00Z',
+      },
+      // Legacy environment name ignored
+      {
+        id: 203,
+        sha: SHA_A,
+        environment: 'production',
+        latestState: 'SUCCESS',
+        payload: makePayload({ deployEventId: 'legacy-env-1' }),
+        createdAt: '2026-12-19T01:20:00Z',
+      },
+      // Wrong schema ignored
+      {
+        id: 204,
+        sha: SHA_A,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        latestState: 'SUCCESS',
+        payload: makePayload({
+          schema: 'deploy-record-v1',
+          deployEventId: 'old-schema-1',
+        }),
+        createdAt: '2026-12-19T01:25:00Z',
+      },
+      // Invalid SHA ignored
+      {
+        id: 205,
+        sha: 'short-sha',
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        latestState: 'SUCCESS',
+        payload: makePayload({ deployEventId: 'bad-sha-1' }),
+        createdAt: '2026-12-19T01:30:00Z',
+      },
+    ];
+
+    expect(
+      collectActualDeploymentTargets({
+        githubDeployments: excludedDeployments,
+      }),
+    ).toEqual([]);
+  });
+
+  it('extracts metadata from GraphQL string payload + status description, orders by real cfDeployedAt, and preserves rollback fields', () => {
+    const targets = collectActualDeploymentTargets({
+      githubDeployments: [
+        // Later GitHub createdAt, but earlier cfDeployedAt -> should sort first
+        {
+          id: 20,
+          sha: SHA_A.toUpperCase(),
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T01:00:00Z ver=cf-ver-1 dep=cf-dep-1',
+          payload: JSON.stringify(
+            makePayload({
+              deployEventId: 'deploy-run-1',
+              deployMode: 'forward',
+              baseDeployedSha: null,
+              preReleaseDecision: '公開可能',
+            }),
+          ),
+          createdAt: '2026-12-19T05:00:00Z',
+        },
+        // Early deploy with 公開保留
+        {
+          id: 21,
+          sha: SHA_B,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'success',
+          latestDescription:
+            'v1 at=2026-12-19T02:00:00Z ver=cf-ver-2 dep=cf-dep-2',
+          payload: JSON.stringify(
+            makePayload({
+              deployEventId: 'deploy-run-2',
+              deployMode: 'early-deploy',
+              baseDeployedSha: SHA_A,
+              preReleaseDecision: '公開保留',
+            }),
+          ),
+          createdAt: '2026-12-19T02:00:05Z',
+        },
+        // Rollback back to SHA_A with distinct rb-... deployEventId and rollback metadata
+        {
+          id: 22,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T03:00:00Z ver=cf-ver-1 dep=cf-dep-3',
+          payload: JSON.stringify(
+            makePayload({
+              deployEventId: 'rb-20261219-0300',
+              deployMode: 'rollback',
+              baseDeployedSha: SHA_B,
+              preReleaseDecision: '公開保留',
+              rollbackFromSha: SHA_B,
+              rollbackToVersionId: 'cf-ver-1',
+              reason: '観点 18 不合格による切り戻し',
+            }),
+          ),
+          createdAt: '2026-12-19T03:00:05Z',
+        },
+      ],
+    });
+
+    expect(targets).toEqual([
+      {
+        deployEventId: 'deploy-run-1',
+        targetSha: SHA_A,
+        baseDeployedSha: null,
+        deployMode: 'forward',
+        deployStatus: 'success',
+        preReleaseDecision: '公開可能',
+        cloudflareVersionId: 'cf-ver-1',
+        cloudflareDeploymentId: 'cf-dep-1',
+        githubDeploymentId: 20,
+        deployedAt: '2026-12-19T01:00:00Z',
+        rollbackFromSha: null,
+        rollbackToVersionId: null,
+        reason: '',
+      },
+      {
+        deployEventId: 'deploy-run-2',
+        targetSha: SHA_B,
+        baseDeployedSha: SHA_A,
+        deployMode: 'early-deploy',
+        deployStatus: 'success',
+        preReleaseDecision: '公開保留',
+        cloudflareVersionId: 'cf-ver-2',
+        cloudflareDeploymentId: 'cf-dep-2',
+        githubDeploymentId: 21,
+        deployedAt: '2026-12-19T02:00:00Z',
+        rollbackFromSha: null,
+        rollbackToVersionId: null,
+        reason: '',
+      },
+      {
+        deployEventId: 'rb-20261219-0300',
+        targetSha: SHA_A,
+        baseDeployedSha: SHA_B,
+        deployMode: 'rollback',
+        deployStatus: 'success',
+        preReleaseDecision: '公開保留',
+        cloudflareVersionId: 'cf-ver-1',
+        cloudflareDeploymentId: 'cf-dep-3',
+        githubDeploymentId: 22,
+        deployedAt: '2026-12-19T03:00:00Z',
+        rollbackFromSha: SHA_B,
+        rollbackToVersionId: 'cf-ver-1',
+        reason: '観点 18 不合格による切り戻し',
+      },
+    ]);
+  });
+
+  it('falls back to payload cfDeployedAt/version/deployment IDs when status description omits them', () => {
+    const targets = collectActualDeploymentTargets({
+      githubDeployments: [
+        {
+          id: 30,
+          sha: SHA_C,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription: null,
+          payload: makePayload({
+            deployEventId: 'deploy-run-30',
+            cfDeployedAt: '2026-12-19T04:00:00Z',
+            cloudflareVersionId: 'payload-ver-30',
+            cloudflareDeploymentId: 'payload-dep-30',
+            preReleaseDecision: 'invalid-value',
+          }),
+          createdAt: '2026-12-19T04:05:00Z',
+        },
+      ],
+    });
+
+    expect(targets).toHaveLength(1);
+    expect(targets[0]).toMatchObject({
+      deployEventId: 'deploy-run-30',
+      deployedAt: '2026-12-19T04:00:00Z',
+      cloudflareVersionId: 'payload-ver-30',
+      cloudflareDeploymentId: 'payload-dep-30',
+      preReleaseDecision: '未確認',
+    });
+  });
+
+  it('normalizes trimmed fields, rejects 41-char SHAs, applies deployEventId/timestamp/id fallbacks, and sorts deterministically across all tie-breakers', () => {
+    const targets = collectActualDeploymentTargets({
+      githubDeployments: [
+        // 41-char SHAs (prefix and suffix) must be excluded
+        {
+          id: 900,
+          sha: `0${SHA_A}`,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({ deployEventId: 'bad-prefix-sha' }),
+        },
+        {
+          id: 901,
+          sha: `${SHA_A}0`,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({ deployEventId: 'bad-suffix-sha' }),
+        },
+        // Later timestamp first (out of order), falls back to deployRequestId & latestStatusCreatedAt, unknown deployMode -> forward
+        {
+          id: 42,
+          sha: `  ${SHA_C.toUpperCase()}  `,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: '  SUCCESS  ',
+          latestDescription: null,
+          latestStatusCreatedAt: '2026-12-19T06:00:00Z',
+          payload: makePayload({
+            deployEventId: '   ',
+            deployRequestId: '  req-42  ',
+            deployMode: 'unexpected-mode',
+            baseDeployedSha: `  ${SHA_B}  `,
+            cloudflareVersionId: '   ',
+            cloudflareDeploymentId: '  dep-trimmed  ',
+            rollbackFromSha: `  ${SHA_A}  `,
+            rollbackToVersionId: '  ver-trimmed  ',
+            cfDeployedAt: '   ',
+          }),
+          createdAt: '2026-12-19T07:00:00Z',
+        },
+        // Same timestamp 05:00, higher githubDeploymentId (15) comes after id=5 and id=0 (null)
+        {
+          id: 15,
+          sha: SHA_B,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({
+            deployEventId: '   ',
+            deployRequestId: '   ',
+            cfDeployedAt: '2026-12-19T05:00:00Z',
+          }),
+        },
+        {
+          id: 5,
+          sha: SHA_B,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({
+            deployEventId: 'ev-id-5',
+            cfDeployedAt: '2026-12-19T05:00:00Z',
+          }),
+        },
+        // Same timestamp 05:00 and both githubDeploymentId=null (id=0 and id=1.5), tie-broken by deployEventId alphabetically
+        {
+          id: 0,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({
+            deployEventId: 'ev-tie-c',
+            cfDeployedAt: '2026-12-19T05:00:00Z',
+          }),
+        },
+        {
+          id: 1.5,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({
+            deployEventId: 'ev-tie-a',
+            cfDeployedAt: '2026-12-19T05:00:00Z',
+          }),
+        },
+        {
+          id: -1,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({
+            deployEventId: 'ev-tie-b',
+            cfDeployedAt: '2026-12-19T05:00:00Z',
+          }),
+        },
+        // Invalid timestamps everywhere -> deployedAt: null (ts=0), sorts before dated targets
+        {
+          id: 1,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription: 'at=not-a-date',
+          latestStatusCreatedAt: 'also-invalid',
+          payload: makePayload({
+            deployEventId: 'ev-no-date',
+            cfDeployedAt: 'bad-date',
+          }),
+          createdAt: 'not-a-timestamp',
+        },
+      ],
+    });
+
+    expect(
+      targets.map((t) => [t.deployEventId, t.deployedAt, t.githubDeploymentId]),
+    ).toEqual([
+      ['ev-no-date', null, 1],
+      ['ev-tie-a', '2026-12-19T05:00:00Z', null],
+      ['ev-tie-b', '2026-12-19T05:00:00Z', null],
+      ['ev-tie-c', '2026-12-19T05:00:00Z', null],
+      ['ev-id-5', '2026-12-19T05:00:00Z', 5],
+      ['gh-deployment-15', '2026-12-19T05:00:00Z', 15],
+      ['req-42', '2026-12-19T06:00:00Z', 42],
+    ]);
+
+    const req42 = targets.find((t) => t.deployEventId === 'req-42');
+    expect(req42).toEqual({
+      deployEventId: 'req-42',
+      targetSha: SHA_C,
+      baseDeployedSha: SHA_B,
+      deployMode: 'forward',
+      deployStatus: 'success',
+      preReleaseDecision: '公開可能',
+      cloudflareVersionId: null,
+      cloudflareDeploymentId: 'dep-trimmed',
+      githubDeploymentId: 42,
+      deployedAt: '2026-12-19T06:00:00Z',
+      rollbackFromSha: SHA_A,
+      rollbackToVersionId: 'ver-trimmed',
+      reason: '',
+    });
   });
 });
 
 describe('classifyPostDeployObservation', () => {
-  it.each(['failure', 'cancelled', 'timed_out'] as const)(
-    'classifies Workers Builds %s with non-matching live SHA as 未配信 (BUILD_FAILED)',
-    (workersBuildStatus) => {
-      expect(
-        classifyPostDeployObservation({
-          targetSha: SHA_76,
-          preReleaseDecision: '公開可能',
-          workersBuildStatus,
-          liveRunningSha: SHA_PREV,
-          liveShaRelation: 'older',
-          viewpoint18Result: 'not_started',
-        }),
-      ).toEqual({
-        postDeployStatus: '未配信',
-        reasonCode: 'BUILD_FAILED',
-        summary: `Workers Builds の結果が ${workersBuildStatus} であり、対象 SHA は本番環境へ未配信です`,
-        historyPreserved: false,
-      });
-
-      expect(
-        classifyPostDeployObservation({
-          targetSha: SHA_76,
-          preReleaseDecision: '公開可能',
-          workersBuildStatus,
-          liveRunningSha: null,
-          viewpoint18Result: 'not_started',
-        }),
-      ).toMatchObject({
-        postDeployStatus: '未配信',
-        reasonCode: 'BUILD_FAILED',
-        historyPreserved: false,
-      });
-    },
-  );
-
-  it.each(['missing', 'in_progress', 'unknown'] as const)(
-    'classifies unconfirmed live SHA with build status %s as 未配信 (DELIVERY_UNKNOWN)',
-    (workersBuildStatus) => {
-      expect(
-        classifyPostDeployObservation({
-          targetSha: SHA_76,
-          preReleaseDecision: '公開可能',
-          workersBuildStatus,
-          liveRunningSha: null,
-          viewpoint18Result: 'not_started',
-        }),
-      ).toEqual({
-        postDeployStatus: '未配信',
-        reasonCode: 'DELIVERY_UNKNOWN',
-        summary:
-          '本番環境への到達と稼働 SHA を確認できていないため「未配信」として扱います',
-        historyPreserved: false,
-      });
-    },
-  );
-
-  it('never marks Workers Builds success alone as 公開確認済み when live SHA is unverified', () => {
+  it('classifies every observation branch with exact status, reasonCode, summary, and historyPreserved', () => {
     expect(
       classifyPostDeployObservation({
-        targetSha: SHA_76,
+        targetSha: SHA_B,
         preReleaseDecision: '公開可能',
-        workersBuildStatus: 'success',
+        deployStatus: 'success',
         liveRunningSha: null,
         viewpoint18Result: 'not_started',
       }),
     ).toEqual({
       postDeployStatus: '配信済み・未検証',
-      reasonCode: 'WORKERS_SUCCESS_LIVE_SHA_UNVERIFIED',
+      reasonCode: 'DEPLOY_SUCCESS_LIVE_SHA_UNVERIFIED',
       summary:
-        'Workers Builds は成功していますが、公開 URL の稼働 SHA と観点 18 が未確認のため「配信済み・未検証」です',
+        '配信処理は成功していますが、公開 URL の稼働 SHA（/build-info.json）と観点 18 が未確認のため「配信済み・未検証」です',
       historyPreserved: false,
     });
-  });
 
-  it.each(['older', 'other', 'unknown', undefined] as const)(
-    'classifies different live SHA (%s) as 未配信 (DIFFERENT_SHA_RUNNING)',
-    (liveShaRelation) => {
-      expect(
-        classifyPostDeployObservation({
-          targetSha: SHA_76,
-          preReleaseDecision: '公開可能',
-          workersBuildStatus: 'success',
-          liveRunningSha: SHA_PREV,
-          ...(liveShaRelation !== undefined ? { liveShaRelation } : {}),
-          viewpoint18Result: 'not_started',
-        }),
-      ).toEqual({
-        postDeployStatus: '未配信',
-        reasonCode: 'DIFFERENT_SHA_RUNNING',
-        summary:
-          '公開 URL では別の SHA が稼働しているため、対象 SHA は「未配信」です',
-        historyPreserved: false,
-      });
-    },
-  );
-
-  it.each(['success', 'unknown'] as const)(
-    'classifies newer live SHA with build status %s as 配信済み・未検証 (never falsely 未配信)',
-    (workersBuildStatus) => {
-      expect(
-        classifyPostDeployObservation({
-          targetSha: SHA_72,
-          preReleaseDecision: '公開可能',
-          workersBuildStatus,
-          liveRunningSha: SHA_NEXT,
-          liveShaRelation: 'newer',
-          viewpoint18Result: 'not_started',
-        }),
-      ).toEqual({
-        postDeployStatus: '配信済み・未検証',
-        reasonCode: 'SUPERSEDED_BY_NEWER_SHA',
-        summary:
-          '公開 URL では後続 SHA が稼働していますが、対象 SHA の未配信は断定できないため「配信済み・未検証」とします',
-        historyPreserved: false,
-      });
-    },
-  );
-
-  it.each(['in_progress', 'missing'] as const)(
-    'classifies newer live SHA with non-success build status %s as 未配信',
-    (workersBuildStatus) => {
-      expect(
-        classifyPostDeployObservation({
-          targetSha: SHA_72,
-          preReleaseDecision: '公開可能',
-          workersBuildStatus,
-          liveRunningSha: SHA_NEXT,
-          liveShaRelation: 'newer',
-          viewpoint18Result: 'not_started',
-        }),
-      ).toMatchObject({
-        postDeployStatus: '未配信',
-        reasonCode: 'DIFFERENT_SHA_RUNNING',
-        historyPreserved: false,
-      });
-    },
-  );
-
-  it.each([
-    [
-      'not_started',
-      'AWAITING_VIEWPOINT_18',
-      '公開 URL で対象 SHA が稼働していますが、観点 18 が未着手のため「配信済み・未検証」です',
-    ],
-    [
-      'focused_only',
-      'FOCUSED_CHECK_ONLY',
-      '影響箇所の重点確認のみ完了しているため、第 12 節・観点 18 の全項目合格まで「配信済み・未検証」です',
-    ],
-    [
-      'unverifiable',
-      'VIEWPOINT_18_UNVERIFIABLE',
-      '公開環境での観点 18 確認が完了できないため「配信済み・未検証」として記録します',
-    ],
-  ] as const)(
-    'classifies matching live SHA with %s as 配信済み・未検証 (%s)',
-    (viewpoint18Result, reasonCode, summary) => {
-      expect(
-        classifyPostDeployObservation({
-          targetSha: SHA_76,
-          preReleaseDecision: '公開可能',
-          workersBuildStatus: 'success',
-          liveRunningSha: SHA_76,
-          liveShaRelation: 'same',
-          viewpoint18Result,
-        }),
-      ).toEqual({
-        postDeployStatus: '配信済み・未検証',
-        reasonCode,
-        summary,
-        historyPreserved: false,
-      });
-    },
-  );
-
-  it('blocks 公開確認済み when preReleaseDecision is 公開保留 even if Viewpoint 18 passes in full', () => {
     expect(
       classifyPostDeployObservation({
-        targetSha: SHA_76,
+        targetSha: SHA_B,
+        preReleaseDecision: '公開可能',
+        deployStatus: 'success',
+        liveRunningSha: SHA_B,
+        viewpoint18Result: 'fail',
+        rolledBackToSha: SHA_A,
+      }),
+    ).toEqual({
+      postDeployStatus: '配信済み・不合格',
+      reasonCode: 'ROLLED_BACK_AFTER_FAILURE',
+      summary: `観点 18 不合格後に ${SHA_A} へ切り戻し済みですが、不合格だった候補 ${SHA_B} の履歴を「配信済み・不合格」のまま保持します`,
+      historyPreserved: true,
+    });
+
+    for (const rolledBackToSha of [undefined, null, ''] as const) {
+      expect(
+        classifyPostDeployObservation({
+          targetSha: SHA_B,
+          preReleaseDecision: '公開可能',
+          deployStatus: 'success',
+          liveRunningSha: SHA_B,
+          viewpoint18Result: 'fail',
+          rolledBackToSha,
+        }),
+      ).toEqual({
+        postDeployStatus: '配信済み・不合格',
+        reasonCode: 'VIEWPOINT_18_FAILED',
+        summary:
+          '公開環境での観点 18 確認で不合格が検出されたため「配信済み・不合格」です',
+        historyPreserved: true,
+      });
+    }
+
+    expect(
+      classifyPostDeployObservation({
+        targetSha: SHA_B,
         preReleaseDecision: '公開保留',
-        workersBuildStatus: 'success',
-        liveRunningSha: SHA_76,
-        liveShaRelation: 'same',
+        deployStatus: 'success',
+        liveRunningSha: SHA_B,
         viewpoint18Result: 'full_pass',
       }),
     ).toEqual({
       postDeployStatus: '配信済み・未検証',
       reasonCode: 'HOLD_BLOCKS_VERIFIED_STATUS',
       summary:
-        '観点 18 に合格しても公開前判定が「公開保留」のため「公開確認済み」にはせず「配信済み・未検証」を維持します',
+        '公開前判定が「公開保留」のまま配信された版のため、観点 18 に合格しても「公開確認済み」にはせず「配信済み・未検証」を維持します',
       historyPreserved: false,
     });
-  });
 
-  it('marks 公開確認済み only when preReleaseDecision is 公開可能 and Viewpoint 18 passes on the same live SHA', () => {
     expect(
       classifyPostDeployObservation({
-        targetSha: SHA_76,
+        targetSha: SHA_B,
         preReleaseDecision: '公開可能',
-        workersBuildStatus: 'success',
-        liveRunningSha: SHA_76,
-        liveShaRelation: 'same',
+        deployStatus: 'success',
+        liveRunningSha: SHA_B,
         viewpoint18Result: 'full_pass',
       }),
     ).toEqual({
       postDeployStatus: '公開確認済み',
       reasonCode: 'VERIFIED_PUBLISHED',
       summary:
-        '公開前判定が「公開可能」であり、同一稼働 SHA で観点 18 の全項目に合格したため「公開確認済み」です',
+        '公開前判定が「公開可能」であり、対象 SHA と稼働 SHA の一致および第 12 節・観点 18 の全項目合格を確認したため「公開確認済み」です',
       historyPreserved: false,
     });
-  });
 
-  it('evaluates Viewpoint 18 when target SHA is already live even if an earlier build run failed', () => {
     expect(
       classifyPostDeployObservation({
-        targetSha: SHA_76,
+        targetSha: SHA_B,
         preReleaseDecision: '公開可能',
-        workersBuildStatus: 'failure',
-        liveRunningSha: SHA_76,
-        liveShaRelation: 'same',
-        viewpoint18Result: 'full_pass',
-      }),
-    ).toMatchObject({
-      postDeployStatus: '公開確認済み',
-      reasonCode: 'VERIFIED_PUBLISHED',
-      historyPreserved: false,
-    });
-  });
-
-  it('preserves 配信済み・不合格 history on failure both with and without rollback', () => {
-    expect(
-      classifyPostDeployObservation({
-        targetSha: SHA_76,
-        preReleaseDecision: '公開可能',
-        workersBuildStatus: 'success',
-        liveRunningSha: SHA_76,
-        liveShaRelation: 'same',
-        viewpoint18Result: 'fail',
-        rolledBackToSha: null,
-      }),
-    ).toEqual({
-      postDeployStatus: '配信済み・不合格',
-      reasonCode: 'VIEWPOINT_18_FAILED',
-      summary:
-        '公開環境での観点 18 確認で不合格となりました。原因と対応方針を記録し、履歴を保持します',
-      historyPreserved: true,
-    });
-
-    expect(
-      classifyPostDeployObservation({
-        targetSha: SHA_76,
-        preReleaseDecision: '公開可能',
-        workersBuildStatus: 'success',
-        liveRunningSha: SHA_PREV,
-        liveShaRelation: 'older',
-        viewpoint18Result: 'fail',
-        rolledBackToSha: SHA_PREV,
-      }),
-    ).toEqual({
-      postDeployStatus: '配信済み・不合格',
-      reasonCode: 'ROLLED_BACK_AFTER_FAILURE',
-      summary: `観点 18 で不合格となり ${SHA_PREV} へ切り戻されましたが、対象 SHA の履歴は「配信済み・不合格」として保持します`,
-      historyPreserved: true,
-    });
-
-    expect(
-      classifyPostDeployObservation({
-        targetSha: SHA_76,
-        preReleaseDecision: '公開保留',
-        workersBuildStatus: 'failure',
+        deployStatus: 'aborted',
         liveRunningSha: null,
-        viewpoint18Result: 'fail',
-        rolledBackToSha: '',
+        viewpoint18Result: 'not_started',
       }),
-    ).toMatchObject({
-      postDeployStatus: '配信済み・不合格',
-      reasonCode: 'VIEWPOINT_18_FAILED',
-      historyPreserved: true,
-    });
-  });
-});
-
-describe('findUnmatchedIssueCandidates', () => {
-  const validIssue: GitHubIssue = {
-    number: 200,
-    title: UNMATCHED_ISSUE_TITLE,
-    body: `${UNMATCHED_ISSUE_MARKER}\n本文`,
-    user: BOT,
-  };
-
-  it('keeps only non-PR issues whose first line is exactly the unmatched marker', () => {
-    const manualIssue: GitHubIssue = {
-      number: 199,
-      title: '手動の追跡 Issue',
-      body: '手書きの本文',
-      user: MAINTAINER,
-    };
-    const bodyless: GitHubIssue = {
-      number: 201,
-      title: '本文なし',
-      body: null,
-      user: MAINTAINER,
-    };
-    const prWithMarker: GitHubIssue = {
-      ...validIssue,
-      number: 202,
-      pull_request: { url: 'https://api.github.com/repos/o/r/pulls/202' },
-    };
-
-    expect(
-      findUnmatchedIssueCandidates([
-        manualIssue,
-        bodyless,
-        prWithMarker,
-        validIssue,
-      ]),
-    ).toEqual([validIssue]);
-  });
-
-  it.each([
-    ['marker-only body', UNMATCHED_ISSUE_MARKER],
-    ['CRLF line endings', `${UNMATCHED_ISSUE_MARKER}\r\n本文`],
-  ])('accepts %s', (_, body) => {
-    const issue = { ...validIssue, body };
-    expect(findUnmatchedIssueCandidates([issue])).toEqual([issue]);
-  });
-
-  it.each([
-    ` ${UNMATCHED_ISSUE_MARKER}\n本文`,
-    `${UNMATCHED_ISSUE_MARKER} extra\n本文`,
-    `前置き\n${UNMATCHED_ISSUE_MARKER}`,
-    '<!-- release-gate:state -->\n本文',
-    '<!-- pr-verification:guide -->\n本文',
-  ])('rejects invalid marker placement: %s', (body) => {
-    expect(findUnmatchedIssueCandidates([{ ...validIssue, body }])).toEqual([]);
-  });
-});
-
-describe('parseReminderMarker', () => {
-  it('parses valid PR and unmatched markers across LF and CRLF', () => {
-    expect(
-      parseReminderMarker(`${formatReminderMarker(SHA_72, 72)}\n本文`),
     ).toEqual({
-      sha: SHA_72,
-      pr: 72,
+      postDeployStatus: '未配信',
+      reasonCode: 'DEPLOY_ABORTED',
+      summary:
+        '公開保留との競合等により配信開始前に中止されたため「未配信」です',
+      historyPreserved: false,
     });
+
     expect(
-      parseReminderMarker(`${formatReminderMarker(SHA_DIRECT, null)}\r\n本文`),
+      classifyPostDeployObservation({
+        targetSha: SHA_B,
+        preReleaseDecision: '公開可能',
+        deployStatus: 'failure',
+        liveRunningSha: null,
+        viewpoint18Result: 'not_started',
+      }),
     ).toEqual({
-      sha: SHA_DIRECT,
-      pr: null,
+      postDeployStatus: '未配信',
+      reasonCode: 'DEPLOY_FAILED',
+      summary: '本番配信が failure のため対象 SHA は「未配信」です',
+      historyPreserved: false,
     });
-  });
 
-  it.each([
-    null,
-    undefined,
-    '',
-    '<!-- pr-verification:guide -->',
-    '<!-- release-gate:state -->',
-    '<!-- post-deploy-check:v1 not-json -->',
-    '<!-- post-deploy-check:v1 null -->',
-    '<!-- post-deploy-check:v1 [] -->',
-    '<!-- post-deploy-check:v1 "text" -->',
-    `<!-- post-deploy-check:v1 {"sha":"short","pr":72} -->`,
-    `<!-- post-deploy-check:v1 {"sha":"a${SHA_72}","pr":72} -->`,
-    `<!-- post-deploy-check:v1 {"sha":"${SHA_72}a","pr":72} -->`,
-    `<!-- post-deploy-check:v1 {"sha":"${SHA_72.toUpperCase()}","pr":72} -->`,
-    `<!-- post-deploy-check:v1 {"sha":"${SHA_72}","pr":0} -->`,
-    `<!-- post-deploy-check:v1 {"sha":"${SHA_72}","pr":-1} -->`,
-    `<!-- post-deploy-check:v1 {"sha":"${SHA_72}","pr":1.5} -->`,
-    `<!-- post-deploy-check:v1 {"sha":"${SHA_72}","pr":"72"} -->`,
-    ` ${formatReminderMarker(SHA_72, 72)}`,
-    `${formatReminderMarker(SHA_72, 72)} trailing`,
-    `line1\n${formatReminderMarker(SHA_72, 72)}`,
-  ])('rejects malformed or non-matching marker: %s', (text) => {
-    expect(parseReminderMarker(text)).toBeNull();
-  });
-});
-
-describe('extractWorkersBuildStatus', () => {
-  it('returns missing when no matching check run exists', () => {
-    expect(
-      extractWorkersBuildStatus([
-        { id: 1, name: 'check', status: 'completed', conclusion: 'success' },
-      ]),
-    ).toBe('missing');
-  });
-
-  it.each([
-    ['queued', null, 'in_progress'],
-    ['in_progress', null, 'in_progress'],
-    ['completed', 'success', 'success'],
-    ['completed', 'failure', 'failure'],
-    ['completed', 'cancelled', 'cancelled'],
-    ['completed', 'timed_out', 'timed_out'],
-    ['completed', 'neutral', 'unknown'],
-    ['completed', null, 'unknown'],
-  ] as const)(
-    'maps status=%s conclusion=%s to %s',
-    (status, conclusion, expected) => {
+    for (const status of ['in_progress', 'missing', 'unknown'] as const) {
       expect(
-        extractWorkersBuildStatus([
-          { id: 10, name: WORKERS_BUILDS_CHECK_NAME, status, conclusion },
-        ]),
-      ).toBe(expected);
-    },
-  );
-
-  it('picks the latest check run by highest id regardless of array order, and prefers the later item when ids are absent', () => {
-    const failedRun = {
-      id: 100,
-      name: WORKERS_BUILDS_CHECK_NAME,
-      status: 'completed',
-      conclusion: 'failure',
-    };
-    const retriedSuccess = {
-      id: 200,
-      name: WORKERS_BUILDS_CHECK_NAME,
-      status: 'completed',
-      conclusion: 'success',
-    };
-
-    expect(extractWorkersBuildStatus([failedRun, retriedSuccess])).toBe(
-      'success',
-    );
-    expect(extractWorkersBuildStatus([retriedSuccess, failedRun])).toBe(
-      'success',
-    );
-    expect(
-      extractWorkersBuildStatus([
-        {
-          name: WORKERS_BUILDS_CHECK_NAME,
-          status: 'completed',
-          conclusion: 'failure',
-        },
-        {
-          name: WORKERS_BUILDS_CHECK_NAME,
-          status: 'completed',
-          conclusion: 'success',
-        },
-      ]),
-    ).toBe('success');
-  });
-});
-
-describe('extractReleaseGateContext', () => {
-  it('reads per-PR preReleaseDecision and mergeCandidateSha from a release-gate JSON fence ledger', () => {
-    const ledgerDuringHold: GitHubIssue = {
-      number: 48,
-      title: 'Release Gate Ledger',
-      body: [
-        '<!-- release-gate:state -->',
-        '# Release Gate Ledger',
-        '',
-        '```json',
-        JSON.stringify({
-          version: 1,
-          generation: 2,
-          releaseOwners: ['maintainer'],
-          globalHold: { active: true, generation: 1 },
-          approvals: {
-            '72': {
-              prNumber: 72,
-              mode: 'early-merge',
-              status: 'active',
-              mergeCandidateSha: SHA_CANDIDATE,
-            },
-          },
+        classifyPostDeployObservation({
+          targetSha: SHA_B,
+          preReleaseDecision: '公開可能',
+          deployStatus: status,
+          liveRunningSha: null,
+          viewpoint18Result: 'not_started',
         }),
-        '```',
-      ].join('\n'),
-      user: BOT,
-    };
-
-    expect(extractReleaseGateContext([ledgerDuringHold], 72)).toEqual({
-      preReleaseDecision: '公開保留',
-      mergeCandidateSha: SHA_CANDIDATE,
-    });
-    expect(extractReleaseGateContext([ledgerDuringHold], null)).toEqual({
-      preReleaseDecision: '公開保留',
-      mergeCandidateSha: null,
-    });
-
-    const ledgerReleased: GitHubIssue = {
-      number: 49,
-      title: 'Release Gate Ledger',
-      body: [
-        '<!-- release-gate:state -->',
-        '```json',
-        JSON.stringify({
-          version: 1,
-          generation: 3,
-          releaseOwners: ['maintainer'],
-          globalHold: { active: false, generation: 1 },
-          approvals: {
-            '72': {
-              prNumber: 72,
-              mode: 'release',
-              status: 'active',
-              mergeCandidateSha: SHA_CANDIDATE,
-            },
-            '76': {
-              prNumber: 76,
-              mode: 'early-merge',
-              status: 'active',
-              mergeCandidateSha: SHA_76,
-            },
-            '80': {
-              prNumber: 80,
-              mode: 'release',
-              status: 'revoked',
-              mergeCandidateSha: SHA_PREV,
-            },
-            '81': {
-              prNumber: 81,
-              mode: 'release',
-              status: 'active',
-              mergeCandidateSha: 'not-a-full-sha',
-            },
-            '82': 'invalid-entry',
-            '83': {
-              prNumber: 83,
-              mode: 'unknown-mode',
-              status: 'active',
-              mergeCandidateSha: SHA_PREV,
-            },
-          },
-        }),
-        '```',
-      ].join('\r\n'),
-      user: BOT,
-    };
-
-    const unrelatedIssue: GitHubIssue = {
-      number: 47,
-      title: '手動の公開相談 Issue',
-      body: '管理マーカーのない本文',
-      user: MAINTAINER,
-    };
-
-    expect(
-      extractReleaseGateContext([unrelatedIssue, ledgerReleased], 72),
-    ).toEqual({
-      preReleaseDecision: '公開可能',
-      mergeCandidateSha: SHA_CANDIDATE,
-    });
-    expect(extractReleaseGateContext([ledgerReleased], 76)).toEqual({
-      preReleaseDecision: '公開保留',
-      mergeCandidateSha: SHA_76,
-    });
-    expect(extractReleaseGateContext([ledgerReleased], 80)).toEqual({
-      preReleaseDecision: '未確認',
-      mergeCandidateSha: SHA_PREV,
-    });
-    expect(extractReleaseGateContext([ledgerReleased], 81)).toEqual({
-      preReleaseDecision: '公開可能',
-      mergeCandidateSha: null,
-    });
-    expect(extractReleaseGateContext([ledgerReleased], 82)).toEqual({
-      preReleaseDecision: '未確認',
-      mergeCandidateSha: null,
-    });
-    expect(extractReleaseGateContext([ledgerReleased], 83)).toEqual({
-      preReleaseDecision: '未確認',
-      mergeCandidateSha: SHA_PREV,
-    });
-    expect(extractReleaseGateContext([ledgerReleased], 39)).toEqual({
-      preReleaseDecision: '未確認',
-      mergeCandidateSha: null,
-    });
-  });
-
-  it.each([
-    ['no json fence', '<!-- release-gate:state -->\n本文のみ'],
-    [
-      'two json fences',
-      '<!-- release-gate:state -->\n```json\n{"globalHold":{"active":true},"approvals":{}}\n```\n```json\n{}\n```',
-    ],
-    ['invalid json', '<!-- release-gate:state -->\n```json\n{bad\n```'],
-    ['non-object json', '<!-- release-gate:state -->\n```json\n[]\n```'],
-    [
-      'missing globalHold',
-      '<!-- release-gate:state -->\n```json\n{"version":1}\n```',
-    ],
-    [
-      'non-boolean globalHold.active',
-      '<!-- release-gate:state -->\n```json\n{"globalHold":{"active":"yes"}}\n```',
-    ],
-    [
-      'inline fence prefix',
-      '<!-- release-gate:state -->\n prefix ```json\n{"globalHold":{"active":true}}\n```',
-    ],
-    [
-      'trailing text on fence close',
-      '<!-- release-gate:state -->\n```json\n{"globalHold":{"active":true}}\n``` trailing',
-    ],
-  ])('returns unconfirmed defaults when ledger body has %s', (_, body) => {
-    const issue: GitHubIssue = {
-      number: 55,
-      title: 'Release Gate Ledger',
-      body,
-      user: BOT,
-    };
-    expect(extractReleaseGateContext([issue], 72)).toEqual({
-      preReleaseDecision: '未確認',
-      mergeCandidateSha: null,
-    });
-  });
-
-  it('returns unconfirmed defaults when 0, 2+, null-body, or PR candidates exist', () => {
-    const valid: GitHubIssue = {
-      number: 50,
-      title: '公開判定状態',
-      body: '<!-- release-gate:state -->\n```json\n{"globalHold":{"active":true},"approvals":{}}\n```',
-      user: BOT,
-    };
-    const pr: GitHubIssue = {
-      ...valid,
-      number: 51,
-      pull_request: {},
-    };
-    const bodyless: GitHubIssue = {
-      number: 53,
-      title: '本文なし',
-      body: null,
-      user: BOT,
-    };
-
-    expect(extractReleaseGateContext([])).toEqual({
-      preReleaseDecision: '未確認',
-      mergeCandidateSha: null,
-    });
-    expect(extractReleaseGateContext([pr])).toEqual({
-      preReleaseDecision: '未確認',
-      mergeCandidateSha: null,
-    });
-    expect(extractReleaseGateContext([bodyless])).toEqual({
-      preReleaseDecision: '未確認',
-      mergeCandidateSha: null,
-    });
-    expect(
-      extractReleaseGateContext([valid, { ...valid, number: 52 }]),
-    ).toEqual({
-      preReleaseDecision: '未確認',
-      mergeCandidateSha: null,
-    });
-  });
-});
-
-describe('renderReminderComment and renderUnmatchedIssueBody', () => {
-  it('renders complete checklist, metadata defaults, and hold/unconfirmed notices without em-dashes', () => {
-    const target: LandedTarget = {
-      kind: 'pr',
-      prNumber: 72,
-      prTitle: 'docs: 整備',
-      targetSha: SHA_72,
-      mergedAt: '2026-12-18T08:00:00Z',
-    };
-
-    const defaultRendered = renderReminderComment(target);
-    expect(defaultRendered).toBe(
-      [
-        `<!-- post-deploy-check:v1 {"sha":"${SHA_72}","pr":72} -->`,
-        '## 配信後の公開環境確認（第 12 節・観点 18）リマインド',
-        '',
-        'このコミットが `main` へ取り込まれました。デプロイ後の公開 URL で `docs/release-checklist.md` 第 12 節（観点 18）を確認してください。',
-        '',
-        '| 項目 | 内容 |',
-        '| --- | --- |',
-        `| 確定 SHA | \`${SHA_72}\` |`,
-        '| 対象 PR | #72（docs: 整備） |',
-        '| 統合候補 SHA | 未取得（PR コメントまたは版ごとの公開判定記録で確認） |',
-        '| Workers Builds: e2e-zero-to-hero | 不明（`unknown`） |',
-        '| 公開前判定 | `未確認` |',
-        '',
-        '> 補足: 公開前判定が自動取得できていないため、PR コメントと版ごとの公開判定記録で確認してください。`公開保留` の版は観点 18 に合格しても `公開確認済み` にしません。',
-        '',
-        '### 確認チェックリスト',
-        '',
-        `- [ ] 統合候補 SHA と確定 SHA（\`${SHA_72}\`）の差分を確認し、差があれば影響を再判定して公開判定記録へ追記する（正本手順 5）。`,
-        '- [ ] `Workers Builds: e2e-zero-to-hero` の結果と公開 URL の稼働 SHA を照合し、ビルド失敗・到達不明・別 SHA 稼働を切り分けて記録する（後続 SHA が稼働しているだけでは旧候補を `未配信` と断定しない）。',
-        '- [ ] ローカルとは独立したブラウザ環境（PC 幅・モバイル幅）で `docs/release-checklist.md` 第 12 節・観点 18 を実施する。影響箇所の重点確認のみでは `配信済み・未検証` とし、`公開前判定` が `公開可能` かつ同一稼働 SHA で全項目に合格した場合のみ `公開確認済み` へ更新する。異常や前回安定版への切り戻し時も、不合格だった候補 SHA は `配信済み・不合格` のまま履歴を保持する。',
-        '',
-        '確認結果はこのコメントを編集せず、新しいコメントおよび `docs/curriculum-verification-matrix.md` の様式に沿った公開判定記録へ追記してください。',
-      ].join('\n'),
-    );
-
-    const holdRendered = renderReminderComment(target, {
-      workersBuildStatus: 'failure',
-      preReleaseDecision: '公開保留',
-      mergeCandidateSha: SHA_CANDIDATE,
-    });
-    expect(holdRendered).toContain(
-      '| Workers Builds: e2e-zero-to-hero | 失敗（`failure`） |',
-    );
-    expect(holdRendered).toContain(
-      '> 注意: 公開前判定が `公開保留` の版は、観点 18 に合格しても `公開確認済み` にしません。`配信済み・未検証`（異常時は `配信済み・不合格`）として記録してください。',
-    );
-    expect(holdRendered).not.toContain('> 補足:');
-
-    const releasedRendered = renderReminderComment(target, {
-      workersBuildStatus: 'success',
-      preReleaseDecision: '公開可能',
-      mergeCandidateSha: SHA_CANDIDATE,
-    });
-    expect(releasedRendered).toContain(
-      '| Workers Builds: e2e-zero-to-hero | 成功（`success`。Workers Builds の成功だけでは `公開確認済み` になりません） |',
-    );
-    expect(releasedRendered).not.toContain('> 注意:');
-    expect(releasedRendered).not.toContain('> 補足:');
-
-    for (const [status, expectedLabel] of [
-      ['cancelled', 'キャンセル（`cancelled`）'],
-      ['timed_out', 'タイムアウト（`timed_out`）'],
-      ['in_progress', '実行中（`in_progress`）'],
-      ['missing', '未検出（`missing`）'],
-    ] as const) {
-      expect(
-        renderReminderComment(target, { workersBuildStatus: status }),
-      ).toContain(`| Workers Builds: e2e-zero-to-hero | ${expectedLabel} |`);
+      ).toEqual({
+        postDeployStatus: '未配信',
+        reasonCode: 'DELIVERY_UNKNOWN',
+        summary: `配信結果が ${status} で稼働 SHA も未確認のため「未配信」として到達確定を待ちます`,
+        historyPreserved: false,
+      });
     }
 
-    expect(renderUnmatchedIssueBody()).toBe(
-      [
-        '<!-- post-deploy-check:unmatched -->',
-        '## 目的',
-        '',
-        '`main` ブランチへ取り込まれたコミットのうち、マージ済み PR を特定できなかったコミット（直接 push、PR 紐付けなし、または PR 照会失敗）について、配信後の公開環境確認（`docs/release-checklist.md` 第 12 節・観点 18）を追跡する Issue です。',
-        '',
-        '## 運用ルール',
-        '',
-        '- 1 行目の管理マーカーは自動処理が識別するため削除しないでください。',
-        '- 各コミットのリマインドコメントは編集せず、確認結果は新しいコメントまたは版ごとの公開判定記録へ追記してください。',
-      ].join('\n'),
-    );
+    expect(
+      classifyPostDeployObservation({
+        targetSha: SHA_B,
+        preReleaseDecision: '公開可能',
+        deployStatus: 'success',
+        liveRunningSha: SHA_C,
+        liveShaRelation: 'newer',
+        viewpoint18Result: 'not_started',
+      }),
+    ).toEqual({
+      postDeployStatus: '配信済み・未検証',
+      reasonCode: 'SUPERSEDED_BY_NEWER_SHA',
+      summary: `公開 URL では後続 SHA（${SHA_C}）が稼働しているため、対象 SHA（${SHA_B}）を未配信と断定せず「配信済み・未検証」として記録します`,
+      historyPreserved: false,
+    });
+
+    expect(
+      classifyPostDeployObservation({
+        targetSha: SHA_B,
+        preReleaseDecision: '公開可能',
+        deployStatus: 'success',
+        liveRunningSha: SHA_A,
+        liveShaRelation: 'older',
+        viewpoint18Result: 'not_started',
+      }),
+    ).toEqual({
+      postDeployStatus: '配信済み・未検証',
+      reasonCode: 'DIFFERENT_SHA_RUNNING',
+      summary: `公開 URL の稼働 SHA（${SHA_A}）が対象 SHA（${SHA_B}）と一致しないため「配信済み・未検証」です`,
+      historyPreserved: false,
+    });
+
+    expect(
+      classifyPostDeployObservation({
+        targetSha: SHA_B,
+        preReleaseDecision: '公開可能',
+        deployStatus: 'success',
+        liveRunningSha: SHA_B,
+        viewpoint18Result: 'not_started',
+      }),
+    ).toEqual({
+      postDeployStatus: '配信済み・未検証',
+      reasonCode: 'AWAITING_VIEWPOINT_18',
+      summary:
+        '公開 URL で対象 SHA が稼働していますが、観点 18 が未着手のため「配信済み・未検証」です',
+      historyPreserved: false,
+    });
+
+    expect(
+      classifyPostDeployObservation({
+        targetSha: SHA_B,
+        preReleaseDecision: '公開可能',
+        deployStatus: 'success',
+        liveRunningSha: SHA_B,
+        viewpoint18Result: 'focused_only',
+      }),
+    ).toEqual({
+      postDeployStatus: '配信済み・未検証',
+      reasonCode: 'FOCUSED_CHECK_ONLY',
+      summary:
+        '影響箇所の重点確認のみ完了しているため、第 12 節・観点 18 の全項目合格まで「配信済み・未検証」です',
+      historyPreserved: false,
+    });
+
+    expect(
+      classifyPostDeployObservation({
+        targetSha: SHA_B,
+        preReleaseDecision: '公開可能',
+        deployStatus: 'success',
+        liveRunningSha: SHA_B,
+        viewpoint18Result: 'unverifiable',
+      }),
+    ).toEqual({
+      postDeployStatus: '配信済み・未検証',
+      reasonCode: 'VIEWPOINT_18_UNVERIFIABLE',
+      summary:
+        '公開環境での観点 18 確認が完了できないため「配信済み・未検証」として記録します',
+      historyPreserved: false,
+    });
   });
 });
 
-describe('planPostDeployReminders', () => {
-  const TARGET_72: LandedTarget = {
-    kind: 'pr',
-    prNumber: 72,
-    prTitle: 'docs: 公開前チェックリスト整備',
-    targetSha: SHA_72,
-    mergedAt: '2026-12-18T08:00:00Z',
-  };
-  const TARGET_76: LandedTarget = {
-    kind: 'pr',
-    prNumber: 76,
-    prTitle: 'fix: 観点 18 判定更新',
-    targetSha: SHA_76,
-    mergedAt: '2026-12-18T09:00:00Z',
-  };
-  const TARGET_DIRECT: LandedTarget = {
-    kind: 'unmatched',
-    targetSha: SHA_DIRECT,
-    reason:
-      '対応するマージ済み PR を特定できませんでした（直接 push または PR 紐付けなし）',
-  };
-  const TARGET_LOOKUP_FAIL: LandedTarget = {
-    kind: 'unmatched',
-    targetSha: SHA_LOOKUP_FAIL,
-    reason: 'PR 照会に失敗したため対象 PR を特定できませんでした',
-  };
+describe('planPostDeployReminders & renderReminderComment', () => {
+  it('converges to 1 comment per deploy event, allows rollback of same SHA, ignores third-party fake markers, and renders rollback distinction without legacy ledger text', () => {
+    const targets = collectActualDeploymentTargets({
+      githubDeployments: [
+        {
+          id: 1,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T01:00:00Z ver=cf-ver-1 dep=cf-dep-1',
+          payload: makePayload({
+            deployEventId: 'deploy-run-1',
+            deployMode: 'forward',
+            preReleaseDecision: '公開可能',
+          }),
+          createdAt: '2026-12-19T01:00:00Z',
+        },
+        {
+          id: 2,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T02:00:00Z ver=cf-ver-1 dep=cf-dep-2',
+          payload: makePayload({
+            deployEventId: 'rb-20261219-0200',
+            deployMode: 'rollback',
+            baseDeployedSha: SHA_B,
+            preReleaseDecision: '公開保留',
+            rollbackFromSha: SHA_B,
+            rollbackToVersionId: 'cf-ver-1',
+          }),
+          createdAt: '2026-12-19T02:00:00Z',
+        },
+      ],
+    });
 
-  it('plans exactly 2 distinct PR reminders for consecutive merges (#72 + #76) and is idempotent on re-run', () => {
-    const initial: FakeRepoState = { prComments: {}, fallbackIssues: [] };
-    const metadata = {
-      [SHA_72]: {
-        workersBuildStatus: 'success' as const,
-        preReleaseDecision: '公開可能' as const,
-        mergeCandidateSha: SHA_CANDIDATE,
-      },
-      [SHA_76]: {
-        workersBuildStatus: 'in_progress' as const,
-        preReleaseDecision: '公開保留' as const,
-        mergeCandidateSha: null,
-      },
+    const existingIssue = {
+      number: 90,
+      title: '配信後確認（観点 18）: 本番配信版の追跡',
+      body: `${TRACKING_ISSUE_MARKER}\ntracking`,
+      user: { login: POST_DEPLOY_BOT_LOGIN },
+      state: 'open',
     };
+    const comments = [
+      {
+        user: { login: POST_DEPLOY_BOT_LOGIN },
+        body: `${formatReminderMarker('deploy-run-1', SHA_A)}\nbody`,
+      },
+      {
+        user: { login: 'attacker' },
+        body: `${formatReminderMarker('rb-20261219-0200', SHA_A)}\nfake`,
+      },
+    ];
 
-    const firstPlan = planWithState(initial, [TARGET_72, TARGET_76], metadata);
-    expect(firstPlan).toHaveLength(2);
-    expect(firstPlan[0]).toMatchObject({
-      kind: 'comment-pr',
-      prNumber: 72,
-      targetSha: SHA_72,
-    });
-    expect(firstPlan[1]).toMatchObject({
-      kind: 'comment-pr',
-      prNumber: 76,
-      targetSha: SHA_76,
-    });
+    expect(findTrackingIssueCandidates([existingIssue])).toHaveLength(1);
+    expect(
+      findTrackingIssueCandidates(
+        [{ ...existingIssue, user: { login: 'Rymetry' } }],
+        [POST_DEPLOY_BOT_LOGIN, 'rymetry'],
+      ),
+    ).toHaveLength(1);
 
-    const firstBody =
-      firstPlan[0].kind === 'comment-pr' ? firstPlan[0].body : '';
-    const secondBody =
-      firstPlan[1].kind === 'comment-pr' ? firstPlan[1].body : '';
-    expect(firstBody.split('\n', 1)[0]).toBe(formatReminderMarker(SHA_72, 72));
-    expect(firstBody).toContain(SHA_72);
-    expect(firstBody).toContain(SHA_CANDIDATE);
-    expect(firstBody).toContain(
-      'Workers Builds の成功だけでは `公開確認済み` になりません',
-    );
-    expect(firstBody).not.toContain('—');
-    expect(firstBody).not.toContain(' – ');
-
-    expect(secondBody.split('\n', 1)[0]).toBe(formatReminderMarker(SHA_76, 76));
-    expect(secondBody).toContain(
-      '公開前判定が `公開保留` の版は、観点 18 に合格しても `公開確認済み` にしません',
-    );
-    expect(secondBody).not.toContain('—');
-    expect(secondBody).not.toContain(' – ');
-
-    const { state: afterFirst } = apply(initial, firstPlan);
-    expect(afterFirst.prComments[72]).toHaveLength(1);
-    expect(afterFirst.prComments[76]).toHaveLength(1);
-    expect(afterFirst.fallbackIssues).toEqual([]);
-
-    expect(planWithState(afterFirst, [TARGET_72, TARGET_76], metadata)).toEqual(
-      [],
-    );
-  });
-
-  it('recovers cleanly from partial failure (posting #72 fails while #76 succeeds) with zero duplicates', () => {
-    const initial: FakeRepoState = { prComments: {}, fallbackIssues: [] };
-    const firstPlan = planWithState(initial, [TARGET_72, TARGET_76]);
-    const { state: halfDone, failedShas } = apply(initial, firstPlan, [SHA_72]);
-
-    expect(failedShas).toEqual([SHA_72]);
-    expect(halfDone.prComments[72]).toBeUndefined();
-    expect(halfDone.prComments[76]).toHaveLength(1);
-
-    const retryPlan = planWithState(halfDone, [TARGET_72, TARGET_76]);
-    expect(retryPlan).toHaveLength(1);
-    expect(retryPlan[0]).toMatchObject({
-      kind: 'comment-pr',
-      prNumber: 72,
-      targetSha: SHA_72,
-    });
-
-    const { state: recovered, failedShas: retryFailed } = apply(
-      halfDone,
-      retryPlan,
-    );
-    expect(retryFailed).toEqual([]);
-    expect(recovered.prComments[72]).toHaveLength(1);
-    expect(recovered.prComments[76]).toHaveLength(1);
-    expect(planWithState(recovered, [TARGET_72, TARGET_76])).toEqual([]);
-  });
-
-  it('never edits human comments and ignores spoofed non-bot markers, malformed markers, and unrelated markers', () => {
-    const humanResultComment = fromHuman(
-      '## 観点 18 確認結果\n- 稼働 SHA 確認済み\n- 全項目合格',
-    );
-    const spoofedByHuman = fromHuman(
-      `${formatReminderMarker(SHA_72, 72)}\n偽装マーカー`,
-      OUTSIDER,
-    );
-    const spoofedByNullUser: GitHubComment = {
-      body: `${formatReminderMarker(SHA_72, 72)}\n匿名ユーザー`,
-      user: null,
-    };
-    const unrelatedPrGuide = fromBot(
-      '<!-- pr-verification:guide -->\nPR 検証ガイド',
-    );
-    const wrongPrMarker = fromBot(
-      `${formatReminderMarker(SHA_72, 999)}\n別 PR 番号のマーカー`,
-    );
-    const malformedBotMarker = fromBot(
-      '<!-- post-deploy-check:v1 {"sha":"invalid"} -->\n壊れたマーカー',
-    );
-
-    const initial: FakeRepoState = {
-      prComments: {
-        72: [
-          humanResultComment,
-          spoofedByHuman,
-          spoofedByNullUser,
-          unrelatedPrGuide,
-          wrongPrMarker,
-          malformedBotMarker,
+    const actions = planPostDeployReminders({
+      targets,
+      trackingIssueCandidates: [existingIssue],
+      allTrackingIssueComments: comments,
+      includedPrsByEventId: {
+        'rb-20261219-0200': [
+          { number: 80, title: 'bump astro', authorLogin: 'dependabot[bot]' },
+          { number: 81, title: 'bump biome', authorLogin: 'dependabot[bot]' },
         ],
       },
-      fallbackIssues: [],
-    };
+      liveRunningSha: SHA_A,
+    });
 
-    const actions = planWithState(initial, [TARGET_72]);
     expect(actions).toHaveLength(1);
     expect(actions[0]).toMatchObject({
-      kind: 'comment-pr',
-      prNumber: 72,
-      targetSha: SHA_72,
+      kind: 'comment-tracking-issue',
+      issueNumber: 90,
+      deployEventId: 'rb-20261219-0200',
+      targetSha: SHA_A,
     });
-
-    const { state: after } = apply(initial, actions);
-    expect(after.prComments[72].slice(0, 6)).toEqual(initial.prComments[72]);
-    expect(after.prComments[72]).toHaveLength(7);
-    expect(planWithState(after, [TARGET_72])).toEqual([]);
-  });
-
-  it('recognizes existing bot comments saved with CRLF line endings', () => {
-    const crlfReminder = renderReminderComment(TARGET_72).replaceAll(
-      '\n',
-      '\r\n',
-    );
-    const state: FakeRepoState = {
-      prComments: { 72: [fromBot(crlfReminder)] },
-      fallbackIssues: [],
-    };
-
-    expect(planWithState(state, [TARGET_72])).toEqual([]);
-  });
-
-  it('routes unmatched commits to a new fallback tracking issue and recovers from partial notification failure', () => {
-    const initial: FakeRepoState = { prComments: {}, fallbackIssues: [] };
-    const firstPlan = planWithState(initial, [
-      TARGET_DIRECT,
-      TARGET_LOOKUP_FAIL,
-    ]);
-
-    expect(firstPlan).toHaveLength(1);
-    expect(firstPlan[0]).toMatchObject({
-      kind: 'create-fallback-issue',
-      title: UNMATCHED_ISSUE_TITLE,
-    });
-    if (firstPlan[0].kind !== 'create-fallback-issue') {
-      throw new Error('expected create-fallback-issue');
+    if (actions[0].kind === 'comment-tracking-issue') {
+      expect(actions[0].body).toContain(
+        '| 配信イベント ID | `rb-20261219-0200` |',
+      );
+      expect(actions[0].body).toContain('| 配信種別 | `rollback` |');
+      expect(actions[0].body).toContain(`| 配信対象 SHA | \`${SHA_A}\` |`);
+      expect(actions[0].body).toContain(`| 前回実配信 SHA | \`${SHA_B}\` |`);
+      expect(actions[0].body).toContain(`| 切り戻し元 SHA | \`${SHA_B}\` |`);
+      expect(actions[0].body).toContain(
+        '| 切り戻し先 Version ID | `cf-ver-1` |',
+      );
+      expect(actions[0].body).toContain('| 配信時の公開前判定 | `公開保留` |');
+      expect(actions[0].body).toContain(
+        '| 配信ステータス | 成功（`success`。配信成功だけでは `公開確認済み` になりません。公開 URL の稼働 SHA と観点 18 の確認が必要です） |',
+      );
+      expect(actions[0].body).toContain('| GitHub Deployment ID | `#2` |');
+      expect(actions[0].body).toContain(
+        `| 観測した公開 URL 稼働 SHA | \`${SHA_A}\` |`,
+      );
+      expect(actions[0].body).toContain('2 件、うち Dependabot 2 件');
+      expect(actions[0].body).toContain('/build-info.json');
+      expect(actions[0].body).toContain('切り戻し確認の注意');
+      expect(actions[0].body).toContain('（Version ID: `cf-ver-1`）');
+      expect(actions[0].body).not.toContain('record-deploy');
+      expect(actions[0].body).not.toContain('Release Gate');
+      expect(actions[0].body).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
     }
-    expect(firstPlan[0].body.split('\n', 1)[0]).toBe(UNMATCHED_ISSUE_MARKER);
-    expect(firstPlan[0].notifications).toHaveLength(2);
-    expect(firstPlan[0].notifications[0].targetSha).toBe(SHA_DIRECT);
-    expect(firstPlan[0].notifications[0].body).toContain(SHA_DIRECT);
-    expect(firstPlan[0].notifications[0].body).toContain(TARGET_DIRECT.reason);
-    expect(firstPlan[0].notifications[1].targetSha).toBe(SHA_LOOKUP_FAIL);
-    expect(firstPlan[0].notifications[1].body).toContain(SHA_LOOKUP_FAIL);
-    expect(firstPlan[0].notifications[1].body).toContain(
-      TARGET_LOOKUP_FAIL.reason,
-    );
 
-    const { state: halfDone, failedShas } = apply(initial, firstPlan, [
-      SHA_LOOKUP_FAIL,
-    ]);
-    expect(failedShas).toEqual([SHA_LOOKUP_FAIL]);
-    expect(halfDone.fallbackIssues).toHaveLength(1);
-    expect(halfDone.fallbackIssues[0].comments).toHaveLength(1);
+    const afterActions = planPostDeployReminders({
+      targets,
+      trackingIssueCandidates: [existingIssue],
+      allTrackingIssueComments: [
+        ...comments,
+        {
+          user: { login: POST_DEPLOY_BOT_LOGIN },
+          body: `${formatReminderMarker('rb-20261219-0200', SHA_A)}\nposted`,
+        },
+      ],
+    });
+    expect(afterActions).toEqual([]);
+  });
 
-    const retryPlan = planWithState(halfDone, [
-      TARGET_DIRECT,
-      TARGET_LOOKUP_FAIL,
-    ]);
-    expect(retryPlan).toHaveLength(1);
-    expect(retryPlan[0]).toMatchObject({
-      kind: 'comment-fallback-issue',
-      issueNumber: halfDone.fallbackIssues[0].number,
-      targetSha: SHA_LOOKUP_FAIL,
+  it('never replays historical deployments when a completed tracking issue is closed (Bug B)', () => {
+    const targets = collectActualDeploymentTargets({
+      githubDeployments: [
+        {
+          id: 10,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T01:00:00Z ver=cf-ver-10 dep=cf-dep-10',
+          payload: makePayload({ deployEventId: 'deploy-run-10' }),
+          createdAt: '2026-12-19T01:00:00Z',
+        },
+        {
+          id: 11,
+          sha: SHA_B,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T02:00:00Z ver=cf-ver-11 dep=cf-dep-11',
+          payload: makePayload({
+            deployEventId: 'deploy-run-11',
+            baseDeployedSha: SHA_A,
+          }),
+          createdAt: '2026-12-19T02:00:00Z',
+        },
+      ],
     });
 
-    const { state: recovered } = apply(halfDone, retryPlan);
-    expect(recovered.fallbackIssues[0].comments).toHaveLength(2);
+    const closedIssueComments = [
+      {
+        user: { login: POST_DEPLOY_BOT_LOGIN },
+        body: `${formatReminderMarker('deploy-run-10', SHA_A)}\nverified and closed`,
+      },
+      {
+        user: { login: POST_DEPLOY_BOT_LOGIN },
+        body: `${formatReminderMarker('deploy-run-11', SHA_B)}\nverified and closed`,
+      },
+    ];
+
+    // 0 open tracking issues, all targets already notified on closed issue -> zero actions (no new issue created)
     expect(
-      planWithState(recovered, [TARGET_DIRECT, TARGET_LOOKUP_FAIL]),
+      planPostDeployReminders({
+        targets,
+        trackingIssueCandidates: [],
+        allTrackingIssueComments: closedIssueComments,
+      }),
+    ).toEqual([]);
+
+    // New deployment deploy-run-12 arrives with 0 open tracking issues -> creates new issue with ONLY deploy-run-12
+    const targetsWithNew = collectActualDeploymentTargets({
+      githubDeployments: [
+        {
+          id: 10,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({ deployEventId: 'deploy-run-10' }),
+          createdAt: '2026-12-19T01:00:00Z',
+        },
+        {
+          id: 11,
+          sha: SHA_B,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({ deployEventId: 'deploy-run-11' }),
+          createdAt: '2026-12-19T02:00:00Z',
+        },
+        {
+          id: 12,
+          sha: SHA_C,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: makePayload({
+            deployEventId: 'deploy-run-12',
+            baseDeployedSha: SHA_B,
+          }),
+          createdAt: '2026-12-19T03:00:00Z',
+        },
+      ],
+    });
+
+    const newIssuePlan = planPostDeployReminders({
+      targets: targetsWithNew,
+      trackingIssueCandidates: [],
+      allTrackingIssueComments: [
+        ...closedIssueComments,
+        // Spoofed comment by non-bot on closed issue must NOT suppress deploy-run-12
+        {
+          user: { login: 'spoof-user' },
+          body: `${formatReminderMarker('deploy-run-12', SHA_C)}\nfake`,
+        },
+      ],
+    });
+
+    expect(newIssuePlan).toHaveLength(1);
+    expect(newIssuePlan[0].kind).toBe('create-tracking-issue');
+    if (newIssuePlan[0].kind === 'create-tracking-issue') {
+      expect(
+        newIssuePlan[0].notifications.map((n) => [
+          n.deployEventId,
+          n.targetSha,
+        ]),
+      ).toEqual([['deploy-run-12', SHA_C]]);
+    }
+
+    // historicalNotifiedKeys also deduplicates cleanly
+    expect(
+      planPostDeployReminders({
+        targets: targetsWithNew,
+        trackingIssueCandidates: [],
+        historicalNotifiedKeys: new Set([
+          `deploy-run-10:${SHA_A}`,
+          `deploy-run-11:${SHA_B}`,
+          `deploy-run-12:${SHA_C}`,
+        ]),
+      }),
     ).toEqual([]);
   });
 
-  it('ignores spoofed comments on the fallback issue and counts only markers from the issue author', () => {
-    const trackingIssue: FakeIssue = {
-      number: 300,
-      title: UNMATCHED_ISSUE_TITLE,
-      body: `${UNMATCHED_ISSUE_MARKER}\n追跡 Issue`,
-      user: BOT,
-      comments: [
-        fromHuman(
-          `${formatReminderMarker(SHA_DIRECT, null)}\n第三者による偽装コメント`,
-          OUTSIDER,
-        ),
+  it('creates tracking issue when none exists, fails safely on multiple open tracking issues, and collects bot-only notified keys', () => {
+    const targets = collectActualDeploymentTargets({
+      githubDeployments: [
         {
-          body: `${formatReminderMarker(SHA_DIRECT, null)}\nユーザー不明`,
-          user: null,
+          id: 50,
+          sha: SHA_C,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription:
+            'v1 at=2026-12-19T03:00:00Z ver=cf-ver-50 dep=cf-dep-50',
+          payload: makePayload({
+            deployEventId: 'deploy-run-50',
+            preReleaseDecision: '公開可能',
+          }),
+          createdAt: '2026-12-19T03:00:00Z',
         },
-        fromBot(
-          `${formatReminderMarker(SHA_DIRECT, 72)}\nPR 番号付きマーカーは未特定扱いしない`,
-        ),
       ],
-    };
-
-    const actions = planWithState(
-      { prComments: {}, fallbackIssues: [trackingIssue] },
-      [TARGET_DIRECT],
-    );
-    expect(actions).toHaveLength(1);
-    expect(actions[0]).toMatchObject({
-      kind: 'comment-fallback-issue',
-      issueNumber: 300,
-      targetSha: SHA_DIRECT,
     });
 
-    const issueWithNullAuthor: FakeIssue = {
-      ...trackingIssue,
-      user: null,
-      comments: [
+    const createPlan = planPostDeployReminders({
+      targets,
+      trackingIssueCandidates: [],
+      trackingIssueComments: [],
+    });
+    expect(createPlan).toHaveLength(1);
+    expect(createPlan[0].kind).toBe('create-tracking-issue');
+    if (createPlan[0].kind === 'create-tracking-issue') {
+      const body = createPlan[0].notifications[0].body;
+      expect(body).not.toContain('record-deploy');
+      expect(body).not.toContain('Release Gate');
+      expect(body).toContain('cf-ver-50');
+      expect(body).toContain('cf-dep-50');
+      expect(body).toContain('2026-12-19T03:00:00Z');
+      expect(body).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
+    }
+
+    const dupPlan = planPostDeployReminders({
+      targets,
+      trackingIssueCandidates: [
         {
-          body: `${formatReminderMarker(SHA_DIRECT, null)}\nnull 同士で一致させない`,
-          user: null,
+          number: 1,
+          title: 'a',
+          body: TRACKING_ISSUE_MARKER,
+          user: { login: POST_DEPLOY_BOT_LOGIN },
+          state: 'open',
+        },
+        {
+          number: 2,
+          title: 'b',
+          body: TRACKING_ISSUE_MARKER,
+          user: { login: POST_DEPLOY_BOT_LOGIN },
+          state: 'open',
         },
       ],
-    };
-    expect(
-      planWithState({ prComments: {}, fallbackIssues: [issueWithNullAuthor] }, [
-        TARGET_DIRECT,
-      ]),
-    ).toHaveLength(1);
-  });
-
-  it('deduplicates repeated PR and unmatched targets within a single planning call', () => {
-    const actions = planWithState({ prComments: {}, fallbackIssues: [] }, [
-      TARGET_72,
-      TARGET_72,
-      TARGET_DIRECT,
-      TARGET_DIRECT,
+      trackingIssueComments: [],
+    });
+    expect(dupPlan).toEqual([
+      {
+        kind: 'fail',
+        message:
+          '配信後確認の追跡 Issue が複数見つかりました（#1, #2）。1 件に整理して再実行してください',
+      },
     ]);
 
-    expect(actions).toHaveLength(2);
-    expect(actions[0]).toMatchObject({
-      kind: 'comment-pr',
-      prNumber: 72,
-      targetSha: SHA_72,
+    const body = renderReminderComment(targets[0], {
+      siteUrl: 'https://example.workers.dev/',
     });
-    expect(actions[1]).toMatchObject({
-      kind: 'create-fallback-issue',
-    });
-    if (actions[1].kind === 'create-fallback-issue') {
-      expect(actions[1].notifications).toHaveLength(1);
-      expect(actions[1].notifications[0].targetSha).toBe(SHA_DIRECT);
-    }
+    expect(body).toContain('https://example.workers.dev/build-info.json');
+    expect(body).not.toContain('切り戻し確認の注意');
+    expect(body).not.toContain('切り戻し元 SHA');
+    expect(body).not.toContain('#### この配信に含まれる PR');
+
+    expect([
+      ...collectAlreadyNotifiedKeys(
+        [
+          {
+            user: { login: '  GITHUB-ACTIONS[BOT]  ' },
+            body: `${formatReminderMarker('deploy-run-50', SHA_C)}\nok`,
+          },
+          {
+            user: { login: POST_DEPLOY_BOT_LOGIN },
+            body: 'plain bot comment without marker',
+          },
+          {
+            user: null,
+            body: `${formatReminderMarker('deploy-run-51', SHA_B)}\nno-user`,
+          },
+          {
+            user: { login: 'other-user' },
+            body: `${formatReminderMarker('deploy-run-99', SHA_A)}\nspoof`,
+          },
+        ],
+        `  ${POST_DEPLOY_BOT_LOGIN}  `,
+      ),
+    ]).toEqual([`deploy-run-50:${SHA_C}`]);
   });
 
-  it.each([
-    ['unmatched targets exist', [TARGET_DIRECT]],
-    ['only PR targets exist', [TARGET_72]],
-    ['no targets exist', []],
-  ])(
-    'fails loudly without emitting writes when 2+ fallback issues exist and %s',
-    (_, targets) => {
-      const first: FakeIssue = {
-        number: 301,
-        title: UNMATCHED_ISSUE_TITLE,
-        body: `${UNMATCHED_ISSUE_MARKER}\n1 件目`,
-        user: BOT,
-        comments: [],
-      };
-      const second: FakeIssue = {
-        number: 302,
-        title: UNMATCHED_ISSUE_TITLE,
-        body: `${UNMATCHED_ISSUE_MARKER}\n2 件目`,
-        user: BOT,
-        comments: [],
-      };
-
-      expect(
-        planWithState(
-          { prComments: {}, fallbackIssues: [first, second] },
-          targets,
-        ),
-      ).toEqual([
+  it('filters tracking issue candidates strictly and plans empty/deduped/rendered edge cases accurately', () => {
+    const validBotIssue = {
+      number: 10,
+      title: TRACKING_ISSUE_TITLE,
+      body: `${TRACKING_ISSUE_MARKER}\ntracking`,
+      user: { login: '  GitHub-Actions[BOT]  ' },
+      state: 'open',
+    };
+    const validOwnerIssue = {
+      number: 11,
+      title: TRACKING_ISSUE_TITLE,
+      body: TRACKING_ISSUE_MARKER,
+      user: { login: 'Rymetry' },
+      state: 'open',
+    };
+    const filtered = findTrackingIssueCandidates(
+      [
+        validBotIssue,
+        validOwnerIssue,
         {
-          kind: 'fail',
-          message:
-            '管理マーカー付きの open な post-deploy-check Issue が複数あります（#301, #302）。1 件だけ残して再実行してください',
+          number: 12,
+          title: 'PR with marker',
+          body: TRACKING_ISSUE_MARKER,
+          user: { login: POST_DEPLOY_BOT_LOGIN },
+          pull_request: {},
         },
+        {
+          number: 13,
+          title: 'wrong first line',
+          body: `intro\n${TRACKING_ISSUE_MARKER}`,
+          user: { login: POST_DEPLOY_BOT_LOGIN },
+        },
+        {
+          number: 14,
+          title: 'null body',
+          body: null,
+          user: { login: POST_DEPLOY_BOT_LOGIN },
+        },
+        {
+          number: 15,
+          title: 'null user',
+          body: TRACKING_ISSUE_MARKER,
+          user: null,
+        },
+        {
+          number: 16,
+          title: 'empty login',
+          body: TRACKING_ISSUE_MARKER,
+          user: { login: '' },
+        },
+        {
+          number: 17,
+          title: 'unauthorized author',
+          body: TRACKING_ISSUE_MARKER,
+          user: { login: 'attacker' },
+        },
+      ],
+      ['', '  ', `  ${POST_DEPLOY_BOT_LOGIN}  `, '  rymetry  '],
+    );
+    expect(filtered.map((issue) => issue.number)).toEqual([10, 11]);
+
+    // Empty targets produces no actions even when multiple tracking issues exist
+    expect(
+      planPostDeployReminders({
+        targets: [],
+        trackingIssueCandidates: [validBotIssue, validOwnerIssue],
+      }),
+    ).toEqual([]);
+
+    // Duplicate targets in the same call only schedule a single notification
+    const rollbackMinimalTarget = {
+      deployEventId: 'rb-minimal-1',
+      targetSha: SHA_A,
+      baseDeployedSha: null,
+      deployMode: 'rollback' as const,
+      deployStatus: 'success' as const,
+      preReleaseDecision: '公開保留' as const,
+      cloudflareVersionId: null,
+      cloudflareDeploymentId: null,
+      githubDeploymentId: null,
+      deployedAt: null,
+      rollbackFromSha: null,
+      rollbackToVersionId: null,
+      reason: '',
+    };
+    const dedupPlan = planPostDeployReminders({
+      targets: [rollbackMinimalTarget, rollbackMinimalTarget],
+      trackingIssueCandidates: [],
+      includedPrsByEventId: {
+        'rb-minimal-1': [
+          { number: 91, title: 'human fix', authorLogin: 'rymetry' },
+          { number: 92, title: 'bump vitest', authorLogin: 'dependabot[bot]' },
+        ],
+      },
+    });
+    expect(dedupPlan).toHaveLength(1);
+    expect(dedupPlan[0].kind).toBe('create-tracking-issue');
+    if (dedupPlan[0].kind === 'create-tracking-issue') {
+      expect(dedupPlan[0].title).toBe(TRACKING_ISSUE_TITLE);
+      expect(dedupPlan[0].body).toBe(renderTrackingIssueBody());
+      expect(dedupPlan[0].body.split('\n')).toEqual([
+        '<!-- post-deploy-check:deployments -->',
+        '# 配信後確認（観点 18）: 本番配信版の追跡',
+        '',
+        'この Issue は実際の本番配信（通常配信・先行配信・再配信・切り戻し）1 回につき 1 件の観点 18 確認リマインドを集約して追跡します。',
+        '未配信の `main` マージ（公開保留中の Dependabot 自動マージ等）に対しては通知を発行しません。',
       ]);
-    },
-  );
+      expect(dedupPlan[0].notifications).toHaveLength(1);
+      const commentBody = dedupPlan[0].notifications[0].body;
+      expect(commentBody).toContain(
+        `### 配信後確認（観点 18）待ち: \`${SHA_A.slice(0, 7)}\`（\`rollback\`）`,
+      );
+      expect(commentBody).toContain(
+        '| 前回実配信 SHA | なし（初回または基準未登録） |',
+      );
+      expect(commentBody).toContain('| 切り戻し元 SHA | 未記録 |');
+      expect(commentBody).toContain('| 切り戻し先 Version ID | 未記録 |');
+      expect(commentBody).toContain('| Cloudflare 配信日時 | 未記録 |');
+      expect(commentBody).toContain(
+        '| Cloudflare Version / Deployment ID | `未記録` / `未記録` |',
+      );
+      expect(commentBody).toContain('| GitHub Deployment ID | 未記録 |');
+      expect(commentBody).toContain(
+        '| 観測した公開 URL 稼働 SHA | 未取得（確認時に照合） |',
+      );
+      expect(commentBody).toContain(
+        '復元された切り戻し先バージョンの元のビルド時の情報を返すため',
+      );
+      expect(commentBody).toContain('2 件、うち Dependabot 1 件');
+      expect(commentBody).toContain('\n- #91 human fix\n');
+      expect(commentBody).toContain('\n- #92 bump vitest [Dependabot]\n');
+      expect(commentBody).toContain(
+        'https://e2e-zero-to-hero.rymetry.workers.dev/build-info.json',
+      );
+    }
+
+    // trackingIssueComments alone also deduplicates notifications
+    expect(
+      planPostDeployReminders({
+        targets: [rollbackMinimalTarget],
+        trackingIssueCandidates: [validBotIssue],
+        trackingIssueComments: [
+          {
+            user: { login: POST_DEPLOY_BOT_LOGIN },
+            body: `${formatReminderMarker('rb-minimal-1', SHA_A)}\ndone`,
+          },
+        ],
+      }),
+    ).toEqual([]);
+  });
 });

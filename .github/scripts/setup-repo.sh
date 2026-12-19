@@ -62,13 +62,15 @@ gh repo edit "$REPO" \
   --enable-discussions=false \
   --enable-wiki=false \
   --delete-branch-on-merge \
-  --enable-auto-merge
+  --enable-auto-merge \
+  --enable-rebase-merge=false
 
 echo "  Projects: OFF"
 echo "  Discussions: OFF"
 echo "  Wiki: OFF"
 echo "  Delete branch on merge: ON"
 echo "  Auto-merge: ON"
+echo "  Rebase merge: OFF (Squash / Merge commit only)"
 
 if ! gh label create docs-sync --repo "$REPO" --force --color 0075ca --description "上流 e2e リリース追従" >/dev/null; then
   echo "❌ docs-sync ラベルを作成できませんでした。上の gh のエラーを直してから、このスクリプトを再実行してください" >&2
@@ -77,7 +79,7 @@ fi
 echo "  Label docs-sync: ready"
 
 for label_spec in \
-  "release-gate|d93f0b|Release Gate 状態台帳" \
+  "release-hold|d93f0b|公開保留管理（Closes # で参照禁止）" \
   "post-deploy-check|fbca04|配信後の公開環境確認（観点 18）"; do
   IFS='|' read -r label_name label_color label_desc <<<"$label_spec"
   if ! gh label create "$label_name" --repo "$REPO" --force --color "$label_color" --description "$label_desc" >/dev/null; then
@@ -152,19 +154,22 @@ if gh api -X PUT "repos/$REPO/branches/main/protection" \
   "required_pull_request_reviews": {
     "required_approving_review_count": 0
   },
-  "enforce_admins": false,
+  "enforce_admins": true,
   "restrictions": null,
   "required_status_checks": {
-    "strict": false,
-    "contexts": ["check"]
+    "strict": true,
+    "checks": [
+      { "context": "check", "app_id": 15368 }
+    ]
   },
   "allow_force_pushes": false,
   "allow_deletions": false
 }
 PROTECTION
   echo "  PR required: ON (0 approvals, self-merge OK)"
-  echo "  Required check: check (.github/workflows/ci.yml)"
-  echo "  Admin bypass: ON"
+  echo "  Required check: context='check' (app_id=15368, UI='CI / check')"
+  echo "  Strict up-to-date: ON"
+  echo "  Enforce admins: ON"
   echo "  Force push: BLOCKED"
   echo "  Branch deletion: BLOCKED"
 else
@@ -196,4 +201,5 @@ echo "  1. 依存とプラグインを入れる（README の手順 3）"
 echo "  2. エージェントに相談してアーキテクチャを決める（README の手順 4）"
 echo "  3. README.md と AGENTS.md をプロジェクト固有の内容に書き換える"
 echo "  4. Settings > Security で Private vulnerability reporting を有効化する（UI のみ）"
+echo "  5. 本番配信制御を使う場合は docs/release-gate-operations.md に従い production / production-manual Environment・保留管理 Issue（RELEASE_HOLD_ISSUE_NUMBER）・SITE_URL を設定し、本番移行順（旧 Workers Builds 停止 → 保護適用・読み戻し → seed-baseline）に従って切り替える"
 echo ""

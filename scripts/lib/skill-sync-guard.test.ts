@@ -1,16 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALLOWED_SKILLS,
+  ALLOWED_SYMLINKS,
+  buildSkillSyncSummaryLines,
   evaluatePostSyncCheck,
   isAllowedSkillFilePath,
   isSafeRelativePosixPath,
   type LiveDependabotPr,
   MAX_FILE_BYTES,
   MAX_TOTAL_BYTES,
+  parseTargetPackages,
   type SkillSyncBundle,
   strictBase64ByteLength,
   validateSkillSyncBundle,
   validateSkillSyncBundleContent,
 } from './skill-sync-guard.mjs';
+import {
+  allowedSkillsForPackages,
+  allowedSymlinksForPackages,
+} from './skill-sync-manifest.mjs';
 
 const REPO = 'org/e2e-zero-to-hero';
 const HEAD_SHA_1 = '1111111111111111111111111111111111111111';
@@ -19,6 +27,8 @@ const NEW_HEAD_SHA = '3333333333333333333333333333333333333333';
 
 const HELLO_BASE64 = Buffer.from('hello world\n', 'utf8').toString('base64');
 const SKILL_MD_BASE64 = Buffer.from('# Skill\n', 'utf8').toString('base64');
+const LICENSE_BASE64 = Buffer.from('Apache-2.0\n', 'utf8').toString('base64');
+const NOTICE_BASE64 = Buffer.from('Notice\n', 'utf8').toString('base64');
 
 function makeLivePr(
   overrides: Partial<LiveDependabotPr> = {},
@@ -40,6 +50,7 @@ function makeBundle(overrides: Partial<SkillSyncBundle> = {}): SkillSyncBundle {
     prNumber: 55,
     headRef: 'dependabot/npm_and_yarn/mizchi/mutator-0.6.0',
     expectedHeadSha: HEAD_SHA_1,
+    targetPackages: ['@mizchi/mutator'],
     files: [
       {
         kind: 'symlink',
@@ -67,7 +78,40 @@ function makeBundle(overrides: Partial<SkillSyncBundle> = {}): SkillSyncBundle {
   };
 }
 
-describe('path and base64 primitives', () => {
+describe('manifest-derived constants, targetPackages parser, and path/base64 primitives', () => {
+  it('derives ALLOWED_SKILLS and ALLOWED_SYMLINKS from skill-sync-manifest', () => {
+    expect(ALLOWED_SKILLS).toEqual(allowedSkillsForPackages());
+    expect(ALLOWED_SYMLINKS).toEqual(allowedSymlinksForPackages());
+  });
+
+  it('parses comma-separated TARGET_PACKAGES into manifest order and rejects empty or disallowed entries', () => {
+    expect(parseTargetPackages('@mizchi/mutator')).toEqual(['@mizchi/mutator']);
+    expect(parseTargetPackages('e2e')).toEqual(['e2e']);
+    expect(parseTargetPackages(' e2e , @mizchi/mutator ')).toEqual([
+      '@mizchi/mutator',
+      'e2e',
+    ]);
+    expect(parseTargetPackages('e2e, e2e')).toEqual(['e2e']);
+
+    for (const empty of [undefined, null, '', '   ']) {
+      expect(() => parseTargetPackages(empty)).toThrow(
+        'TARGET_PACKAGES はカンマ区切りで 1 件以上指定してください',
+      );
+    }
+
+    for (const badSegment of ['e2e,', ',e2e', 'e2e,,@mizchi/mutator']) {
+      expect(() => parseTargetPackages(badSegment)).toThrow(
+        `TARGET_PACKAGES に空の要素が含まれています: ${badSegment}`,
+      );
+    }
+
+    for (const disallowed of ['astro', '@e2e-dev/core', 'e2e,astro']) {
+      expect(() => parseTargetPackages(disallowed)).toThrow(
+        'TARGET_PACKAGES に許可対象外のパッケージが含まれています:',
+      );
+    }
+  });
+
   it('accepts safe relative POSIX paths and rejects traversal, absolute, Windows, null, empty, and .git segments', () => {
     expect(isSafeRelativePosixPath('.agents/skills/mutator/SKILL.md')).toBe(
       true,
@@ -94,7 +138,7 @@ describe('path and base64 primitives', () => {
     }
   });
 
-  it('allows only files strictly inside .agents/skills/(mutator|mutation-test-loop)/', () => {
+  it('allows only files strictly inside manifest-approved skill directories (or an explicit subset)', () => {
     expect(isAllowedSkillFilePath('.agents/skills/mutator/SKILL.md')).toBe(
       true,
     );
@@ -104,14 +148,37 @@ describe('path and base64 primitives', () => {
     expect(
       isAllowedSkillFilePath('.agents/skills/mutation-test-loop/LICENSE'),
     ).toBe(true);
+    expect(isAllowedSkillFilePath('.agents/skills/e2e/SKILL.md')).toBe(true);
+    expect(
+      isAllowedSkillFilePath('.agents/skills/e2e/references/setup.md'),
+    ).toBe(true);
+    expect(isAllowedSkillFilePath('.agents/skills/e2e/NOTICE')).toBe(true);
+
+    // Explicit subset rejects skills outside that subset.
+    expect(
+      isAllowedSkillFilePath(
+        '.agents/skills/e2e/SKILL.md',
+        allowedSkillsForPackages(['@mizchi/mutator']),
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedSkillFilePath(
+        '.agents/skills/mutator/SKILL.md',
+        allowedSkillsForPackages(['e2e']),
+      ),
+    ).toBe(false);
 
     for (const disallowed of [
       '.agents/skills/mutator',
       '.agents/skills/mutation-test-loop',
+      '.agents/skills/e2e',
       '.agents/skills/other-skill/SKILL.md',
+      '.agents/skills/writing-unit-tests/SKILL.md',
       '.agents/other/mutator/SKILL.md',
       '.agents/hooks/self-test.sh',
       '.claude/skills/mutator/SKILL.md',
+      '.claude/skills/e2e/SKILL.md',
+      'tracking/release.lock.json',
       'scripts/apply-skill-sync.mjs',
       '.github/workflows/ci.yml',
       '.agents/skills/mutator/../other/SKILL.md',
@@ -161,6 +228,7 @@ describe('validateSkillSyncBundle', () => {
 
     expect(res).toEqual({
       ok: true,
+      normalizedTargetPackages: ['@mizchi/mutator'],
       normalizedFiles: [
         {
           kind: 'file',
@@ -190,6 +258,320 @@ describe('validateSkillSyncBundle', () => {
     });
   });
 
+  it('scopes allowed files, deletes, and symlinks strictly to targetPackages (mutator-only, e2e-only, and group PR)', () => {
+    // e2e-only PR bundle writing SKILL.md, references/setup.md, LICENSE, NOTICE, and symlink SUCCEEDS.
+    const e2eResult = validateSkillSyncBundle({
+      bundle: makeBundle({
+        targetPackages: ['e2e'],
+        files: [
+          {
+            kind: 'file',
+            path: '.agents/skills/e2e/SKILL.md',
+            mode: '100644',
+            contentBase64: SKILL_MD_BASE64,
+          },
+          {
+            kind: 'file',
+            path: '.agents/skills/e2e/references/setup.md',
+            mode: '100644',
+            contentBase64: HELLO_BASE64,
+          },
+          {
+            kind: 'file',
+            path: '.agents/skills/e2e/LICENSE',
+            mode: '100644',
+            contentBase64: LICENSE_BASE64,
+          },
+          {
+            kind: 'file',
+            path: '.agents/skills/e2e/NOTICE',
+            mode: '100644',
+            contentBase64: NOTICE_BASE64,
+          },
+          {
+            kind: 'symlink',
+            path: '.claude/skills/e2e',
+            target: '../../.agents/skills/e2e',
+          },
+        ],
+        deletedPaths: ['.agents/skills/e2e/references/old.md'],
+      }),
+      livePr: makeLivePr(),
+      repoFullName: REPO,
+      expectedTargetPackages: ['e2e'],
+    });
+    expect(e2eResult).toEqual({
+      ok: true,
+      normalizedTargetPackages: ['e2e'],
+      normalizedFiles: [
+        {
+          kind: 'file',
+          path: '.agents/skills/e2e/LICENSE',
+          mode: '100644',
+          contentBase64: LICENSE_BASE64,
+          byteLength: 11,
+        },
+        {
+          kind: 'file',
+          path: '.agents/skills/e2e/NOTICE',
+          mode: '100644',
+          contentBase64: NOTICE_BASE64,
+          byteLength: 7,
+        },
+        {
+          kind: 'file',
+          path: '.agents/skills/e2e/SKILL.md',
+          mode: '100644',
+          contentBase64: SKILL_MD_BASE64,
+          byteLength: 8,
+        },
+        {
+          kind: 'file',
+          path: '.agents/skills/e2e/references/setup.md',
+          mode: '100644',
+          contentBase64: HELLO_BASE64,
+          byteLength: 12,
+        },
+        {
+          kind: 'symlink',
+          path: '.claude/skills/e2e',
+          target: '../../.agents/skills/e2e',
+        },
+      ],
+      normalizedDeletes: ['.agents/skills/e2e/references/old.md'],
+      totalBytes: 38,
+    });
+
+    // @mizchi/mutator-only PR bundle attempting to touch e2e files, symlink, or deletes is REJECTED.
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({
+          targetPackages: ['@mizchi/mutator'],
+          files: [
+            {
+              kind: 'file',
+              path: '.agents/skills/e2e/SKILL.md',
+              mode: '100644',
+              contentBase64: SKILL_MD_BASE64,
+            },
+          ],
+          deletedPaths: [],
+        }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DISALLOWED_FILE_PATH' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({
+          targetPackages: ['@mizchi/mutator'],
+          files: [
+            {
+              kind: 'symlink',
+              path: '.claude/skills/e2e',
+              target: '../../.agents/skills/e2e',
+            },
+          ],
+          deletedPaths: [],
+        }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DISALLOWED_SYMLINK_PATH' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({
+          targetPackages: ['@mizchi/mutator'],
+          files: [],
+          deletedPaths: ['.agents/skills/e2e/SKILL.md'],
+        }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DISALLOWED_DELETE_PATH' });
+
+    // e2e-only PR bundle attempting to touch mutator files or symlink is REJECTED.
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({
+          targetPackages: ['e2e'],
+          files: [
+            {
+              kind: 'file',
+              path: '.agents/skills/mutator/SKILL.md',
+              mode: '100644',
+              contentBase64: HELLO_BASE64,
+            },
+          ],
+          deletedPaths: [],
+        }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DISALLOWED_FILE_PATH' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({
+          targetPackages: ['e2e'],
+          files: [
+            {
+              kind: 'symlink',
+              path: '.claude/skills/mutator',
+              target: '../../.agents/skills/mutator',
+            },
+          ],
+          deletedPaths: [],
+        }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DISALLOWED_SYMLINK_PATH' });
+
+    // Group PR ['e2e', '@mizchi/mutator'] writing both packages SUCCEEDS and normalizes order.
+    const groupResult = validateSkillSyncBundle({
+      bundle: makeBundle({
+        targetPackages: ['e2e', '@mizchi/mutator'],
+        files: [
+          {
+            kind: 'file',
+            path: '.agents/skills/e2e/SKILL.md',
+            mode: '100644',
+            contentBase64: SKILL_MD_BASE64,
+          },
+          {
+            kind: 'file',
+            path: '.agents/skills/mutator/SKILL.md',
+            mode: '100644',
+            contentBase64: HELLO_BASE64,
+          },
+          {
+            kind: 'symlink',
+            path: '.claude/skills/e2e',
+            target: '../../.agents/skills/e2e',
+          },
+          {
+            kind: 'symlink',
+            path: '.claude/skills/mutator',
+            target: '../../.agents/skills/mutator',
+          },
+        ],
+        deletedPaths: [],
+      }),
+      livePr: makeLivePr(),
+      repoFullName: REPO,
+      expectedTargetPackages: ['@mizchi/mutator', 'e2e'],
+    });
+    expect(groupResult).toMatchObject({
+      ok: true,
+      normalizedTargetPackages: ['@mizchi/mutator', 'e2e'],
+      totalBytes: 20,
+    });
+
+    // tracking/release.lock.json is ALWAYS rejected even in a full group PR.
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({
+          targetPackages: ['@mizchi/mutator', 'e2e'],
+          files: [
+            {
+              kind: 'file',
+              path: 'tracking/release.lock.json',
+              mode: '100644',
+              contentBase64: HELLO_BASE64,
+            },
+          ],
+          deletedPaths: [],
+        }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DISALLOWED_FILE_PATH' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({
+          targetPackages: ['@mizchi/mutator', 'e2e'],
+          files: [],
+          deletedPaths: ['tracking/release.lock.json'],
+        }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DISALLOWED_DELETE_PATH' });
+  });
+
+  it('rejects missing, invalid, duplicate, disallowed, or mismatched targetPackages', () => {
+    expect(
+      validateSkillSyncBundle({
+        bundle: { ...makeBundle(), targetPackages: undefined },
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'INVALID_TARGET_PACKAGES' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({ targetPackages: [] }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'INVALID_TARGET_PACKAGES' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({ targetPackages: ['astro'] }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DISALLOWED_TARGET_PACKAGE' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({ targetPackages: ['@e2e-dev/core'] }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DISALLOWED_TARGET_PACKAGE' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({ targetPackages: ['e2e', 'e2e'] }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+      }),
+    ).toMatchObject({ ok: false, code: 'DUPLICATE_TARGET_PACKAGE' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({ targetPackages: ['@mizchi/mutator'] }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+        expectedTargetPackages: ['e2e'],
+      }),
+    ).toMatchObject({ ok: false, code: 'TARGET_PACKAGES_MISMATCH' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({ targetPackages: ['@mizchi/mutator'] }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+        expectedTargetPackages: ['@mizchi/mutator', 'e2e'],
+      }),
+    ).toMatchObject({ ok: false, code: 'TARGET_PACKAGES_MISMATCH' });
+
+    expect(
+      validateSkillSyncBundle({
+        bundle: makeBundle({ targetPackages: ['@mizchi/mutator'] }),
+        livePr: makeLivePr(),
+        repoFullName: REPO,
+        expectedTargetPackages: [],
+      }),
+    ).toMatchObject({ ok: false, code: 'INVALID_TARGET_PACKAGES' });
+  });
+
   it('accepts the mutation-test-loop allowlisted symlink and delete-only bundles', () => {
     expect(
       validateSkillSyncBundle({
@@ -208,6 +590,7 @@ describe('validateSkillSyncBundle', () => {
       }),
     ).toEqual({
       ok: true,
+      normalizedTargetPackages: ['@mizchi/mutator'],
       normalizedFiles: [
         {
           kind: 'symlink',
@@ -230,6 +613,7 @@ describe('validateSkillSyncBundle', () => {
       }),
     ).toEqual({
       ok: true,
+      normalizedTargetPackages: ['@mizchi/mutator'],
       normalizedFiles: [],
       normalizedDeletes: ['.agents/skills/mutator/removed.md'],
       totalBytes: 0,
@@ -907,6 +1291,74 @@ describe('evaluatePostSyncCheck', () => {
   });
 });
 
+describe('buildSkillSyncSummaryLines', () => {
+  it('renders package-specific human review checklists for e2e, @mizchi/mutator, and grouped updates', () => {
+    const passedCheck = {
+      state: 'passed' as const,
+      runId: 1005,
+      runAttempt: 1,
+      detailsUrl: 'https://github.com/org/repo/actions/runs/1005',
+      manualSteps: [],
+    };
+
+    const e2eSummary = buildSkillSyncSummaryLines({
+      targetPackages: ['e2e'],
+      newHeadSha: NEW_HEAD_SHA,
+      checkResult: passedCheck,
+    }).join('\n');
+    expect(e2eSummary).toContain('- 対象パッケージ: `e2e`');
+    expect(e2eSummary).toContain(
+      '- 実行 URL: https://github.com/org/repo/actions/runs/1005',
+    );
+    expect(e2eSummary).toContain('tracking/release.lock.json');
+    expect(e2eSummary).toContain('pnpm release:diff');
+    expect(e2eSummary).toContain('.agents/skills/e2e/');
+    expect(e2eSummary).not.toContain('mutator.config.ts');
+    expect(e2eSummary).not.toContain('### 手動対応手順');
+
+    const mutatorSummary = buildSkillSyncSummaryLines({
+      targetPackages: ['@mizchi/mutator'],
+      newHeadSha: NEW_HEAD_SHA,
+      requiredCheckName: 'custom-check',
+      checkResult: {
+        state: 'missing',
+        runId: null,
+        runAttempt: null,
+        detailsUrl: null,
+        manualSteps: ['CI を手動で再実行してください。'],
+      },
+    }).join('\n');
+    expect(mutatorSummary).toContain('- 対象パッケージ: `@mizchi/mutator`');
+    expect(mutatorSummary).toContain(
+      '- 必須チェック (`custom-check`): `missing`',
+    );
+    expect(mutatorSummary).not.toContain('- 実行 URL:');
+    expect(mutatorSummary).toContain('### 手動対応手順');
+    expect(mutatorSummary).toContain('- CI を手動で再実行してください。');
+    expect(mutatorSummary).toContain('mutator.config.ts');
+    expect(mutatorSummary).toContain('pnpm mutate');
+    expect(mutatorSummary).not.toContain('tracking/release.lock.json');
+
+    const groupSummary = buildSkillSyncSummaryLines({
+      targetPackages: ['@mizchi/mutator', 'e2e'],
+      newHeadSha: NEW_HEAD_SHA,
+      checkResult: passedCheck,
+    }).join('\n');
+    expect(groupSummary).toContain(
+      '- 対象パッケージ: `@mizchi/mutator`, `e2e`',
+    );
+    expect(groupSummary).toContain('tracking/release.lock.json');
+    expect(groupSummary).toContain('mutator.config.ts');
+
+    const emptyReviewSummary = buildSkillSyncSummaryLines({
+      targetPackages: [],
+      newHeadSha: NEW_HEAD_SHA,
+      checkResult: passedCheck,
+    }).join('\n');
+    expect(emptyReviewSummary).not.toContain('### 人手確認チェックリスト');
+  });
+});
+
 describe('validateSkillSyncBundleContent', () => {
   it('validates bundle version and entries independently of live PR metadata', () => {
     expect(validateSkillSyncBundleContent(null)).toMatchObject({
@@ -923,6 +1375,7 @@ describe('validateSkillSyncBundleContent', () => {
     const valid = validateSkillSyncBundleContent(makeBundle());
     expect(valid).toEqual({
       ok: true,
+      normalizedTargetPackages: ['@mizchi/mutator'],
       normalizedFiles: [
         {
           kind: 'file',

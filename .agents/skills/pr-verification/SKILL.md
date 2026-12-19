@@ -27,7 +27,7 @@ description: PR の影響範囲の判定と差分検証記録の運用手順。P
 | `src/lib/*`・`scripts/lib/*` | 自動検査に加えて `pnpm mutate`（`X-04`）を実行する。未変更の PR は理由を添えて `対象外` とする。`src/lib/progress-store.ts` は観点 13 と一覧・章画面の進捗保存・再開も対象へ加える |
 | `src/pages/*`・`src/components/*`・`src/layouts/*`・`src/styles/*` | [verify-e2e-zero-to-hero](../verify-e2e-zero-to-hero/SKILL.md) でローカルの画面操作、キーボード操作、アクセシビリティを確認する（`X-05`・`X-06`） |
 | `tracking/*`・`package.json` | `pnpm release:diff` の採否判断、公式仕様準拠の確認（`X-07`・`X-08`）、影響章の再検証を行う |
-| `.agents/skills/*`・`.agents/hooks/*` | `bash .github/scripts/sync-skills.sh --check`、`bash .agents/hooks/self-test.sh`、相対リンクと `.claude/skills/` シンボリックリンクの実在を確認する |
+| `.agents/skills/*`・`.agents/hooks/*`・`scripts/sync-skills.mjs`・`scripts/lib/skill-sync-manifest.*` | `bash .github/scripts/sync-skills.sh --check`、`bash .agents/hooks/self-test.sh`、相対リンクと `.claude/skills/` シンボリックリンクの実在を確認する |
 | `docs/*`・運用文書 | 相対リンク実在、禁止表記、正本（[docs/release-checklist.md](../../../docs/release-checklist.md)）との整合を確認する |
 | `.github/workflows/*`・`scripts/*.mjs` | 最小権限、起動条件、PR コード非実行の境界、および [docs/release-gate-operations.md](../../../docs/release-gate-operations.md) との整合を確認する |
 
@@ -37,10 +37,10 @@ description: PR の影響範囲の判定と差分検証記録の運用手順。P
 
 1. コミット確定後に `git diff --name-status -M <base SHA>...<head SHA>` で差分を取り直し（移動・改名時は新旧両パスを確認）、影響先（利用側への波及を含む）、再検証する観点・項目 ID、過去の `対象外` の見直し要否を決める。
 2. 確定した `head` SHA のツリーで `pnpm check`・`pnpm test`・`pnpm build`（`X-01`〜`X-03`）と、影響範囲表および利用側への波及で該当した追加検査を実行する。
-3. 確定した `head` SHA（新規記録は完全 40 桁 SHA を推奨）と `base` SHA を使い、PR 本文の `### 差分検証メモ` または [docs/curriculum-verification-matrix.md](../../../docs/curriculum-verification-matrix.md) のテンプレートで差分検証記録を用意する。対象 SHA は常にコミット確定後に記入し、記録自身のコミット SHA を同じコミットへ書き込まない。
-4. 要件を満たす差分検証記録は PR 本文または PR コメントのどちらか一方で十分であり、PR 本文で満たしていれば同じ記録のコメント投稿は不要。`gh pr create` では `.github/PULL_REQUEST_TEMPLATE.md` が自動展開されないため、本文へ含めない場合は PR 作成直後に差分検証記録を PR コメントへ投稿する。該当のない節は消さず「該当なし」と記入する。GitHub 上では `pr-verification.yml` が bot 案内コメント 1 件で記録状態と影響範囲を自動表示する（記録の有無は公開許可と別管理）。
+3. 確定した `head` SHA・`base` SHA・`前回配信 SHA`（いずれも 40 桁完全 SHA）と `保留解除基準`（最新の有効な `ClosedEvent.id`）を使い、PR 本文の `### 差分検証メモ` へ記入する。長大な検証マトリクス（[docs/curriculum-verification-matrix.md](../../../docs/curriculum-verification-matrix.md)）を PR コメントへ投稿する場合も、PR 本文の `### 差分検証メモ` から対象コメント ID（`#issuecomment-<id>`）を参照する。対象 SHA は常にコミット確定後に記入し、記録自身のコミット SHA を同じコミットへ書き込まない。
+4. 要件を満たす差分検証記録は PR 本文の `### 差分検証メモ` で完結でき、同じ記録のコメント二重投稿は不要。`gh pr create` では `.github/PULL_REQUEST_TEMPLATE.md` が自動展開されないため、ローカル hook の案内どおり `--body` / `--body-file` で `### 差分検証メモ` を含めるか、PR 作成後に PR 本文へ追記する。GitHub 上では `pr-verification.yml` が bot 案内コメント 1 件で記録状態・影響範囲・貼り付け用スニペット・自動配信見込みを自動表示する。
 
-**完了条件。** 確定した `head` SHA で `X-01`〜`X-03` と影響先の検査が終わり、PR 本文または PR コメントのいずれか一方へ差分検証記録（基準 SHA・比較元 SHA・対象 SHA・影響先・結果・証跡・未検証理由）が記入されている。
+**完了条件。** 確定した `head` SHA で `X-01`〜`X-03` と影響先の検査が終わり、PR 本文の `### 差分検証メモ`（必要に応じ詳細証跡コメント ID を参照）へ前回配信 SHA・base SHA・head SHA・保留解除基準・影響範囲・結果・証跡・未検証理由・公開前判定が記入されている。
 
 ### 2. レビュー・追加コミット時（レビュアー・実装者）
 
@@ -62,11 +62,11 @@ description: PR の影響範囲の判定と差分検証記録の運用手順。P
 | `累積差分` | 上記（`全件`・`運用開始前の先行反映`）に該当しない通常変更 | 前回の公開判定記録の対象 SHA を今回の `基準 SHA` として使用し、PR 差分と `git diff --name-status -M <基準 SHA>..<統合候補 SHA>` の累積差分の両方で影響先（前後章の接続など）を再確認する |
 
 1. 最新の `base` と `head` を合わせた統合候補 SHA を特定し、上表の順に該当する `検証種別` を選んで検証と `基準 SHA`・選定理由の記録を行う。
-2. [docs/release-checklist.md](../../../docs/release-checklist.md) の判定基準に沿って `公開前判定`（`公開可能` または `公開保留`）を確定し、PR コメントと版ごとの公開判定記録へ記入したうえで、[docs/release-gate-operations.md](../../../docs/release-gate-operations.md) に従い `release-gate-command.yml` の `prepare-approval` で自動取得された完全 SHA・世代・証跡を確認し、`approve-release` または `approve-early-merge` を実行する。
-3. 公開前必須がすべて揃い、デプロイ後の観点 18（`X-14`）待ちだけのときは、`公開前判定` を `公開可能`、`配信後状態` を `未配信` と記録する（観点 18 待ちだけでマージは止めない）。
-4. `公開保留` 中の先行反映の判断と Dependabot スキル同期後の新 head CI 確認は、[docs/release-checklist.md](../../../docs/release-checklist.md) の「役割・実施順序・記録先」手順 3・4 および [docs/release-gate-operations.md](../../../docs/release-gate-operations.md) に従う。
+2. [docs/release-checklist.md](../../../docs/release-checklist.md) の判定基準に沿って PR 本文の単一セクション `### 差分検証メモ` で `公開前判定`（`公開可能` または `公開保留`）と `保留解除基準`（最新の有効な `ClosedEvent.id`）を確定する。マージ前の PR 単位の取消は同じ PR 本文の `公開前判定` を `公開保留` へ変更し、マージ後の停止や全体の緊急停止は固定の保留管理 Issue を再オープンする（単独コメントの投稿だけでは正式な取消にならない）。公開条件を満たした PR は通常どおり `main` へマージするだけで `deploy-production.yml` が自動配信し、独自のマージ許可コマンドやマージ後の手動承認は不要である（例外操作のみ `deploy-production-manual.yml`＋`production-manual` 承認を使う）。
+3. 公開前必須がすべて揃い、デプロイ後の観点 18（`X-14`）待ちだけのときは、`公開前判定` を `公開可能`、`未検証の必須項目と理由` に観点 18 の確認待ちを明記する（観点 18 待ちだけでマージや次の公開は止めない）。
+4. `公開保留` 中の先行配信の判断と Dependabot 共通スキル同期（`@mizchi/mutator`・`e2e`）後の新 head CI 確認は、[docs/release-checklist.md](../../../docs/release-checklist.md) の「役割・実施順序・記録先」手順 3・4 および [docs/release-gate-operations.md](../../../docs/release-gate-operations.md) に従う。
 
-**完了条件。** 最新の統合候補 SHA について、全件検証条件を先に確認したうえで選定した `検証種別`（`全件`・`累積差分`・`運用開始前の先行反映`）に対応する確認と記録（`全件` は基準 SHA の扱いと全件にした理由を添えた全件検証、`累積差分` は PR 差分と累積差分の影響再確認、`運用開始前の先行反映` は基準なし・`公開保留` 維持と保留理由・引き継ぎ先・先行反映判断の記録）が終わり、`公開前判定`（`公開可能` または `公開保留`）と `配信後状態` が PR コメントおよび版ごとの公開判定記録に記入されている。
+**完了条件。** 最新の統合候補 SHA（`base`・`head`・`前回配信 SHA`）について、全件検証条件を先に確認したうえで選定した `検証種別`（`全件`・`累積差分`・`運用開始前の先行反映`）に対応する確認が終わり、PR 本文の `### 差分検証メモ` に完全 40 桁 SHA・`保留解除基準`・証跡・`公開前判定`（`公開可能` または `公開保留`）が記入されている。
 
 ### 4. デプロイ後確認（公開担当・観点 18）
 
@@ -74,7 +74,7 @@ description: PR の影響範囲の判定と差分検証記録の運用手順。P
    - 変更内容、前提、実行条件に差がない同一内容であれば、統合候補の判定を再利用する根拠を版ごとの公開判定記録へ残す。
    - 内容や実行条件が異なる場合は、差分から影響先を再判定・再検証し、版ごとの公開判定記録を更新する。
    - 必須項目に未確認が残る間は `公開前判定` を `公開保留` のまま維持し、旧統合候補の判定だけで新しい確定 SHA を `公開確認済み` にしない。
-2. 確定した対象 SHA と公開 URL の `稼働 SHA` を照合する。ビルドやデプロイの失敗で未到達なら、`配信後状態` を `未配信` として `稼働 SHA` と区別して記録する。
+2. 確定した配信対象 SHA と公開 URL（`/build-info.json`）の `稼働 SHA` を照合する。ビルドやデプロイの失敗で未到達なら、`配信後状態` を `未配信` として `稼働 SHA` と区別して記録する（未配信の `main` マージでは観点 18 リマインドは発行されない）。
 3. 到達を確認したら、ローカル環境とは独立したブラウザで [docs/release-checklist.md](../../../docs/release-checklist.md) 第 12 節（観点 18・`X-14`）を実施する。ローカルビルド限定の [verify-e2e-zero-to-hero](../verify-e2e-zero-to-hero/SKILL.md) では代替しない。
 4. 影響箇所の重点確認だけを終えた時点は `配信後状態` を `配信済み・未検証` とする。`公開前判定` が `公開可能` であり、同じ配信版（対象 SHA と `稼働 SHA` が一致）で第 12 節の全項目に合格した時点で初めて `公開確認済み` へ更新する。
 5. 旧版表示、リンク切れ、コピー不一致などの異常があれば `配信済み・不合格` と記録し、[docs/release-checklist.md](../../../docs/release-checklist.md) の「配信後の不一致・確認不能時の対応手順」へ進む。切り戻しで前回安定版が復旧しても、不合格だった候補 SHA は `配信済み・不合格` のまま残し、`公開確認済み` にしない。

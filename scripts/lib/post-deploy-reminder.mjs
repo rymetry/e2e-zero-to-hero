@@ -1,42 +1,65 @@
 /**
- * @typedef {{
- *   number: number,
- *   title: string,
- *   mergedAt: string | null,
- *   mergeCommitSha: string | null,
- *   baseRef: string,
- *   state: string,
- * }} PullRequestSummary
- *
- * @typedef {{
- *   firstParentShas: readonly string[],
- *   prsByCommit: Readonly<Record<string, readonly PullRequestSummary[]>>,
- *   lookupFailedShas?: readonly string[],
- * }} ResolveLandedTargetsInput
- *
- * @typedef {{
- *   kind: 'pr',
- *   prNumber: number,
- *   prTitle: string,
- *   targetSha: string,
- *   mergedAt: string,
- * } | {
- *   kind: 'unmatched',
- *   targetSha: string,
- *   reason: string,
- * }} LandedTarget
- *
+ * @typedef {'forward' | 'early-deploy' | 'rollback'} DeployMode
+ * @typedef {'success' | 'failure' | 'aborted' | 'in_progress' | 'missing' | 'unknown'} DeployStatus
  * @typedef {'公開可能' | '公開保留'} PreReleaseDecision
  * @typedef {'公開可能' | '公開保留' | '未確認'} ReminderPreReleaseDecision
- * @typedef {'success' | 'failure' | 'cancelled' | 'timed_out' | 'in_progress' | 'missing' | 'unknown'} WorkersBuildStatus
  * @typedef {'same' | 'older' | 'newer' | 'other' | 'unknown'} LiveShaRelation
  * @typedef {'not_started' | 'focused_only' | 'full_pass' | 'fail' | 'unverifiable'} Viewpoint18Result
  * @typedef {'未配信' | '配信済み・未検証' | '配信済み・不合格' | '公開確認済み'} PostDeployStatus
  *
  * @typedef {{
+ *   schema?: string | null,
+ *   deployEventId?: string | null,
+ *   deployRequestId?: string | null,
+ *   deployMode?: string | null,
+ *   baseDeployedSha?: string | null,
+ *   preReleaseDecision?: string | null,
+ *   notifyPostDeploy?: boolean | null,
+ *   cloudflareVersionId?: string | null,
+ *   cloudflareDeploymentId?: string | null,
+ *   cfDeployedAt?: string | null,
+ *   rollbackFromSha?: string | null,
+ *   rollbackToVersionId?: string | null,
+ *   reason?: string | null,
+ * }} DeployRecordV2Payload
+ *
+ * @typedef {{
+ *   id: number,
+ *   sha: string,
+ *   environment: string,
+ *   latestState: string | null,
+ *   latestDescription?: string | null,
+ *   latestStatusCreatedAt?: string | null,
+ *   payload?: DeployRecordV2Payload | string | null,
+ *   createdAt?: string | null,
+ * }} ProductionReleaseDeployment
+ *
+ * @typedef {{
+ *   number: number,
+ *   title: string,
+ *   authorLogin?: string | null,
+ * }} IncludedPullRequest
+ *
+ * @typedef {{
+ *   deployEventId: string,
+ *   targetSha: string,
+ *   baseDeployedSha: string | null,
+ *   deployMode: DeployMode,
+ *   deployStatus: 'success',
+ *   preReleaseDecision: ReminderPreReleaseDecision,
+ *   cloudflareVersionId: string | null,
+ *   cloudflareDeploymentId: string | null,
+ *   githubDeploymentId: number | null,
+ *   deployedAt: string | null,
+ *   rollbackFromSha: string | null,
+ *   rollbackToVersionId: string | null,
+ *   reason: string,
+ * }} DeploymentReminderTarget
+ *
+ * @typedef {{
  *   targetSha: string,
  *   preReleaseDecision: PreReleaseDecision,
- *   workersBuildStatus: WorkersBuildStatus,
+ *   deployStatus: DeployStatus,
  *   liveRunningSha: string | null,
  *   liveShaRelation?: LiveShaRelation,
  *   viewpoint18Result: Viewpoint18Result,
@@ -45,8 +68,9 @@
  *
  * @typedef {'ROLLED_BACK_AFTER_FAILURE'
  *   | 'VIEWPOINT_18_FAILED'
- *   | 'BUILD_FAILED'
- *   | 'WORKERS_SUCCESS_LIVE_SHA_UNVERIFIED'
+ *   | 'DEPLOY_FAILED'
+ *   | 'DEPLOY_ABORTED'
+ *   | 'DEPLOY_SUCCESS_LIVE_SHA_UNVERIFIED'
  *   | 'DELIVERY_UNKNOWN'
  *   | 'SUPERSEDED_BY_NEWER_SHA'
  *   | 'DIFFERENT_SHA_RUNNING'
@@ -63,24 +87,6 @@
  *   historyPreserved: boolean,
  * }} PostDeployClassification
  *
- * @typedef {{
- *   id?: number,
- *   name: string,
- *   status: string,
- *   conclusion: string | null,
- * }} CheckRunSummary
- *
- * @typedef {{
- *   preReleaseDecision: ReminderPreReleaseDecision,
- *   mergeCandidateSha: string | null,
- * }} ReleaseGateContext
- *
- * @typedef {{
- *   workersBuildStatus?: WorkersBuildStatus,
- *   preReleaseDecision?: ReminderPreReleaseDecision,
- *   mergeCandidateSha?: string | null,
- * }} TargetMetadata
- *
  * @typedef {{ login: string }} Actor
  *
  * @typedef {{
@@ -93,31 +99,19 @@
  *   title: string,
  *   body: string | null,
  *   user: Actor | null,
+ *   state?: string | null,
  *   pull_request?: object,
  * }} GitHubIssue
  *
  * @typedef {{
- *   targets: readonly LandedTarget[],
- *   commentsByPr: Readonly<Record<number, readonly GitHubComment[]>>,
- *   fallbackIssueCandidates: readonly GitHubIssue[],
- *   fallbackIssueComments: readonly GitHubComment[],
- *   metadataBySha?: Readonly<Record<string, TargetMetadata>>,
- *   botLogin?: string,
- * }} PlanPostDeployRemindersInput
- *
- * @typedef {{
- *   kind: 'comment-pr',
- *   prNumber: number,
- *   targetSha: string,
- *   body: string,
- * } | {
- *   kind: 'create-fallback-issue',
+ *   kind: 'create-tracking-issue',
  *   title: string,
  *   body: string,
- *   notifications: readonly { targetSha: string, body: string }[],
+ *   notifications: readonly { deployEventId: string, targetSha: string, body: string }[],
  * } | {
- *   kind: 'comment-fallback-issue',
+ *   kind: 'comment-tracking-issue',
  *   issueNumber: number,
+ *   deployEventId: string,
  *   targetSha: string,
  *   body: string,
  * } | {
@@ -126,45 +120,28 @@
  * }} ReminderAction
  */
 
+export const DEPLOY_RECORD_ENVIRONMENT = 'production-release';
+export const DEPLOY_RECORD_SCHEMA = 'deploy-record-v2';
 export const POST_DEPLOY_BOT_LOGIN = 'github-actions[bot]';
 export const POST_DEPLOY_LABEL = 'post-deploy-check';
-export const WORKERS_BUILDS_CHECK_NAME = 'Workers Builds: e2e-zero-to-hero';
-export const UNMATCHED_ISSUE_MARKER = '<!-- post-deploy-check:unmatched -->';
-export const UNMATCHED_ISSUE_TITLE =
-  '配信後確認（観点 18）: 対象 PR 未特定コミットの追跡';
+export const TRACKING_ISSUE_MARKER = '<!-- post-deploy-check:deployments -->';
+export const TRACKING_ISSUE_TITLE = '配信後確認（観点 18）: 本番配信版の追跡';
 
-const MAIN_BRANCH = 'main';
 const SHA40_PATTERN = /^[0-9a-f]{40}$/;
-const REMINDER_MARKER_LINE = /^<!-- post-deploy-check:v1 (.*) -->$/;
-const RELEASE_GATE_MARKER = '<!-- release-gate:state -->';
-const JSON_FENCE_PATTERN = /^```json\r?\n([\s\S]*?)\r?\n```$/gm;
+const REMINDER_MARKER_V2_LINE = /^<!-- post-deploy-check:v2 (.*) -->$/;
 
-const LOOKUP_FAILED_REASON =
-  'PR 照会に失敗したため対象 PR を特定できませんでした';
-const UNMATCHED_COMMIT_REASON =
-  '対応するマージ済み PR を特定できませんでした（直接 push または PR 紐付けなし）';
+/** @type {ReadonlySet<DeployStatus>} */
+const FAILED_DEPLOY_STATUSES = new Set(['failure']);
 
-/** @type {ReadonlySet<WorkersBuildStatus>} */
-const FAILED_BUILD_STATUSES = new Set(['failure', 'cancelled', 'timed_out']);
-
-/** @type {Readonly<Record<string, WorkersBuildStatus>>} */
-const COMPLETED_BUILD_STATUS_MAP = {
-  success: 'success',
-  failure: 'failure',
-  cancelled: 'cancelled',
-  timed_out: 'timed_out',
-};
-
-/** @type {Readonly<Record<WorkersBuildStatus, string>>} */
-const WORKERS_BUILD_LABELS = {
+/** @type {Readonly<Record<DeployStatus, string>>} */
+const DEPLOY_STATUS_LABELS = {
   success:
-    '成功（`success`。Workers Builds の成功だけでは `公開確認済み` になりません）',
+    '成功（`success`。配信成功だけでは `公開確認済み` になりません。公開 URL の稼働 SHA と観点 18 の確認が必要です）',
   failure: '失敗（`failure`）',
-  cancelled: 'キャンセル（`cancelled`）',
-  timed_out: 'タイムアウト（`timed_out`）',
-  in_progress: '実行中（`in_progress`）',
+  aborted: '中止（`aborted`。公開保留との競合等により配信開始前に中止）',
+  in_progress: '実行中・未確定（`in_progress`）',
   missing: '未検出（`missing`）',
-  unknown: '不明（`unknown`）',
+  unknown: '不明・未確定（`unknown`）',
 };
 
 /** @type {Readonly<Record<'not_started' | 'focused_only' | 'unverifiable', PostDeployClassification>>} */
@@ -197,257 +174,274 @@ function firstLine(text) {
   return text?.split(/\r?\n/, 1)[0];
 }
 
-/** @param {PullRequestSummary} pr */
-function isMergedToMain(pr) {
-  return (
-    pr.baseRef === MAIN_BRANCH &&
-    typeof pr.mergedAt === 'string' &&
-    pr.mergedAt.length > 0
-  );
-}
-
-/**
- * @param {string} sha
- * @param {number | null} prNumber
- */
-export function formatReminderMarker(sha, prNumber) {
-  return `<!-- post-deploy-check:v1 ${JSON.stringify({ sha, pr: prNumber })} -->`;
-}
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
+/** @param {unknown} value */
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** @param {unknown} value */
+function nonEmptyString(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/** @param {unknown} value */
+function normalizeSha40(value) {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim().toLowerCase();
+  return SHA40_PATTERN.test(normalized) ? normalized : null;
+}
+
+/** @param {unknown} value */
+function normalizeIsoTimestamp(value) {
+  const str = nonEmptyString(value);
+  if (!str) return null;
+  return Number.isNaN(Date.parse(str)) ? null : str;
+}
+
+/**
+ * GitHub Deployment の payload（オブジェクトまたは JSON 文字列）を安全に解釈する。
+ * @param {unknown} rawPayload
+ * @returns {DeployRecordV2Payload | null}
+ */
+export function parseDeployRecordPayload(rawPayload) {
+  let current = rawPayload;
+  for (let pass = 0; pass < 2 && typeof current === 'string'; pass += 1) {
+    const trimmed = current.trim();
+    if (!trimmed) return null;
+    try {
+      current = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  return isPlainObject(current)
+    ? /** @type {DeployRecordV2Payload} */ (current)
+    : null;
+}
+
+/**
+ * DeploymentStatus の description（例: `v1 at=<iso> ver=<id> dep=<id>`）から
+ * Cloudflare 実配信日時・Version ID・Deployment ID を抽出する。
+ * @param {string | null | undefined} description
+ * @returns {{ cfDeployedAt: string | null, cloudflareVersionId: string | null, cloudflareDeploymentId: string | null }}
+ */
+export function parseDeployStatusDescription(description) {
+  if (typeof description !== 'string' || description.trim().length === 0) {
+    return {
+      cfDeployedAt: null,
+      cloudflareVersionId: null,
+      cloudflareDeploymentId: null,
+    };
+  }
+  const atMatch = /(?:^|\s)at=([^\s]+)/.exec(description);
+  const verMatch = /(?:^|\s)ver=([^\s]+)/.exec(description);
+  const depMatch = /(?:^|\s)dep=([^\s]+)/.exec(description);
+
+  const cfDeployedAt = atMatch ? normalizeIsoTimestamp(atMatch[1]) : null;
+  const rawVer = verMatch ? verMatch[1] : null;
+  const rawDep = depMatch ? depMatch[1] : null;
+
+  return {
+    cfDeployedAt,
+    cloudflareVersionId:
+      rawVer && rawVer !== 'none' && rawVer !== '-' ? rawVer : null,
+    cloudflareDeploymentId:
+      rawDep && rawDep !== 'none' && rawDep !== '-' ? rawDep : null,
+  };
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {DeployMode}
+ */
+function normalizeDeployMode(raw) {
+  if (raw === 'early-deploy' || raw === 'rollback') return raw;
+  return 'forward';
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {ReminderPreReleaseDecision}
+ */
+function normalizePreReleaseDecision(raw) {
+  if (raw === '公開可能' || raw === '公開保留') return raw;
+  return '未確認';
+}
+
+/**
+ * @param {string} deployEventId
+ * @param {string} sha
+ */
+export function formatReminderMarker(deployEventId, sha) {
+  return `<!-- post-deploy-check:v2 ${JSON.stringify({ deployEventId, sha })} -->`;
+}
+
 /**
  * @param {string | null | undefined} text
- * @returns {{ sha: string, pr: number | null } | null}
+ * @returns {{ deployEventId: string, sha: string } | null}
  */
 export function parseReminderMarker(text) {
   const line = firstLine(text);
   if (!line) return null;
-  const match = REMINDER_MARKER_LINE.exec(line);
+  const match = REMINDER_MARKER_V2_LINE.exec(line);
   if (!match) return null;
   try {
     const parsed = JSON.parse(match[1]);
     if (!isPlainObject(parsed)) return null;
-    if (typeof parsed.sha !== 'string' || !SHA40_PATTERN.test(parsed.sha)) {
-      return null;
-    }
     if (
-      parsed.pr !== null &&
-      !(
-        typeof parsed.pr === 'number' &&
-        Number.isInteger(parsed.pr) &&
-        parsed.pr > 0
-      )
+      typeof parsed.deployEventId !== 'string' ||
+      parsed.deployEventId.trim().length === 0
     ) {
       return null;
     }
-    return { sha: parsed.sha, pr: parsed.pr };
+    if (typeof parsed.sha !== 'string' || !SHA40_PATTERN.test(parsed.sha)) {
+      return null;
+    }
+    return { deployEventId: parsed.deployEventId, sha: parsed.sha };
   } catch {
     return null;
   }
 }
 
 /**
+ * 追跡 Issue（open/closed を問わない）のコメント群から、bot が投稿済みの通知キー集合を抽出する。
+ * @param {readonly GitHubComment[]} comments
+ * @param {string} [botLogin]
+ * @returns {Set<string>}
+ */
+export function collectAlreadyNotifiedKeys(
+  comments,
+  botLogin = POST_DEPLOY_BOT_LOGIN,
+) {
+  const expectedBot = botLogin.trim().toLowerCase();
+  /** @type {Set<string>} */
+  const notified = new Set();
+  for (const comment of comments) {
+    if ((comment.user?.login ?? '').trim().toLowerCase() !== expectedBot) {
+      continue;
+    }
+    const marker = parseReminderMarker(comment.body);
+    if (!marker) continue;
+    notified.add(`${marker.deployEventId}:${marker.sha}`);
+  }
+  return notified;
+}
+
+/**
+ * GitHub Deployments（`production-release`・`deploy-record-v2`）から、
+ * 観点 18 リマインドの対象となる実配信成功イベント一覧を決定論的に構築する。
+ * 成功以外の状態（in_progress / queued / pending / failure / error 等）、
+ * `deployMode === 'baseline'`、`notifyPostDeploy === false` はすべて除外する。
+ * @param {{
+ *   githubDeployments?: readonly ProductionReleaseDeployment[],
+ * }} [input]
+ * @returns {DeploymentReminderTarget[]}
+ */
+export function collectActualDeploymentTargets({
+  githubDeployments = [],
+} = {}) {
+  /** @type {Map<string, DeploymentReminderTarget>} */
+  const byEventId = new Map();
+
+  for (const dep of githubDeployments) {
+    if (dep?.environment !== DEPLOY_RECORD_ENVIRONMENT) continue;
+    const targetSha = normalizeSha40(dep.sha);
+    if (!targetSha) continue;
+
+    const latestState =
+      typeof dep.latestState === 'string'
+        ? dep.latestState.trim().toLowerCase()
+        : '';
+    if (latestState !== 'success') continue;
+
+    const payload = parseDeployRecordPayload(dep.payload);
+    if (!payload || payload.schema !== DEPLOY_RECORD_SCHEMA) continue;
+    if (payload.deployMode === 'baseline') continue;
+    if (payload.notifyPostDeploy === false) continue;
+
+    const deployEventId =
+      nonEmptyString(payload.deployEventId) ??
+      nonEmptyString(payload.deployRequestId) ??
+      `gh-deployment-${dep.id}`;
+
+    const statusMeta = parseDeployStatusDescription(dep.latestDescription);
+    const deployedAt =
+      statusMeta.cfDeployedAt ??
+      normalizeIsoTimestamp(payload.cfDeployedAt) ??
+      normalizeIsoTimestamp(dep.latestStatusCreatedAt) ??
+      normalizeIsoTimestamp(dep.createdAt);
+
+    const cloudflareVersionId =
+      statusMeta.cloudflareVersionId ??
+      nonEmptyString(payload.cloudflareVersionId);
+    const cloudflareDeploymentId =
+      statusMeta.cloudflareDeploymentId ??
+      nonEmptyString(payload.cloudflareDeploymentId);
+
+    const githubDeploymentId =
+      Number.isInteger(dep.id) && dep.id > 0 ? dep.id : null;
+
+    byEventId.set(deployEventId, {
+      deployEventId,
+      targetSha,
+      baseDeployedSha: normalizeSha40(payload.baseDeployedSha),
+      deployMode: normalizeDeployMode(payload.deployMode),
+      deployStatus: 'success',
+      preReleaseDecision: normalizePreReleaseDecision(
+        payload.preReleaseDecision,
+      ),
+      cloudflareVersionId,
+      cloudflareDeploymentId,
+      githubDeploymentId,
+      deployedAt,
+      rollbackFromSha: normalizeSha40(payload.rollbackFromSha),
+      rollbackToVersionId: nonEmptyString(payload.rollbackToVersionId),
+      reason: typeof payload.reason === 'string' ? payload.reason : '',
+    });
+  }
+
+  return [...byEventId.values()].sort((a, b) => {
+    const ta = a.deployedAt ? Date.parse(a.deployedAt) : 0;
+    const tb = b.deployedAt ? Date.parse(b.deployedAt) : 0;
+    if (ta !== tb) return ta - tb;
+    const ga = a.githubDeploymentId ?? 0;
+    const gb = b.githubDeploymentId ?? 0;
+    if (ga !== gb) return ga - gb;
+    return a.deployEventId < b.deployEventId
+      ? -1
+      : a.deployEventId > b.deployEventId
+        ? 1
+        : 0;
+  });
+}
+
+/**
+ * 配信後確認の単一追跡 Issue 候補（管理マーカー・作成者一致・PR 除外）を抽出する。
  * @template {GitHubIssue} T
  * @param {readonly T[]} issues
+ * @param {readonly string[]} [allowedAuthors]
  * @returns {T[]}
  */
-export function findUnmatchedIssueCandidates(issues) {
+export function findTrackingIssueCandidates(
+  issues,
+  allowedAuthors = [POST_DEPLOY_BOT_LOGIN],
+) {
+  const allowed = new Set(
+    allowedAuthors.map((login) => login.trim().toLowerCase()).filter(Boolean),
+  );
   return issues.filter(
     (issue) =>
-      !issue.pull_request && firstLine(issue.body) === UNMATCHED_ISSUE_MARKER,
+      !issue.pull_request &&
+      firstLine(issue.body) === TRACKING_ISSUE_MARKER &&
+      typeof issue.user?.login === 'string' &&
+      allowed.has(issue.user.login.trim().toLowerCase()),
   );
 }
 
 /**
- * @param {readonly CheckRunSummary[]} checkRuns
- * @param {string} [checkName]
- * @returns {WorkersBuildStatus}
- */
-export function extractWorkersBuildStatus(
-  checkRuns,
-  checkName = WORKERS_BUILDS_CHECK_NAME,
-) {
-  const matching = checkRuns.filter((run) => run.name === checkName);
-  if (matching.length === 0) return 'missing';
-
-  let latest = matching[0];
-  for (let index = 1; index < matching.length; index += 1) {
-    const candidate = matching[index];
-    const latestId =
-      typeof latest.id === 'number' ? latest.id : Number.NEGATIVE_INFINITY;
-    const candidateId =
-      typeof candidate.id === 'number'
-        ? candidate.id
-        : Number.NEGATIVE_INFINITY;
-    if (candidateId >= latestId) {
-      latest = candidate;
-    }
-  }
-
-  if (latest.status !== 'completed') return 'in_progress';
-  if (
-    typeof latest.conclusion === 'string' &&
-    Object.hasOwn(COMPLETED_BUILD_STATUS_MAP, latest.conclusion)
-  ) {
-    return COMPLETED_BUILD_STATUS_MAP[latest.conclusion];
-  }
-  return 'unknown';
-}
-
-/**
- * @param {readonly GitHubIssue[]} issues
- * @param {number | null} [prNumber]
- * @returns {ReleaseGateContext}
- */
-export function extractReleaseGateContext(issues, prNumber = null) {
-  /** @type {ReleaseGateContext} */
-  const unconfirmed = { preReleaseDecision: '未確認', mergeCandidateSha: null };
-  const candidates = issues.filter(
-    (issue) =>
-      !issue.pull_request && firstLine(issue.body) === RELEASE_GATE_MARKER,
-  );
-  if (candidates.length !== 1) return unconfirmed;
-
-  const fenceMatches = [
-    .../** @type {string} */ (candidates[0].body).matchAll(JSON_FENCE_PATTERN),
-  ];
-  if (fenceMatches.length !== 1) return unconfirmed;
-
-  let parsed;
-  try {
-    parsed = JSON.parse(fenceMatches[0][1]);
-  } catch {
-    return unconfirmed;
-  }
-  if (!isPlainObject(parsed)) return unconfirmed;
-
-  const globalHold = parsed.globalHold;
-  if (!isPlainObject(globalHold) || typeof globalHold.active !== 'boolean') {
-    return unconfirmed;
-  }
-
-  const approvals = isPlainObject(parsed.approvals) ? parsed.approvals : null;
-  const rawApproval =
-    prNumber !== null && approvals && Object.hasOwn(approvals, String(prNumber))
-      ? approvals[String(prNumber)]
-      : null;
-  const approval = isPlainObject(rawApproval) ? rawApproval : null;
-
-  const mergeCandidateSha =
-    typeof approval?.mergeCandidateSha === 'string' &&
-    SHA40_PATTERN.test(approval.mergeCandidateSha)
-      ? approval.mergeCandidateSha
-      : null;
-
-  if (globalHold.active || approval?.mode === 'early-merge') {
-    return { preReleaseDecision: '公開保留', mergeCandidateSha };
-  }
-  if (approval?.mode === 'release' && approval?.status === 'active') {
-    return { preReleaseDecision: '公開可能', mergeCandidateSha };
-  }
-  return { preReleaseDecision: '未確認', mergeCandidateSha };
-}
-
-/**
- * @param {ResolveLandedTargetsInput} input
- * @returns {LandedTarget[]}
- */
-export function resolveLandedTargets({
-  firstParentShas,
-  prsByCommit,
-  lookupFailedShas = [],
-}) {
-  const failedSet = new Set(lookupFailedShas);
-  /** @type {string[]} */
-  const uniqueShas = [];
-  const seenShas = new Set();
-  for (const sha of firstParentShas) {
-    if (seenShas.has(sha)) continue;
-    seenShas.add(sha);
-    uniqueShas.push(sha);
-  }
-
-  /** @type {Map<number, string>} */
-  const exactShaByPr = new Map();
-  /** @type {Map<number, string>} */
-  const lastShaByPr = new Map();
-  /** @type {Map<string, PullRequestSummary[]>} */
-  const mergedPrsBySha = new Map();
-
-  for (const sha of uniqueShas) {
-    if (failedSet.has(sha)) continue;
-    const rawPrs = prsByCommit[sha] ?? [];
-    /** @type {Map<number, PullRequestSummary>} */
-    const deduped = new Map();
-    for (const pr of rawPrs) {
-      if (!isMergedToMain(pr)) continue;
-      if (!deduped.has(pr.number)) {
-        deduped.set(pr.number, pr);
-      }
-      lastShaByPr.set(pr.number, sha);
-      if (pr.mergeCommitSha === sha) {
-        exactShaByPr.set(pr.number, sha);
-      }
-    }
-    mergedPrsBySha.set(
-      sha,
-      [...deduped.values()].sort((a, b) => a.number - b.number),
-    );
-  }
-
-  /** @type {LandedTarget[]} */
-  const targets = [];
-
-  for (const sha of uniqueShas) {
-    if (failedSet.has(sha)) {
-      targets.push({
-        kind: 'unmatched',
-        targetSha: sha,
-        reason: LOOKUP_FAILED_REASON,
-      });
-      continue;
-    }
-
-    const mergedPrs = mergedPrsBySha.get(sha);
-    if (!mergedPrs || mergedPrs.length === 0) {
-      targets.push({
-        kind: 'unmatched',
-        targetSha: sha,
-        reason: UNMATCHED_COMMIT_REASON,
-      });
-      continue;
-    }
-
-    for (const pr of mergedPrs) {
-      const canonicalSha = exactShaByPr.has(pr.number)
-        ? exactShaByPr.get(pr.number)
-        : pr.mergeCommitSha !== null && failedSet.has(pr.mergeCommitSha)
-          ? null
-          : lastShaByPr.get(pr.number);
-
-      if (canonicalSha !== sha) continue;
-
-      targets.push({
-        kind: 'pr',
-        prNumber: pr.number,
-        prTitle: pr.title,
-        targetSha: sha,
-        mergedAt: /** @type {string} */ (pr.mergedAt),
-      });
-    }
-  }
-
-  return targets;
-}
-
-/**
+ * 配信後の観測結果から、公開前チェックリストの 4 値（未配信 / 配信済み・未検証 / 配信済み・不合格 / 公開確認済み）を決定論的に分類する。
  * @param {PostDeployObservation} observation
  * @returns {PostDeployClassification}
  */
@@ -455,11 +449,11 @@ export function classifyPostDeployObservation(observation) {
   const {
     targetSha,
     preReleaseDecision,
-    workersBuildStatus,
+    deployStatus,
     liveRunningSha,
-    liveShaRelation = 'unknown',
+    liveShaRelation,
     viewpoint18Result,
-    rolledBackToSha = null,
+    rolledBackToSha,
   } = observation;
 
   if (viewpoint18Result === 'fail') {
@@ -467,7 +461,7 @@ export function classifyPostDeployObservation(observation) {
       return {
         postDeployStatus: '配信済み・不合格',
         reasonCode: 'ROLLED_BACK_AFTER_FAILURE',
-        summary: `観点 18 で不合格となり ${rolledBackToSha} へ切り戻されましたが、対象 SHA の履歴は「配信済み・不合格」として保持します`,
+        summary: `観点 18 不合格後に ${rolledBackToSha} へ切り戻し済みですが、不合格だった候補 ${targetSha} の履歴を「配信済み・不合格」のまま保持します`,
         historyPreserved: true,
       };
     }
@@ -475,275 +469,273 @@ export function classifyPostDeployObservation(observation) {
       postDeployStatus: '配信済み・不合格',
       reasonCode: 'VIEWPOINT_18_FAILED',
       summary:
-        '公開環境での観点 18 確認で不合格となりました。原因と対応方針を記録し、履歴を保持します',
+        '公開環境での観点 18 確認で不合格が検出されたため「配信済み・不合格」です',
       historyPreserved: true,
     };
   }
 
-  if (
-    FAILED_BUILD_STATUSES.has(workersBuildStatus) &&
-    liveRunningSha !== targetSha
-  ) {
+  if (deployStatus === 'aborted') {
     return {
       postDeployStatus: '未配信',
-      reasonCode: 'BUILD_FAILED',
-      summary: `Workers Builds の結果が ${workersBuildStatus} であり、対象 SHA は本番環境へ未配信です`,
+      reasonCode: 'DEPLOY_ABORTED',
+      summary:
+        '公開保留との競合等により配信開始前に中止されたため「未配信」です',
+      historyPreserved: false,
+    };
+  }
+
+  if (FAILED_DEPLOY_STATUSES.has(deployStatus)) {
+    return {
+      postDeployStatus: '未配信',
+      reasonCode: 'DEPLOY_FAILED',
+      summary: `本番配信が ${deployStatus} のため対象 SHA は「未配信」です`,
       historyPreserved: false,
     };
   }
 
   if (liveRunningSha === null) {
-    if (workersBuildStatus === 'success') {
+    if (deployStatus === 'success') {
       return {
         postDeployStatus: '配信済み・未検証',
-        reasonCode: 'WORKERS_SUCCESS_LIVE_SHA_UNVERIFIED',
+        reasonCode: 'DEPLOY_SUCCESS_LIVE_SHA_UNVERIFIED',
         summary:
-          'Workers Builds は成功していますが、公開 URL の稼働 SHA と観点 18 が未確認のため「配信済み・未検証」です',
+          '配信処理は成功していますが、公開 URL の稼働 SHA（/build-info.json）と観点 18 が未確認のため「配信済み・未検証」です',
         historyPreserved: false,
       };
     }
     return {
       postDeployStatus: '未配信',
       reasonCode: 'DELIVERY_UNKNOWN',
-      summary:
-        '本番環境への到達と稼働 SHA を確認できていないため「未配信」として扱います',
+      summary: `配信結果が ${deployStatus} で稼働 SHA も未確認のため「未配信」として到達確定を待ちます`,
       historyPreserved: false,
     };
   }
 
   if (liveRunningSha !== targetSha) {
-    if (
-      liveShaRelation === 'newer' &&
-      (workersBuildStatus === 'success' || workersBuildStatus === 'unknown')
-    ) {
+    if (liveShaRelation === 'newer') {
       return {
         postDeployStatus: '配信済み・未検証',
         reasonCode: 'SUPERSEDED_BY_NEWER_SHA',
-        summary:
-          '公開 URL では後続 SHA が稼働していますが、対象 SHA の未配信は断定できないため「配信済み・未検証」とします',
-        historyPreserved: false,
-      };
-    }
-    return {
-      postDeployStatus: '未配信',
-      reasonCode: 'DIFFERENT_SHA_RUNNING',
-      summary:
-        '公開 URL では別の SHA が稼働しているため、対象 SHA は「未配信」です',
-      historyPreserved: false,
-    };
-  }
-
-  if (viewpoint18Result === 'full_pass') {
-    if (preReleaseDecision === '公開可能') {
-      return {
-        postDeployStatus: '公開確認済み',
-        reasonCode: 'VERIFIED_PUBLISHED',
-        summary:
-          '公開前判定が「公開可能」であり、同一稼働 SHA で観点 18 の全項目に合格したため「公開確認済み」です',
+        summary: `公開 URL では後続 SHA（${liveRunningSha}）が稼働しているため、対象 SHA（${targetSha}）を未配信と断定せず「配信済み・未検証」として記録します`,
         historyPreserved: false,
       };
     }
     return {
       postDeployStatus: '配信済み・未検証',
-      reasonCode: 'HOLD_BLOCKS_VERIFIED_STATUS',
-      summary:
-        '観点 18 に合格しても公開前判定が「公開保留」のため「公開確認済み」にはせず「配信済み・未検証」を維持します',
+      reasonCode: 'DIFFERENT_SHA_RUNNING',
+      summary: `公開 URL の稼働 SHA（${liveRunningSha}）が対象 SHA（${targetSha}）と一致しないため「配信済み・未検証」です`,
       historyPreserved: false,
     };
   }
 
-  return LIVE_MATCH_PENDING_CLASSIFICATIONS[viewpoint18Result];
+  if (viewpoint18Result !== 'full_pass') {
+    return LIVE_MATCH_PENDING_CLASSIFICATIONS[viewpoint18Result];
+  }
+
+  if (preReleaseDecision !== '公開可能') {
+    return {
+      postDeployStatus: '配信済み・未検証',
+      reasonCode: 'HOLD_BLOCKS_VERIFIED_STATUS',
+      summary:
+        '公開前判定が「公開保留」のまま配信された版のため、観点 18 に合格しても「公開確認済み」にはせず「配信済み・未検証」を維持します',
+      historyPreserved: false,
+    };
+  }
+
+  return {
+    postDeployStatus: '公開確認済み',
+    reasonCode: 'VERIFIED_PUBLISHED',
+    summary:
+      '公開前判定が「公開可能」であり、対象 SHA と稼働 SHA の一致および第 12 節・観点 18 の全項目合格を確認したため「公開確認済み」です',
+    historyPreserved: false,
+  };
 }
 
 /**
- * @param {LandedTarget} target
- * @param {TargetMetadata} [metadata]
- * @returns {string}
+ * @param {DeploymentReminderTarget} target
+ * @param {{
+ *   siteUrl?: string,
+ *   includedPullRequests?: readonly IncludedPullRequest[],
+ *   liveRunningSha?: string | null,
+ * }} [extra]
  */
-export function renderReminderComment(target, metadata = {}) {
-  const prNumber = target.kind === 'pr' ? target.prNumber : null;
-  const workersBuildStatus = metadata.workersBuildStatus ?? 'unknown';
-  const preReleaseDecision = metadata.preReleaseDecision ?? '未確認';
-  const mergeCandidateSha = metadata.mergeCandidateSha ?? null;
+export function renderReminderComment(target, extra = {}) {
+  const marker = formatReminderMarker(target.deployEventId, target.targetSha);
+  const siteUrl =
+    extra.siteUrl || 'https://e2e-zero-to-hero.rymetry.workers.dev';
+  const buildInfoUrl = `${siteUrl.replace(/\/$/, '')}/build-info.json`;
+  const pullRequests = extra.includedPullRequests ?? [];
+  const dependabotCount = pullRequests.filter(
+    (pr) => pr.authorLogin === 'dependabot[bot]',
+  ).length;
+  const deployLabel = DEPLOY_STATUS_LABELS[target.deployStatus];
 
-  const targetRow =
-    target.kind === 'pr'
-      ? `| 対象 PR | #${target.prNumber}（${target.prTitle}） |`
-      : `| 対象 PR | 特定不可（${target.reason}） |`;
-
-  const mergeCandidateCell = mergeCandidateSha
-    ? `\`${mergeCandidateSha}\``
-    : '未取得（PR コメントまたは版ごとの公開判定記録で確認）';
-
-  const lines = [
-    formatReminderMarker(target.targetSha, prNumber),
-    '## 配信後の公開環境確認（第 12 節・観点 18）リマインド',
-    '',
-    'このコミットが `main` へ取り込まれました。デプロイ後の公開 URL で `docs/release-checklist.md` 第 12 節（観点 18）を確認してください。',
-    '',
-    '| 項目 | 内容 |',
+  const tableRows = [
+    '| 項目 | 値 |',
     '| --- | --- |',
-    `| 確定 SHA | \`${target.targetSha}\` |`,
-    targetRow,
-    `| 統合候補 SHA | ${mergeCandidateCell} |`,
-    `| ${WORKERS_BUILDS_CHECK_NAME} | ${WORKERS_BUILD_LABELS[workersBuildStatus]} |`,
-    `| 公開前判定 | \`${preReleaseDecision}\` |`,
-    '',
+    `| 配信イベント ID | \`${target.deployEventId}\` |`,
+    `| 配信種別 | \`${target.deployMode}\` |`,
+    `| 配信対象 SHA | \`${target.targetSha}\` |`,
+    `| 前回実配信 SHA | ${target.baseDeployedSha ? `\`${target.baseDeployedSha}\`` : 'なし（初回または基準未登録）'} |`,
   ];
 
-  if (preReleaseDecision === '公開保留') {
-    lines.push(
-      '> 注意: 公開前判定が `公開保留` の版は、観点 18 に合格しても `公開確認済み` にしません。`配信済み・未検証`（異常時は `配信済み・不合格`）として記録してください。',
-      '',
-    );
-  } else if (preReleaseDecision === '未確認') {
-    lines.push(
-      '> 補足: 公開前判定が自動取得できていないため、PR コメントと版ごとの公開判定記録で確認してください。`公開保留` の版は観点 18 に合格しても `公開確認済み` にしません。',
-      '',
+  if (target.deployMode === 'rollback') {
+    tableRows.push(
+      `| 切り戻し元 SHA | ${target.rollbackFromSha ? `\`${target.rollbackFromSha}\`` : '未記録'} |`,
+      `| 切り戻し先 Version ID | ${target.rollbackToVersionId ? `\`${target.rollbackToVersionId}\`` : '未記録'} |`,
     );
   }
 
-  lines.push(
-    '### 確認チェックリスト',
-    '',
-    `- [ ] 統合候補 SHA と確定 SHA（\`${target.targetSha}\`）の差分を確認し、差があれば影響を再判定して公開判定記録へ追記する（正本手順 5）。`,
-    `- [ ] \`${WORKERS_BUILDS_CHECK_NAME}\` の結果と公開 URL の稼働 SHA を照合し、ビルド失敗・到達不明・別 SHA 稼働を切り分けて記録する（後続 SHA が稼働しているだけでは旧候補を \`未配信\` と断定しない）。`,
-    '- [ ] ローカルとは独立したブラウザ環境（PC 幅・モバイル幅）で `docs/release-checklist.md` 第 12 節・観点 18 を実施する。影響箇所の重点確認のみでは `配信済み・未検証` とし、`公開前判定` が `公開可能` かつ同一稼働 SHA で全項目に合格した場合のみ `公開確認済み` へ更新する。異常や前回安定版への切り戻し時も、不合格だった候補 SHA は `配信済み・不合格` のまま履歴を保持する。',
-    '',
-    '確認結果はこのコメントを編集せず、新しいコメントおよび `docs/curriculum-verification-matrix.md` の様式に沿った公開判定記録へ追記してください。',
+  tableRows.push(
+    `| 配信時の公開前判定 | \`${target.preReleaseDecision}\` |`,
+    `| 配信ステータス | ${deployLabel} |`,
+    `| Cloudflare 配信日時 | ${target.deployedAt ? `\`${target.deployedAt}\`` : '未記録'} |`,
+    `| Cloudflare Version / Deployment ID | \`${target.cloudflareVersionId ?? '未記録'}\` / \`${target.cloudflareDeploymentId ?? '未記録'}\` |`,
+    `| GitHub Deployment ID | ${target.githubDeploymentId !== null ? `\`#${target.githubDeploymentId}\`` : '未記録'} |`,
+    `| 観測した公開 URL 稼働 SHA | ${extra.liveRunningSha ? `\`${extra.liveRunningSha}\`` : '未取得（確認時に照合）'} |`,
   );
 
+  const lines = [
+    marker,
+    `### 配信後確認（観点 18）待ち: \`${target.targetSha.slice(0, 7)}\`（\`${target.deployMode}\`）`,
+    '',
+    `本番配信イベント \`${target.deployEventId}\` の確認依頼です。公開環境で対象 SHA の稼働と観点 18 を確認してください。`,
+    '',
+    ...tableRows,
+  ];
+
+  if (target.deployMode === 'rollback') {
+    const versionNote = target.rollbackToVersionId
+      ? `（Version ID: \`${target.rollbackToVersionId}\`）`
+      : '';
+    lines.push(
+      '',
+      `> 切り戻し確認の注意: この通知の配信イベント ID \`${target.deployEventId}\` は今回の切り戻し操作自体を識別します。公開 URL の \`/build-info.json\` は復元された切り戻し先バージョン${versionNote}の元のビルド時の情報を返すため、\`sha\` が復元対象の \`${target.targetSha}\` と一致していることを確認してください（ビルド日時等は復元先バージョンの元のビルド情報がそのまま表示されます）。`,
+    );
+  }
+
+  if (pullRequests.length > 0) {
+    lines.push(
+      '',
+      `#### この配信に含まれる PR（${pullRequests.length} 件、うち Dependabot ${dependabotCount} 件）`,
+    );
+    for (const pr of pullRequests) {
+      const botNote =
+        pr.authorLogin === 'dependabot[bot]' ? ' [Dependabot]' : '';
+      lines.push(`- #${pr.number} ${pr.title}${botNote}`);
+    }
+  }
+
+  lines.push(
+    '',
+    '#### 実施手順（`docs/release-checklist.md` 第 12 節・観点 18）',
+    `- [ ] 公開 URL（${buildInfoUrl}）の \`sha\` が配信対象 SHA \`${target.targetSha}\` と一致していることを確認した`,
+    '- [ ] ローカル環境とは独立したブラウザで、PC 幅とモバイル幅の両方から公開 URL を開いて確認した',
+    '- [ ] 全章・付録・エラー逆引き・リファレンスの本文、コピーボタンで取得した文字列、検索、内部リンク・アンカー・画像・解答例、キャッシュ（旧版非表示）を確認した',
+    '- [ ] 確認した URL・画面幅・確認日時・稼働 SHA・結果を版ごとの公開判定記録へ記入した',
+    '',
+    '#### 判定基準',
+    '- 配信処理の成功だけでは `公開確認済み` にしません。',
+    '- 配信失敗や未到達は `未配信`、到達後の観点 18 待ち・重点確認のみ・公開保留中の先行配信は `配信済み・未検証`、異常検出時は `配信済み・不合格` とします。',
+    '- `公開前判定` が `公開可能` であり、同じ稼働 SHA で観点 18 の全項目に合格した場合のみ `公開確認済み` へ更新します。切り戻しで復旧した場合も、不合格だった候補の履歴は `配信済み・不合格` のまま残します。',
+  );
   return lines.join('\n');
 }
 
 /** @returns {string} */
-export function renderUnmatchedIssueBody() {
+export function renderTrackingIssueBody() {
   return [
-    UNMATCHED_ISSUE_MARKER,
-    '## 目的',
+    TRACKING_ISSUE_MARKER,
+    '# 配信後確認（観点 18）: 本番配信版の追跡',
     '',
-    '`main` ブランチへ取り込まれたコミットのうち、マージ済み PR を特定できなかったコミット（直接 push、PR 紐付けなし、または PR 照会失敗）について、配信後の公開環境確認（`docs/release-checklist.md` 第 12 節・観点 18）を追跡する Issue です。',
-    '',
-    '## 運用ルール',
-    '',
-    '- 1 行目の管理マーカーは自動処理が識別するため削除しないでください。',
-    '- 各コミットのリマインドコメントは編集せず、確認結果は新しいコメントまたは版ごとの公開判定記録へ追記してください。',
+    'この Issue は実際の本番配信（通常配信・先行配信・再配信・切り戻し）1 回につき 1 件の観点 18 確認リマインドを集約して追跡します。',
+    '未配信の `main` マージ（公開保留中の Dependabot 自動マージ等）に対しては通知を発行しません。',
   ].join('\n');
 }
 
 /**
- * @param {readonly GitHubComment[]} comments
- * @param {string | null} trustedAuthor
- * @param {number | null} expectedPrNumber
- * @returns {Set<string>}
- */
-function collectNotifiedShas(comments, trustedAuthor, expectedPrNumber) {
-  /** @type {Set<string>} */
-  const notified = new Set();
-  if (trustedAuthor === null) return notified;
-
-  for (const comment of comments) {
-    if (comment.user?.login !== trustedAuthor) continue;
-    const marker = parseReminderMarker(comment.body);
-    if (!marker) continue;
-    if (marker.pr !== expectedPrNumber) continue;
-    notified.add(marker.sha);
-  }
-  return notified;
-}
-
-/**
- * @param {PlanPostDeployRemindersInput} input
+ * 既存コメント（open/closed を含む全追跡 Issue の履歴）を確認し、
+ * 未通知の実配信イベントだけに対する投稿計画（冪等）を返す。
+ * @param {{
+ *   targets: readonly DeploymentReminderTarget[],
+ *   trackingIssueCandidates: readonly GitHubIssue[],
+ *   trackingIssueComments?: readonly GitHubComment[],
+ *   allTrackingIssueComments?: readonly GitHubComment[],
+ *   historicalNotifiedKeys?: Iterable<string>,
+ *   includedPrsByEventId?: Readonly<Record<string, readonly IncludedPullRequest[]>>,
+ *   liveRunningSha?: string | null,
+ *   siteUrl?: string,
+ *   botLogin?: string,
+ * }} input
  * @returns {ReminderAction[]}
  */
 export function planPostDeployReminders({
   targets,
-  commentsByPr,
-  fallbackIssueCandidates,
-  fallbackIssueComments,
-  metadataBySha = {},
+  trackingIssueCandidates,
+  trackingIssueComments = [],
+  allTrackingIssueComments = [],
+  historicalNotifiedKeys = [],
+  includedPrsByEventId = {},
+  liveRunningSha = null,
+  siteUrl,
   botLogin = POST_DEPLOY_BOT_LOGIN,
 }) {
-  if (fallbackIssueCandidates.length > 1) {
-    const numbers = fallbackIssueCandidates
-      .map((issue) => `#${issue.number}`)
-      .join(', ');
+  if (targets.length === 0) return [];
+
+  if (trackingIssueCandidates.length > 1) {
+    const nums = trackingIssueCandidates.map((i) => `#${i.number}`).join(', ');
     return [
       {
         kind: 'fail',
-        message: `管理マーカー付きの open な ${POST_DEPLOY_LABEL} Issue が複数あります（${numbers}）。1 件だけ残して再実行してください`,
+        message: `配信後確認の追跡 Issue が複数見つかりました（${nums}）。1 件に整理して再実行してください`,
       },
     ];
   }
 
-  /** @type {ReminderAction[]} */
-  const actions = [];
-  /** @type {Map<number, Set<string>>} */
-  const notifiedByPr = new Map();
-  /** @type {Extract<LandedTarget, { kind: 'unmatched' }>[]} */
-  const unmatchedTargets = [];
-  const seenUnmatchedShas = new Set();
-
-  for (const target of targets) {
-    if (target.kind === 'unmatched') {
-      if (seenUnmatchedShas.has(target.targetSha)) continue;
-      seenUnmatchedShas.add(target.targetSha);
-      unmatchedTargets.push(target);
-      continue;
-    }
-
-    let notifiedShas = notifiedByPr.get(target.prNumber);
-    if (!notifiedShas) {
-      notifiedShas = collectNotifiedShas(
-        commentsByPr[target.prNumber] ?? [],
-        botLogin,
-        target.prNumber,
-      );
-      notifiedByPr.set(target.prNumber, notifiedShas);
-    }
-
-    if (notifiedShas.has(target.targetSha)) continue;
-    notifiedShas.add(target.targetSha);
-
-    actions.push({
-      kind: 'comment-pr',
-      prNumber: target.prNumber,
-      targetSha: target.targetSha,
-      body: renderReminderComment(target, metadataBySha[target.targetSha]),
-    });
-  }
-
-  if (unmatchedTargets.length === 0) return actions;
-
-  const [fallbackIssue] = fallbackIssueCandidates;
-  if (!fallbackIssue) {
-    actions.push({
-      kind: 'create-fallback-issue',
-      title: UNMATCHED_ISSUE_TITLE,
-      body: renderUnmatchedIssueBody(),
-      notifications: unmatchedTargets.map((target) => ({
-        targetSha: target.targetSha,
-        body: renderReminderComment(target, metadataBySha[target.targetSha]),
-      })),
-    });
-    return actions;
-  }
-
-  const notifiedUnmatched = collectNotifiedShas(
-    fallbackIssueComments,
-    fallbackIssue.user?.login ?? null,
-    null,
+  const alreadyNotified = collectAlreadyNotifiedKeys(
+    [...trackingIssueComments, ...allTrackingIssueComments],
+    botLogin,
   );
+  for (const key of historicalNotifiedKeys) {
+    alreadyNotified.add(key);
+  }
 
-  for (const target of unmatchedTargets) {
-    if (notifiedUnmatched.has(target.targetSha)) continue;
-    actions.push({
-      kind: 'comment-fallback-issue',
-      issueNumber: fallbackIssue.number,
+  /** @type {Array<{ deployEventId: string, targetSha: string, body: string }>} */
+  const pending = [];
+  for (const target of targets) {
+    const key = `${target.deployEventId}:${target.targetSha}`;
+    if (alreadyNotified.has(key)) continue;
+    alreadyNotified.add(key);
+    pending.push({
+      deployEventId: target.deployEventId,
       targetSha: target.targetSha,
-      body: renderReminderComment(target, metadataBySha[target.targetSha]),
+      body: renderReminderComment(target, {
+        siteUrl,
+        includedPullRequests: includedPrsByEventId[target.deployEventId] ?? [],
+        liveRunningSha,
+      }),
     });
   }
 
-  return actions;
+  if (pending.length === 0) return [];
+
+  if (trackingIssueCandidates.length === 0) {
+    return [
+      {
+        kind: 'create-tracking-issue',
+        title: TRACKING_ISSUE_TITLE,
+        body: renderTrackingIssueBody(),
+        notifications: pending,
+      },
+    ];
+  }
+
+  const issueNumber = trackingIssueCandidates[0].number;
+  return pending.map((item) => ({
+    kind: 'comment-tracking-issue',
+    issueNumber,
+    deployEventId: item.deployEventId,
+    targetSha: item.targetSha,
+    body: item.body,
+  }));
 }

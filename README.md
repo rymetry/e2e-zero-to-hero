@@ -11,7 +11,7 @@
 - **Framework**: Astro（SSG）+ `@astrojs/mdx` + `astro-expressive-code` + `@astrojs/sitemap`
 - **Styling**: Tailwind CSS v4（`@tailwindcss/vite`）
 - **Search**: Pagefind（静的日本語全文検索）
-- **Hosting**: Cloudflare Workers Static Assets（Cloudflare Workers Builds）
+- **Hosting**: Cloudflare Workers Static Assets（GitHub Actions `deploy-production.yml` による明示配信）
 - **Quality**: TypeScript (`strict`、解答例は `tsconfig.solutions.json`), Biome, `astro check`, Vitest 5, `@mizchi/mutator`
 
 ## 開発コマンド
@@ -63,17 +63,15 @@ public/                   # _headers / _redirects / favicon.svg / ogp.png 等の
 docs/                     # アーキテクチャ正本（overview.md）・公開前チェックリスト（release-checklist.md）・検証マトリクス（curriculum-verification-matrix.md）・設計プラン
 ```
 
-## デプロイ（Cloudflare Workers Builds）
+## デプロイ（Cloudflare Workers Static Assets）
 
-- **Build command**: `pnpm build`
-- **Deploy command（本番 `main`）**: `pnpm exec wrangler deploy`
-- **Build variable**: `SITE_URL`（本番 URL を指定。未設定時は `https://e2e-zero-to-hero.rymetry.workers.dev`）
-- **API トークン**: この Worker 専用のビルドトークンを使い、他のプロジェクトと共有しません。
-- **プレビューブランチのビルド**: 無効
+マージ可否と本番配信可否を分離するため、本番配信は GitHub Actions の自動配信ワークフロー（`.github/workflows/deploy-production.yml`）と承認付き例外操作ワークフロー（`.github/workflows/deploy-production-manual.yml`）から 3 ジョブ権限分離で実行します（本番切り替え前は Cloudflare Workers Builds の `main` 連携が稼働しています。切り替え手順と復旧手順は [docs/release-gate-operations.md](./docs/release-gate-operations.md) を参照してください）。
 
-プレビューのビルドは、依存のインストールスクリプトとビルドを、デプロイ用の API トークンがある Cloudflare 側の環境で実行します。`dependabot/*` ブランチだけを除外する設定は、2026-11-30 時点の Workers Builds の画面に見当たらなかったため、無効にしています（testing-sandbox と同じ判断）。
-
-再び有効にする場合は、「プレビューのベース」で「プレビューブランチのビルド」をオンにし、ビルドコマンドに `pnpm build`、プレビューコマンドに `pnpm exec wrangler preview` を設定します。その前に、`dependabot/*` を除外できるかを確認してください。有効にしたプレビュー環境は、`WORKERS_CI` / `WORKERS_CI_BRANCH` および `public/_headers` の 3 層で `noindex` 保護されます。
+- **Build command**: `pnpm build`（`dist/build-info.json` へ対象 SHA を出力し、`scripts/check-dist-links.mjs` で全リンクを検査）
+- **Deploy command**: 隔離した `.github/wrangler/` の `wrangler deploy`（既知バージョンへの切り戻しは `wrangler rollback`）
+- **必須変数**: `SITE_URL`（本番 URL を明示設定。`WORKERS_CI` は未設定に保つ）、`RELEASE_HOLD_ISSUE_NUMBER`（公開保留管理 Issue 番号）
+- **API トークン**: この Worker（`e2e-zero-to-hero`）1 件の Editor 権限に絞った `CLOUDFLARE_API_TOKEN` を `production`（通常自動配信・`main` 限定・承認者なし）および `production-manual`（例外操作・`main` 限定・Required Reviewer あり）の Environment Secret へ隔離し、ビルドジョブには渡しません。
+- **プレビューブランチのビルド**: 無効（Workers Builds のプレビュー機能を使う場合は、`dependabot/*` を除外できることを確認したうえで、`WORKERS_CI` / `WORKERS_CI_BRANCH` と `public/_headers` の 3 層 `noindex` 保護を維持します）
 
 ## リリース追従
 
