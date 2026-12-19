@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  classifyUnverifiedItems,
+  DEPLOY_MUTATING_JOB_NAMES,
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
   DEPLOY_WORKFLOW_PATHS,
@@ -7,24 +9,40 @@ import {
   EXPECTED_WORKER_NAME,
   evaluateCloudflareRecovery,
   evaluateHoldIssue,
+  evaluateManualDeployHoldGate,
+  evaluateManualReconcileOverride,
   evaluateNormalPrRelease,
   evaluateStopConfirmation,
+  extractRealCfDeploymentMeta,
   formatSuccessStatusDescription,
   GITHUB_ACTIONS_APP_ID,
   isSha40,
+  isTrustedOwner,
   PHASE_CF_DISPATCH_STARTED,
   PHASE_PRE_FENCE,
   parseCanonicalPrMemo,
+  parseCloudflareApiList,
   parseDeploymentPayload,
   parseStrictIsoMs,
   parseStructuredKeyValues,
   REQUIRED_CHECK_NAME,
   resolveExplicitDecisionTimestamp,
   selectHighestEligibleCommit,
+  stripVisibleMarkdownIgnoredRegions,
+  validateCanonicalMemoContent,
+  validateRollbackTarget,
   validateStaticAssetsWranglerConfig,
   verifyArtifactManifestBinding,
+  verifyEvidenceCommentBody,
   verifyReferencedEvidence,
 } from './deploy-gate.mjs';
+import {
+  evaluateHoldIssue as evaluateHoldIssueFromShared,
+  extractGhHttpStatus,
+  isGhHttpStatus,
+  isTrustedOwner as isTrustedOwnerFromShared,
+  parseStrictIsoMs as parseStrictIsoMsFromShared,
+} from './release-shared.mjs';
 
 const REPO = 'rymetry/e2e-zero-to-hero';
 const OWNERS = ['rymetry'];
@@ -417,7 +435,7 @@ describe('evaluateHoldIssue & evaluateStopConfirmation', () => {
           workflowPath: DEPLOY_WORKFLOW_PATHS[1],
           runId: 500,
           jobId: 2,
-          jobName: 'verify',
+          jobName: 'deploy',
           status: 'in_progress',
         },
       ],
@@ -1527,6 +1545,7 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
         unverifiedCell: 'なし',
         decision: '公開可能',
         evidenceRefs: [],
+        externalEvidenceUrls: [],
       },
     });
 
@@ -1543,6 +1562,7 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
         unverifiedCell: '',
         decision: '',
         evidenceRefs: [],
+        externalEvidenceUrls: [],
       },
     });
 
@@ -1589,6 +1609,10 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
         { kind: 'comment', commentId: 5678, repo: REPO },
         { kind: 'comment', commentId: 501, repo: REPO },
         { kind: 'run', runId: 7777, repo: REPO },
+      ]);
+      expect(refsParsed.memo.externalEvidenceUrls).toEqual([
+        'https://github.com/other/repo/pull/1#issuecomment-9999',
+        'https://github.com/other/repo/actions/runs/8888',
       ]);
     }
   });
@@ -2897,7 +2921,7 @@ describe('evaluateNormalPrRelease & selectHighestEligibleCommit', () => {
           prNumber: 84,
           eligible: true,
           reason: 'ELIGIBLE_DEPENDABOT_ONLY_PREFIX',
-          intentionalSkip: true,
+          intentionalSkip: false,
         },
       ],
     });
@@ -2941,7 +2965,7 @@ describe('evaluateNormalPrRelease & selectHighestEligibleCommit', () => {
           prNumber: 83,
           eligible: true,
           reason: 'ELIGIBLE_DEPENDABOT_ONLY_PREFIX',
-          intentionalSkip: true,
+          intentionalSkip: false,
         },
       ],
     });
@@ -3177,27 +3201,40 @@ describe('evaluateNormalPrRelease & selectHighestEligibleCommit', () => {
     });
 
     // Dependabot ポリシー・CI・第一親・ツリー整合（各句を単独違反）
-    for (const [depOverrides, expectedReason] of [
-      [{ policyEligible: false, policyReasonCode: 'MAJOR_BUMP' }, 'MAJOR_BUMP'],
+    for (const [depOverrides, expectedReason, expectedIntentionalSkip] of [
+      [
+        { policyEligible: false, policyReasonCode: 'MAJOR_BUMP' },
+        'MAJOR_BUMP',
+        true,
+      ],
       [
         { policyEligible: false, policyReasonCode: '' },
         'DEPENDABOT_POLICY_REJECTED',
+        true,
       ],
       [
-        { requiredCheckPassed: false, policyReasonCode: '' },
-        'DEPENDABOT_POLICY_REJECTED',
+        { requiredCheckPassed: false, policyReasonCode: 'NPM_ELIGIBLE' },
+        'REQUIRED_CI_CHECK_NOT_PASSED',
+        false,
       ],
       [
-        { firstParentSha: SHA_D0, policyReasonCode: '' },
-        'DEPENDABOT_POLICY_REJECTED',
+        { firstParentSha: SHA_D0, policyReasonCode: 'NPM_ELIGIBLE' },
+        'MERGE_FIRST_PARENT_MISMATCH',
+        false,
       ],
       [
-        { mergeTreeSha: 'bad', headTreeSha: 'bad', policyReasonCode: '' },
-        'DEPENDABOT_POLICY_REJECTED',
+        {
+          mergeTreeSha: 'bad',
+          headTreeSha: 'bad',
+          policyReasonCode: 'NPM_ELIGIBLE',
+        },
+        'MERGE_TREE_MISMATCH',
+        false,
       ],
       [
-        { mergeTreeSha: TREE_2, policyReasonCode: '' },
-        'DEPENDABOT_POLICY_REJECTED',
+        { mergeTreeSha: TREE_2, policyReasonCode: 'NPM_ELIGIBLE' },
+        'MERGE_TREE_MISMATCH',
+        false,
       ],
     ] as const) {
       expect(
@@ -3218,6 +3255,7 @@ describe('evaluateNormalPrRelease & selectHighestEligibleCommit', () => {
       ).toMatchObject({
         eligible: false,
         reason: expectedReason,
+        intentionalSkip: expectedIntentionalSkip,
       });
     }
   });
@@ -3355,7 +3393,10 @@ describe('evaluateCloudflareRecovery (一意照合＋2 段階配信前中断復�
           },
         ],
       }),
-    ).toMatchObject({ action: 'INDETERMINATE', reason: 'MULTIPLE_CF_MATCHES' });
+    ).toMatchObject({
+      action: 'CONFLICT_MULTIPLE_MATCHES',
+      reason: 'MULTIPLE_CF_MATCHES',
+    });
 
     // 切り戻し: 別バージョン・同一版への後日切り戻し (rb-2) を誤補完せず rb-1 一意一致のみ補完
     const rbDeployment = {
@@ -3648,7 +3689,7 @@ describe('evaluateCloudflareRecovery (一意照合＋2 段階配信前中断復�
         ],
       }),
     ).toEqual({
-      action: 'INDETERMINATE',
+      action: 'CONFLICT_MULTIPLE_MATCHES',
       shouldReDeploy: false,
       reason: 'MULTIPLE_CF_MATCHES',
       manualVerificationRequired: true,
@@ -3976,12 +4017,12 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
       [
         { body: '確認結果: 不合格' },
         'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
-        '参照証跡コメント #issuecomment-501 に不合格・失効が含まれます',
+        '参照証跡コメント #issuecomment-501 に不合格・失効または公開前必須の未検証が含まれます',
       ],
       [
         { body: 'wip のため後で再確認' },
         'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
-        '参照証跡コメント #issuecomment-501 に不合格・失効が含まれます',
+        '参照証跡コメント #issuecomment-501 に不合格・失効または公開前必須の未検証が含まれます',
       ],
     ];
     for (const [
@@ -4171,6 +4212,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
         claimedAt: '2026-12-19T02:25:00Z',
       },
       statusHistory: [],
+      statusHistoryFetchError: true,
       sourceRunStatus: 'completed',
       cfDeployments: [],
       cfVersions: [],
@@ -4178,8 +4220,2191 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     expect(res).toEqual({
       action: 'INDETERMINATE',
       shouldReDeploy: false,
-      reason: 'SOURCE_RUN_NOT_COMPLETED_OR_UNPROVEN',
+      reason: 'STATUS_HISTORY_FETCH_ERROR',
       manualVerificationRequired: true,
+    });
+  });
+
+  it('review regression: rejects mixed Viewpoint 18 and pre-release unverified item (Finding 2a)', () => {
+    const body = makePrBody({
+      unverified: '観点 18 は配信後、X-04 変異テスト未検証',
+    });
+    const res = evaluateNormalPrRelease({
+      repoFullName: REPO,
+      pr: {
+        number: 78,
+        mergedAt: '2026-12-19T02:20:00Z',
+        mergedBy: 'rymetry',
+        author: 'rymetry',
+        editor: 'rymetry',
+        createdAt: '2026-12-19T02:05:00Z',
+        lastEditedAt: null,
+        body,
+        edits: [],
+        editsTotalCount: 0,
+        baseSha: SHA_A,
+        headSha: SHA_B_HEAD,
+        mergeCommitSha: SHA_B,
+        firstParentSha: SHA_A,
+        mergeTreeSha: TREE_1,
+        headTreeSha: TREE_1,
+        requiredCheckPassed: true,
+      },
+      evidenceContext: {
+        commentsById: new Map(),
+        runsById: new Map([
+          [9001, { exists: true, status: 'completed', conclusion: 'success' }],
+        ]),
+      },
+      holdState: makeReleasedHold('CE_RELEASE_2', '2026-12-19T02:00:00Z'),
+      expectedHoldEventId: 'CE_RELEASE_2',
+      liveState: deriveLiveDeploymentState([
+        {
+          databaseId: 1,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          sha: SHA_A,
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'forward',
+            deployRequestId: 'req-a',
+            targetSha: SHA_A,
+          },
+          latestState: 'success',
+          latestDescription: 'v1 at=2026-12-19T01:00:00Z ver=ver-a dep=dep-a',
+        },
+      ]),
+      isAncestorFn: (a, b) => a === SHA_A && b === SHA_B,
+      owners: OWNERS,
+    });
+    expect(res).toEqual({
+      ok: false,
+      reason: 'REQUIRED_ITEMS_UNVERIFIED',
+      intentionalSkip: false,
+    });
+  });
+
+  it('review regression: allows valid structured evidence comment with standard unverified heading or X-14 only (Finding 2b)', () => {
+    const mergedMs = Date.parse('2026-12-19T02:20:00Z');
+    const validCommentBody = [
+      '### 検証結果',
+      '| 項目 | 結果 |',
+      '| --- | --- |',
+      '| X-01〜X-04 | 合格 |',
+      '| X-14（観点 18・公開時必須） | 未検証（デプロイ後に確認） |',
+      '',
+      '### 未検証の必須項目と理由',
+      '',
+      'なし',
+    ].join('\n');
+    const okRes = verifyReferencedEvidence(
+      [{ kind: 'comment', commentId: 777, repo: REPO }],
+      {
+        commentsById: new Map([
+          [
+            777,
+            {
+              exists: true,
+              author: 'rymetry',
+              editor: null,
+              createdAt: '2026-12-19T02:10:00Z',
+              lastEditedAt: null,
+              edits: [],
+              editsTotalCount: 0,
+              body: validCommentBody,
+            },
+          ],
+        ]),
+        runsById: new Map(),
+        owners: OWNERS,
+        mergedMs,
+      },
+    );
+    expect(okRes).toEqual({ ok: true, reason: 'OK', detail: '' });
+  });
+
+  it('review regression: distinguishes CONFLICT_MULTIPLE_MATCHES and verified-empty pre-dispatch crash (Finding 4a)', () => {
+    const dep = {
+      databaseId: 902,
+      deployMode: 'forward' as const,
+      deployRequestId: 'req-dup-cf',
+      targetSha: SHA_B,
+      claimedAt: '2026-12-19T02:25:00Z',
+    };
+    const cfVersions = [
+      { id: 'ver-1', tag: 'req-dup-cf' },
+      { id: 'ver-2', tag: 'req-dup-cf' },
+    ];
+    const cfDeployments = [
+      {
+        id: 'cf-1',
+        createdOn: '2026-12-19T02:26:00Z',
+        message: `deployRequestId=req-dup-cf mode=forward targetSha=${SHA_B}`,
+        versions: [{ versionId: 'ver-1', percentage: 100 }],
+      },
+      {
+        id: 'cf-2',
+        createdOn: '2026-12-19T02:26:05Z',
+        message: `deployRequestId=req-dup-cf mode=forward targetSha=${SHA_B}`,
+        versions: [{ versionId: 'ver-2', percentage: 100 }],
+      },
+    ];
+    expect(
+      evaluateCloudflareRecovery({
+        deployment: dep,
+        statusHistory: [
+          { state: 'in_progress', description: 'v1 phase=cf-dispatch-started' },
+        ],
+        sourceRunStatus: 'completed',
+        cfDeployments,
+        cfVersions,
+      }),
+    ).toEqual({
+      action: 'CONFLICT_MULTIPLE_MATCHES',
+      shouldReDeploy: false,
+      reason: 'MULTIPLE_CF_MATCHES',
+      manualVerificationRequired: true,
+    });
+
+    // Verified empty statusHistory (crash right after POST /deployments before POST queued)
+    expect(
+      evaluateCloudflareRecovery({
+        deployment: dep,
+        statusHistory: [],
+        statusHistoryFetchError: false,
+        sourceRunStatus: 'completed',
+        cfDeployments: [],
+        cfVersions: [],
+      }),
+    ).toEqual({
+      action: 'CLEAR_NOT_STARTED_PRE_DISPATCH',
+      shouldReDeploy: false,
+      reason: 'PROVEN_NOT_STARTED_BEFORE_CF_DISPATCH',
+      manualVerificationRequired: false,
+    });
+  });
+
+  it('review regression: ignores memos inside HTML comments or fenced code blocks, rejects external repo URLs, and rejects lastEditedAt with empty edits (Finding 8)', () => {
+    const validMemo = makePrBody();
+    expect(parseCanonicalPrMemo(`<!--\n${validMemo}\n-->`, REPO)).toEqual({
+      ok: false,
+      reason: 'MISSING_MEMO_SECTION',
+    });
+    expect(
+      parseCanonicalPrMemo(`\`\`\`markdown\n${validMemo}\n\`\`\``, REPO),
+    ).toEqual({
+      ok: false,
+      reason: 'MISSING_MEMO_SECTION',
+    });
+
+    const bodyWithExternalUrl = makePrBody({
+      evidence: `https://github.com/${REPO}/actions/runs/100 および https://github.com/rymetry/other-sandbox/pull/4#issuecomment-999999`,
+    });
+    const parsedExternal = parseCanonicalPrMemo(bodyWithExternalUrl, REPO);
+    expect(parsedExternal.ok).toBe(true);
+    if (parsedExternal.ok && parsedExternal.memo) {
+      expect(parsedExternal.memo.evidenceRefs).toEqual([
+        { kind: 'run', runId: 100, repo: REPO },
+      ]);
+      expect(parsedExternal.memo.externalEvidenceUrls).toEqual([
+        'https://github.com/rymetry/other-sandbox/pull/4#issuecomment-999999',
+      ]);
+    }
+
+    const resEditedEmpty = resolveExplicitDecisionTimestamp({
+      body: validMemo,
+      repoFullName: REPO,
+      expectedTuple: {
+        holdEventId: 'CE_RELEASE_2',
+        baseSha: SHA_A,
+        headSha: SHA_B_HEAD,
+        lastDeployedSha: SHA_A,
+      },
+      author: 'rymetry',
+      editor: 'rymetry',
+      createdAt: '2026-12-19T02:05:00Z',
+      lastEditedAt: '2026-12-19T02:10:00Z',
+      mergedAt: '2026-12-19T02:20:00Z',
+      edits: [],
+      editsTotalCount: 0,
+      owners: OWNERS,
+    });
+    expect(resEditedEmpty).toEqual({
+      ok: false,
+      reason: 'UNPROVABLE_EDIT_HISTORY',
+    });
+  });
+
+  it('review regression: stop confirmation ignores verify-and-build and notify-post-deploy while blocking on active deploy jobs (Finding 9)', () => {
+    expect(DEPLOY_MUTATING_JOB_NAMES).toEqual(['deploy', 'rollback']);
+    const openHold = evaluateHoldIssue(
+      {
+        repo: REPO,
+        number: 99,
+        author: 'rymetry',
+        isPullRequest: false,
+        state: 'OPEN',
+        stateReason: null,
+        latestClosedEvent: null,
+      },
+      { expectedRepo: REPO, expectedIssueNumber: 99, owners: OWNERS },
+    );
+    const res = evaluateStopConfirmation({
+      holdState: openHold,
+      deployments: [],
+      activeDeployJobs: [
+        {
+          workflowPath: '.github/workflows/deploy-production.yml',
+          runId: 1001,
+          jobId: 10,
+          jobName: 'verify-and-build',
+          status: 'in_progress',
+        },
+        {
+          workflowPath: '.github/workflows/deploy-production.yml',
+          runId: 1002,
+          jobId: 11,
+          jobName: 'notify-post-deploy',
+          status: 'in_progress',
+        },
+      ],
+      excludeSelf: null,
+    });
+    expect(res.status).toBe('STOP_CONFIRMED');
+  });
+
+  it('review regression: parseCloudflareApiList, evaluateManualDeployHoldGate, validateRollbackTarget, and evaluateManualReconcileOverride enforce fail-closed boundaries (Findings 4, 5, 6)', () => {
+    expect(() =>
+      parseCloudflareApiList(
+        { success: true, result: { weird: 1 } },
+        'deployments',
+      ),
+    ).toThrow();
+    expect(() =>
+      parseCloudflareApiList(
+        { success: false, result: { deployments: [] } },
+        'deployments',
+      ),
+    ).toThrow();
+    expect(
+      parseCloudflareApiList(
+        { success: true, result: { deployments: [{ id: 'd1' }] } },
+        'deployments',
+      ),
+    ).toEqual([{ id: 'd1' }]);
+
+    expect(
+      evaluateManualReconcileOverride({
+        deploymentId: 50,
+        recoveryAction: 'CONFLICT_MULTIPLE_MATCHES',
+        confirmNotDeployed: true,
+        targetDeploymentId: 50,
+        reason: 'checked cf',
+        cfApiError: false,
+      }),
+    ).toEqual({
+      allowed: false,
+      reason: 'CANNOT_OVERRIDE_MULTIPLE_CF_MATCHES',
+    });
+    expect(
+      evaluateManualReconcileOverride({
+        deploymentId: 50,
+        recoveryAction: 'INDETERMINATE',
+        confirmNotDeployed: true,
+        targetDeploymentId: 51,
+        reason: 'checked cf',
+        cfApiError: false,
+      }),
+    ).toEqual({
+      allowed: false,
+      reason: 'TARGET_DEPLOYMENT_ID_MISMATCH',
+    });
+    expect(
+      evaluateManualReconcileOverride({
+        deploymentId: 50,
+        recoveryAction: 'INDETERMINATE',
+        confirmNotDeployed: true,
+        targetDeploymentId: 50,
+        reason: 'checked cf dashboard',
+        cfApiError: false,
+      }),
+    ).toEqual({ allowed: true, reason: 'OK' });
+
+    const openHold = evaluateHoldIssue(
+      {
+        repo: REPO,
+        number: 99,
+        author: 'rymetry',
+        isPullRequest: false,
+        state: 'OPEN',
+        stateReason: null,
+        latestClosedEvent: null,
+      },
+      { expectedRepo: REPO, expectedIssueNumber: 99, owners: OWNERS },
+    );
+    const unavailableHold = evaluateHoldIssue(
+      { fetchError: true },
+      { expectedRepo: REPO, expectedIssueNumber: 99, owners: OWNERS },
+    );
+    const untrustedClose = evaluateHoldIssue(
+      {
+        repo: REPO,
+        number: 99,
+        author: 'rymetry',
+        isPullRequest: false,
+        state: 'CLOSED',
+        stateReason: 'NOT_PLANNED',
+        latestClosedEvent: null,
+      },
+      { expectedRepo: REPO, expectedIssueNumber: 99, owners: OWNERS },
+    );
+    const releasedHold = makeReleasedHold();
+
+    expect(
+      evaluateManualDeployHoldGate({
+        mode: 'early-deploy',
+        holdState: openHold,
+      }),
+    ).toEqual({ ok: true, reason: 'OK' });
+    expect(
+      evaluateManualDeployHoldGate({
+        mode: 'early-deploy',
+        holdState: unavailableHold,
+      }),
+    ).toEqual({ ok: false, reason: 'HOLD_ISSUE_UNAVAILABLE' });
+    expect(
+      evaluateManualDeployHoldGate({
+        mode: 'early-deploy',
+        holdState: untrustedClose,
+      }),
+    ).toEqual({ ok: false, reason: 'HOLD_CLOSED_UNTRUSTED' });
+    expect(
+      evaluateManualDeployHoldGate({
+        mode: 'early-deploy',
+        holdState: releasedHold,
+      }),
+    ).toEqual({ ok: false, reason: 'EARLY_DEPLOY_NOT_ON_HOLD' });
+
+    const liveState = deriveLiveDeploymentState([
+      {
+        databaseId: 1,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: SHA_A,
+        payload: {
+          schema: DEPLOY_RECORD_SCHEMA,
+          deployMode: 'forward',
+          deployRequestId: 'req-a',
+          targetSha: SHA_A,
+        },
+        latestState: 'success',
+        latestDescription: 'v1 at=2026-12-19T01:00:00Z ver=ver-a dep=dep-a',
+      },
+    ]);
+    expect(
+      validateRollbackTarget({
+        liveState,
+        targetSha: SHA_C,
+        rollbackVersionId: 'ver-a',
+        cfVersions: [{ id: 'ver-a', tag: 'req-a' }],
+      }),
+    ).toEqual({ ok: false, reason: 'ROLLBACK_TARGET_PAIR_NOT_IN_HISTORY' });
+    expect(
+      validateRollbackTarget({
+        liveState,
+        targetSha: SHA_A,
+        rollbackVersionId: 'ver-a',
+        cfVersions: [],
+      }),
+    ).toEqual({
+      ok: false,
+      reason: 'ROLLBACK_VERSION_NOT_FOUND_ON_CLOUDFLARE',
+    });
+    expect(
+      validateRollbackTarget({
+        liveState,
+        targetSha: SHA_A,
+        rollbackVersionId: 'ver-a',
+        cfVersions: [{ id: 'ver-a', tag: 'req-a' }],
+      }),
+    ).toMatchObject({ ok: true, reason: 'OK' });
+  });
+});
+
+describe('self-review round 1 regressions', () => {
+  it('Fix 1: single-pass Markdown scanner gives HTML comments precedence over fences, enforces CommonMark backtick info-string rule, and preserves inline code spans', () => {
+    // 1a. HTML comment wrapping ``` must NOT swallow visible failure text after -->
+    const commentWithFence = '<!--\n```\n-->\n不合格: X-01 が失敗';
+    expect(stripVisibleMarkdownIgnoredRegions(commentWithFence)).toBe(
+      '\n不合格: X-01 が失敗',
+    );
+    expect(verifyEvidenceCommentBody(commentWithFence)).toEqual({
+      ok: false,
+      reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+    });
+
+    // 1b. Backtick fence info string cannot contain backticks (CommonMark)
+    const inlineTripleTicks = '```pnpm test``` で不合格になった\nX-01 未検証';
+    expect(stripVisibleMarkdownIgnoredRegions(inlineTripleTicks)).toBe(
+      inlineTripleTicks,
+    );
+    expect(verifyEvidenceCommentBody(inlineTripleTicks)).toEqual({
+      ok: false,
+      reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+    });
+
+    // Contrast: legitimate fences (3-backtick, 4-backtick wrapping 3-backtick, tilde with backticks in info string, 3-space indent) are stripped
+    for (const fenced of [
+      '```ts\n不合格: 例示\n```',
+      '````markdown\n```\n不合格: 例示\n```\n````',
+      '~~~`info`~~~\n不合格: 例示\n~~~',
+      '   ```sh\n不合格: 例示\n   ```',
+    ]) {
+      expect(verifyEvidenceCommentBody(fenced)).toEqual({
+        ok: true,
+        reason: 'OK',
+      });
+    }
+
+    // 4-space indented ``` is NOT a fence opener
+    expect(verifyEvidenceCommentBody('    ```\n不合格: X-01 が失敗')).toEqual({
+      ok: false,
+      reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+    });
+
+    // 1c. Inline code spans containing <!-- must NOT truncate the line
+    const inlineCommentToken = 'HTML コメント `<!--` の扱い確認で不合格';
+    expect(stripVisibleMarkdownIgnoredRegions(inlineCommentToken)).toBe(
+      inlineCommentToken,
+    );
+    expect(verifyEvidenceCommentBody(inlineCommentToken)).toEqual({
+      ok: false,
+      reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+    });
+
+    const doubleTickCommentToken = '記法 `` `<!--` `` の扱い確認で不合格';
+    expect(stripVisibleMarkdownIgnoredRegions(doubleTickCommentToken)).toBe(
+      doubleTickCommentToken,
+    );
+    expect(verifyEvidenceCommentBody(doubleTickCommentToken)).toEqual({
+      ok: false,
+      reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+    });
+
+    // 1d. Stray unclosed backtick must NEVER disable subsequent <!-- ... --> stripping
+    const strayTickBeforeComment = 'メモ ` 未閉鎖 <!--\n不合格\n--> 確認完了';
+    expect(stripVisibleMarkdownIgnoredRegions(strayTickBeforeComment)).toBe(
+      'メモ ` 未閉鎖  確認完了',
+    );
+    expect(verifyEvidenceCommentBody(strayTickBeforeComment)).toEqual({
+      ok: true,
+      reason: 'OK',
+    });
+
+    // Stray backtick in an earlier paragraph or before a line-start HTML comment block must NOT swallow <!-- ... -->
+    const strayTickAcrossParagraphs =
+      '段落1 ` 未閉鎖\n\n<!--\n不合格\n-->\n\n`ok`';
+    expect(stripVisibleMarkdownIgnoredRegions(strayTickAcrossParagraphs)).toBe(
+      '段落1 ` 未閉鎖\n\n\n\n`ok`',
+    );
+    expect(verifyEvidenceCommentBody(strayTickAcrossParagraphs)).toEqual({
+      ok: true,
+      reason: 'OK',
+    });
+
+    const strayTickBeforeHtmlBlock = '行1 ` 未閉鎖\n<!--\n不合格\n-->\n`ok`';
+    expect(stripVisibleMarkdownIgnoredRegions(strayTickBeforeHtmlBlock)).toBe(
+      '行1 ` 未閉鎖\n\n`ok`',
+    );
+    expect(verifyEvidenceCommentBody(strayTickBeforeHtmlBlock)).toEqual({
+      ok: true,
+      reason: 'OK',
+    });
+
+    // 1e. Unclosed HTML comment strips to EOF, while <!-- inside a fence does NOT bleed outside
+    expect(
+      stripVisibleMarkdownIgnoredRegions('確認完了 <!-- 未閉鎖\n不合格'),
+    ).toBe('確認完了 ');
+    expect(
+      verifyEvidenceCommentBody(
+        '```html\n<!-- unclosed inside fence\n```\n不合格: X-01',
+      ),
+    ).toEqual({
+      ok: false,
+      reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+    });
+  });
+
+  it('Fix 2: detects http/www/query/uppercase external URLs, masks all URLs before short comment refs, and handles GFM escaped pipes and >2 table cells', () => {
+    // 2a. External URLs with http://, www., query params, trailing slash, uppercase, plus non-GitHub URL with #issuecomment-
+    const externalBody = makePrBody({
+      evidence: [
+        'http://github.com/other/repo/issues/1#issuecomment-111',
+        'https://www.github.com/Other/Repo/pull/2/?foo=bar#issuecomment-222',
+        'https://github.com/other/repo/issues/1?x=#issuecomment-333',
+        'http://www.github.com/Other/Repo/actions/runs/444',
+        'https://example.com/report#issuecomment-555',
+      ].join(' '),
+    });
+    const parsedExternal = parseCanonicalPrMemo(externalBody, REPO);
+    expect(parsedExternal.ok).toBe(true);
+    if (parsedExternal.ok && parsedExternal.memo) {
+      expect(parsedExternal.memo.evidenceRefs).toEqual([]);
+      expect(parsedExternal.memo.externalEvidenceUrls).toEqual([
+        'http://github.com/other/repo/issues/1#issuecomment-111',
+        'https://www.github.com/Other/Repo/pull/2/?foo=bar#issuecomment-222',
+        'https://github.com/other/repo/issues/1?x=#issuecomment-333',
+        'http://www.github.com/Other/Repo/actions/runs/444',
+      ]);
+      expect(validateCanonicalMemoContent(parsedExternal)).toEqual({
+        ok: false,
+        reason: 'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE',
+      });
+    }
+
+    // 2b. Same-repo case-insensitive URLs with http/www/trailing slash/query are accepted as same-repo evidenceRefs
+    const sameRepoMixed = makePrBody({
+      evidence: [
+        'http://www.github.com/RYMETRY/E2E-ZERO-TO-HERO/pull/77/?tab=1#issuecomment-601',
+        'HTTPS://WWW.GITHUB.COM/RYMETRY/E2E-ZERO-TO-HERO/actions/runs/602',
+        'https://example.com/notes#issuecomment-999',
+      ].join(' '),
+    });
+    const parsedSameRepo = parseCanonicalPrMemo(sameRepoMixed, REPO);
+    expect(parsedSameRepo.ok).toBe(true);
+    if (parsedSameRepo.ok && parsedSameRepo.memo) {
+      expect(parsedSameRepo.memo.externalEvidenceUrls).toEqual([]);
+      expect(parsedSameRepo.memo.evidenceRefs).toEqual([
+        { kind: 'comment', commentId: 601, repo: REPO },
+        { kind: 'run', runId: 602, repo: REPO },
+      ]);
+    }
+
+    // 2c. GFM escaped pipe (\|, \\\|), unescaped even backslashes (\\|), alignment separator (:---), and >2 cell preservation
+    const escapedPipeBody = [
+      '### 差分検証メモ',
+      '',
+      '| 項目 | 内容 |',
+      '| :--- | ---: |',
+      `| 前回配信 SHA | \`${SHA_A}\` |`,
+      `| base SHA | \`${SHA_A}\` |`,
+      `| head SHA | \`${SHA_B_HEAD}\` |`,
+      '| 保留解除基準 | `CE_RELEASE_2` |',
+      '| 影響範囲と選定理由 | `a \\| b` と `c \\\\\\| d` の確認 |',
+      '| 確認結果・証跡リンク | CI pass `pnpm test \\| grep ok` #issuecomment-701 |',
+      '| 未検証の必須項目と理由 | なし |',
+      '| 公開前判定 | 公開可能 |',
+    ].join('\n');
+    const parsedEscaped = parseCanonicalPrMemo(escapedPipeBody, REPO);
+    expect(parsedEscaped.ok).toBe(true);
+    if (parsedEscaped.ok && parsedEscaped.memo) {
+      expect(parsedEscaped.memo.impactSummary).toBe(
+        '`a | b` と `c \\\\| d` の確認',
+      );
+      expect(parsedEscaped.memo.evidenceCell).toBe(
+        'CI pass `pnpm test | grep ok` #issuecomment-701',
+      );
+      expect(parsedEscaped.memo.evidenceRefs).toEqual([
+        { kind: 'comment', commentId: 701, repo: REPO },
+      ]);
+      expect(validateCanonicalMemoContent(parsedEscaped)).toEqual({
+        ok: true,
+        reason: 'OK',
+      });
+    }
+
+    // Extra unescaped pipe (>2 cells) must NOT silently drop cells[2..] (including failure marker or external URL)
+    const extraCellFailure = makePrBody({
+      evidence: 'CI pass | 不合格',
+    });
+    const parsedExtraFailure = parseCanonicalPrMemo(extraCellFailure, REPO);
+    expect(parsedExtraFailure.ok).toBe(true);
+    if (parsedExtraFailure.ok && parsedExtraFailure.memo) {
+      expect(parsedExtraFailure.memo.evidenceCell).toBe('CI pass | 不合格');
+      expect(validateCanonicalMemoContent(parsedExtraFailure)).toEqual({
+        ok: false,
+        reason: 'EVIDENCE_INVALID_OR_FAILED',
+      });
+    }
+
+    // Even number of preceding backslashes (\\|) splits the cell while preserving both parts
+    const evenBackslashBody = makePrBody({
+      evidence: 'path\\\\| https://github.com/other/repo/actions/runs/909',
+    });
+    const parsedEvenBackslash = parseCanonicalPrMemo(evenBackslashBody, REPO);
+    expect(parsedEvenBackslash.ok).toBe(true);
+    if (parsedEvenBackslash.ok && parsedEvenBackslash.memo) {
+      expect(parsedEvenBackslash.memo.evidenceCell).toBe(
+        'path\\\\ | https://github.com/other/repo/actions/runs/909',
+      );
+      expect(parsedEvenBackslash.memo.externalEvidenceUrls).toEqual([
+        'https://github.com/other/repo/actions/runs/909',
+      ]);
+      expect(validateCanonicalMemoContent(parsedEvenBackslash)).toEqual({
+        ok: false,
+        reason: 'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE',
+      });
+    }
+  });
+
+  it('Fix 3: rejects zero-padded Viewpoints 01 through 09 even when mentioned inside a Viewpoint 18 clause', () => {
+    for (const padded of ['01', '04', '09']) {
+      expect(
+        classifyUnverifiedItems(
+          `観点 18（観点 ${padded} は未実施のため配信後に確認）`,
+        ),
+      ).toEqual({
+        ok: false,
+        reason: 'REQUIRED_ITEMS_UNVERIFIED',
+        hasPreReleaseUnverified: true,
+        hasPostDeployWaitingOnly: false,
+      });
+      expect(classifyUnverifiedItems(`観点${padded} 未確認`)).toEqual({
+        ok: false,
+        reason: 'REQUIRED_ITEMS_UNVERIFIED',
+        hasPreReleaseUnverified: true,
+        hasPostDeployWaitingOnly: false,
+      });
+    }
+
+    expect(classifyUnverifiedItems('観点 18（配信後確認待ち）')).toEqual({
+      ok: true,
+      reason: 'OK',
+      hasPreReleaseUnverified: false,
+      hasPostDeployWaitingOnly: true,
+    });
+  });
+
+  it('Fix 4: rejects malformed or non-empty latestDescription for baseline instead of falling back to payload.cfDeployedAt', () => {
+    const baselinePayload = {
+      schema: DEPLOY_RECORD_SCHEMA,
+      deployMode: 'baseline',
+      deployRequestId: 'base-500',
+      targetSha: SHA_A,
+      cfDeployedAt: '2026-12-19T00:30:00Z',
+      cfVersionId: 'ver-base',
+      cfDeploymentId: 'dep-base',
+    };
+
+    for (const badDesc of [
+      'corrupted non-kv description',
+      'v1 at=2026-12-19T01:00:00Z at=2026-12-19T02:00:00Z',
+      'v1 bad$key=1',
+    ]) {
+      expect(
+        extractRealCfDeploymentMeta({
+          deployMode: 'baseline',
+          latestDescription: badDesc,
+          payload: baselinePayload,
+        }),
+      ).toEqual({
+        cfDeployedAt: null,
+        cfDeployedMs: null,
+        cfVersionId: null,
+        cfDeploymentId: null,
+      });
+
+      expect(
+        deriveLiveDeploymentState([
+          {
+            databaseId: 500,
+            environment: DEPLOY_RECORD_ENVIRONMENT,
+            sha: SHA_A,
+            payload: baselinePayload,
+            latestState: 'SUCCESS',
+            latestDescription: badDesc,
+          },
+        ]),
+      ).toEqual({
+        ok: false,
+        reason: 'MISSING_OR_INVALID_CF_DEPLOYED_AT',
+        lastDeployed: null,
+        lastRollback: null,
+        unresolved: [],
+      });
+    }
+
+    // Non-empty valid description missing `at=` must also NOT fall back to payload.cfDeployedAt
+    expect(
+      extractRealCfDeploymentMeta({
+        deployMode: 'baseline',
+        latestDescription: 'v1 ver=ver-desc dep=dep-desc',
+        payload: baselinePayload,
+      }),
+    ).toEqual({
+      cfDeployedAt: null,
+      cfDeployedMs: null,
+      cfVersionId: 'ver-desc',
+      cfDeploymentId: 'dep-desc',
+    });
+
+    // Contrast: empty or absent latestDescription for baseline STILL falls back to payload.cfDeployedAt
+    for (const emptyDesc of [null, undefined, '', '   ']) {
+      expect(
+        extractRealCfDeploymentMeta({
+          deployMode: 'baseline',
+          latestDescription: emptyDesc,
+          payload: baselinePayload,
+        }),
+      ).toEqual({
+        cfDeployedAt: '2026-12-19T00:30:00Z',
+        cfDeployedMs: Date.parse('2026-12-19T00:30:00Z'),
+        cfVersionId: 'ver-base',
+        cfDeploymentId: 'dep-base',
+      });
+    }
+  });
+
+  it('Fix 5: unifies evaluateHoldIssue and parseStrictIsoMs in release-shared.mjs with case-insensitive trimmed matching and fail-closed empty owners', () => {
+    expect(evaluateHoldIssue).toBe(evaluateHoldIssueFromShared);
+    expect(parseStrictIsoMs).toBe(parseStrictIsoMsFromShared);
+
+    // Case-insensitive and whitespace-trimmed repo, owners, author, and actor
+    const released = evaluateHoldIssueFromShared(
+      {
+        repo: '  RYMETRY/E2E-ZERO-TO-HERO  ',
+        number: 99,
+        isPullRequest: false,
+        author: '  Rymetry ',
+        state: ' closed ',
+        stateReason: ' completed ',
+        latestClosedEvent: {
+          id: '  CE_SHARED_1  ',
+          createdAt: '  2026-12-19T02:00:00Z  ',
+          actor: ' rYmEtRy ',
+          closer: null,
+        },
+      },
+      {
+        expectedRepo: 'rymetry/e2e-zero-to-hero',
+        expectedIssueNumber: 99,
+        owners: ['  RYMETRY  '],
+      },
+    );
+    expect(released).toEqual({
+      kind: 'RELEASED',
+      blocksDeploy: false,
+      reason: 'HOLD_RELEASED',
+      holdEventId: 'CE_SHARED_1',
+      holdReleasedAt: '2026-12-19T02:00:00Z',
+      holdReleasedMs: Date.parse('2026-12-19T02:00:00Z'),
+    });
+
+    // Empty or whitespace-only owners MUST fail closed
+    for (const emptyOwners of [[], ['', '   ']]) {
+      expect(
+        evaluateHoldIssueFromShared(
+          {
+            repo: REPO,
+            number: 99,
+            isPullRequest: false,
+            author: 'rymetry',
+            state: 'CLOSED',
+            stateReason: 'COMPLETED',
+            latestClosedEvent: {
+              id: 'CE_SHARED_1',
+              createdAt: '2026-12-19T02:00:00Z',
+              actor: 'rymetry',
+              closer: null,
+            },
+          },
+          {
+            expectedRepo: REPO,
+            expectedIssueNumber: 99,
+            owners: emptyOwners,
+          },
+        ),
+      ).toEqual({
+        kind: 'INVALID_OR_UNAVAILABLE',
+        blocksDeploy: true,
+        reason: 'HOLD_ISSUE_INVALID',
+        holdEventId: null,
+        holdReleasedAt: null,
+        holdReleasedMs: null,
+      });
+    }
+
+    // Missing closer (undefined instead of null) fails closed as CLOSED_UNTRUSTED
+    expect(
+      evaluateHoldIssueFromShared(
+        {
+          repo: REPO,
+          number: 99,
+          isPullRequest: false,
+          author: 'rymetry',
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          latestClosedEvent: {
+            id: 'CE_SHARED_1',
+            createdAt: '2026-12-19T02:00:00Z',
+            actor: 'rymetry',
+          },
+        },
+        { expectedRepo: REPO, expectedIssueNumber: 99, owners: OWNERS },
+      ),
+    ).toEqual({
+      kind: 'CLOSED_UNTRUSTED',
+      blocksDeploy: true,
+      reason: 'HOLD_CLOSED_UNTRUSTED',
+      holdEventId: null,
+      holdReleasedAt: null,
+      holdReleasedMs: null,
+    });
+  });
+
+  it('Fix 6: evaluateCloudflareRecovery prioritizes live Cloudflare match / multi-match conflict over transient statusHistoryFetchError', () => {
+    const dep = {
+      databaseId: 910,
+      deployMode: 'forward' as const,
+      deployRequestId: 'req-status-err',
+      targetSha: SHA_B,
+      claimedAt: '2026-12-19T02:25:00Z',
+    };
+
+    // 1 unique CF match + statusHistoryFetchError: true -> BACKFILL_SUCCESS (NOT INDETERMINATE)
+    expect(
+      evaluateCloudflareRecovery({
+        deployment: dep,
+        statusHistory: [],
+        statusHistoryFetchError: true,
+        sourceRunStatus: 'completed',
+        cfDeployments: [
+          {
+            id: 'cf-live-1',
+            createdOn: '2026-12-19T02:26:00Z',
+            message: `deployRequestId=req-status-err mode=forward targetSha=${SHA_B}`,
+            versions: [{ versionId: 'ver-live-1', percentage: 100 }],
+          },
+        ],
+        cfVersions: [{ id: 'ver-live-1', tag: 'req-status-err' }],
+      }),
+    ).toEqual({
+      action: 'BACKFILL_SUCCESS',
+      shouldReDeploy: false,
+      reason: 'UNIQUE_CF_MATCH',
+      manualVerificationRequired: false,
+      cfDeploymentId: 'cf-live-1',
+      cfVersionId: 'ver-live-1',
+      cfDeployedAt: '2026-12-19T02:26:00Z',
+    });
+
+    // 2 CF matches + statusHistoryFetchError: true -> CONFLICT_MULTIPLE_MATCHES (blocks manual failure override)
+    const conflictRes = evaluateCloudflareRecovery({
+      deployment: dep,
+      statusHistory: [],
+      statusHistoryFetchError: true,
+      sourceRunStatus: 'completed',
+      cfDeployments: [
+        {
+          id: 'cf-live-1',
+          createdOn: '2026-12-19T02:26:00Z',
+          message: `deployRequestId=req-status-err mode=forward targetSha=${SHA_B}`,
+          versions: [{ versionId: 'ver-live-1', percentage: 100 }],
+        },
+        {
+          id: 'cf-live-2',
+          createdOn: '2026-12-19T02:26:05Z',
+          message: `deployRequestId=req-status-err mode=forward targetSha=${SHA_B}`,
+          versions: [{ versionId: 'ver-live-2', percentage: 100 }],
+        },
+      ],
+      cfVersions: [
+        { id: 'ver-live-1', tag: 'req-status-err' },
+        { id: 'ver-live-2', tag: 'req-status-err' },
+      ],
+    });
+    expect(conflictRes).toEqual({
+      action: 'CONFLICT_MULTIPLE_MATCHES',
+      shouldReDeploy: false,
+      reason: 'MULTIPLE_CF_MATCHES',
+      manualVerificationRequired: true,
+    });
+    expect(
+      evaluateManualReconcileOverride({
+        deploymentId: 910,
+        recoveryAction: conflictRes.action,
+        confirmNotDeployed: true,
+        targetDeploymentId: 910,
+        reason: 'operator checked',
+        cfApiError: false,
+      }),
+    ).toEqual({
+      allowed: false,
+      reason: 'CANNOT_OVERRIDE_MULTIPLE_CF_MATCHES',
+    });
+
+    // 0 CF matches + statusHistoryFetchError: true -> INDETERMINATE (STATUS_HISTORY_FETCH_ERROR)
+    expect(
+      evaluateCloudflareRecovery({
+        deployment: dep,
+        statusHistory: [],
+        statusHistoryFetchError: true,
+        sourceRunStatus: 'completed',
+        cfDeployments: [],
+        cfVersions: [],
+      }),
+    ).toEqual({
+      action: 'INDETERMINATE',
+      shouldReDeploy: false,
+      reason: 'STATUS_HISTORY_FETCH_ERROR',
+      manualVerificationRequired: true,
+    });
+  });
+});
+
+describe('self-review round 2 regressions', () => {
+  it('Fix 1 (A2-P1-1): handles protocol-relative URLs, balanced query parens, numeric ID word boundaries, and terminator-aware URL masking', () => {
+    // 1a. Markdown link followed by Japanese or ASCII punctuation + #issuecomment-777 extracts both refs
+    const linkFollowedByShortRefCases: Array<{
+      evidence: string;
+      expectedRefs: Array<
+        | { kind: 'comment'; commentId: number; repo: string }
+        | { kind: 'run'; runId: number; repo: string }
+      >;
+    }> = [
+      {
+        evidence: `[CI](https://github.com/${REPO}/actions/runs/100)、#issuecomment-777`,
+        expectedRefs: [
+          { kind: 'comment', commentId: 777, repo: REPO },
+          { kind: 'run', runId: 100, repo: REPO },
+        ],
+      },
+      {
+        evidence: `[CI](https://github.com/${REPO}/actions/runs/100)（#issuecomment-777）`,
+        expectedRefs: [
+          { kind: 'comment', commentId: 777, repo: REPO },
+          { kind: 'run', runId: 100, repo: REPO },
+        ],
+      },
+      {
+        evidence: `[CI](https://github.com/${REPO}/actions/runs/100),#issuecomment-777`,
+        expectedRefs: [
+          { kind: 'comment', commentId: 777, repo: REPO },
+          { kind: 'run', runId: 100, repo: REPO },
+        ],
+      },
+      {
+        evidence: '[CI](https://example.com/report)、#issuecomment-777',
+        expectedRefs: [{ kind: 'comment', commentId: 777, repo: REPO }],
+      },
+      {
+        evidence: 'https://example.com/report、#issuecomment-778',
+        expectedRefs: [{ kind: 'comment', commentId: 778, repo: REPO }],
+      },
+      {
+        evidence: `https://github.com/${REPO}/issues/1?a=(1)#issuecomment-777`,
+        expectedRefs: [{ kind: 'comment', commentId: 777, repo: REPO }],
+      },
+      {
+        evidence: `[ev](//github.com/${REPO}/issues/1#issuecomment-801) [ci](//github.com/${REPO}/actions/runs/802)`,
+        expectedRefs: [
+          { kind: 'comment', commentId: 801, repo: REPO },
+          { kind: 'run', runId: 802, repo: REPO },
+        ],
+      },
+    ];
+    expect(linkFollowedByShortRefCases.length).toBeGreaterThan(0);
+    for (const tc of linkFollowedByShortRefCases) {
+      const parsed = parseCanonicalPrMemo(
+        makePrBody({ evidence: tc.evidence }),
+        REPO,
+      );
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.memo.externalEvidenceUrls).toEqual([]);
+        expect(parsed.memo.evidenceRefs).toEqual(tc.expectedRefs);
+      }
+    }
+
+    // 1b. Protocol-relative external URLs & query strings with balanced parens are caught as externalEvidenceUrls without leaking comment IDs
+    const externalUrlCases: Array<{
+      evidence: string;
+      expectedExternal: string[];
+    }> = [
+      {
+        evidence: '[ev](//github.com/other/repo/issues/1#issuecomment-123)',
+        expectedExternal: ['//github.com/other/repo/issues/1#issuecomment-123'],
+      },
+      {
+        evidence: '[ev](//github.com/other/repo/actions/runs/456)',
+        expectedExternal: ['//github.com/other/repo/actions/runs/456'],
+      },
+      {
+        evidence: '[ev](//github.com/other/repo/issues/1?x=#issuecomment-123)',
+        expectedExternal: [
+          '//github.com/other/repo/issues/1?x=#issuecomment-123',
+        ],
+      },
+      {
+        evidence:
+          'https://github.com/other/repo/issues/1?a=(1)#issuecomment-123',
+        expectedExternal: [
+          'https://github.com/other/repo/issues/1?a=(1)#issuecomment-123',
+        ],
+      },
+    ];
+    expect(externalUrlCases.length).toBeGreaterThan(0);
+    for (const tc of externalUrlCases) {
+      const parsed = parseCanonicalPrMemo(
+        makePrBody({ evidence: tc.evidence }),
+        REPO,
+      );
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.memo.evidenceRefs).toEqual([]);
+        expect(parsed.memo.externalEvidenceUrls).toEqual(tc.expectedExternal);
+        expect(validateCanonicalMemoContent(parsed)).toEqual({
+          ok: false,
+          reason: 'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE',
+        });
+      }
+    }
+
+    // 1c. Non-GitHub protocol-relative & balanced-paren URLs stay masked; trailing alphanumerics after numeric IDs are not extracted; non-URL // is not matched
+    const boundaryParsed = parseCanonicalPrMemo(
+      makePrBody({
+        evidence: [
+          '[ev](//example.com/report?x=#issuecomment-803)',
+          'https://example.com/a(1)b#issuecomment-804',
+          `https://github.com/${REPO}/actions/runs/100abc`,
+          `https://github.com/${REPO}/issues/1#issuecomment-777abc`,
+          `https://github.com/${REPO}/actions/runs/100/jobs/200`,
+          'ftp://github.com/other/repo/actions/runs/999',
+          'foo//github.com/other/repo/actions/runs/998',
+        ].join(' '),
+      }),
+      REPO,
+    );
+    expect(boundaryParsed.ok).toBe(true);
+    if (boundaryParsed.ok) {
+      expect(boundaryParsed.memo.externalEvidenceUrls).toEqual([]);
+      expect(boundaryParsed.memo.evidenceRefs).toEqual([
+        { kind: 'run', runId: 100, repo: REPO },
+      ]);
+    }
+  });
+
+  it('Fix 2 (A2-P1-2): handles HTML5 empty comments, non-space fence indents, backslash escapes, and block boundaries for unclosed backticks', () => {
+    const failClosedBodies = [
+      '<!-->\n不合格: X-01 が失敗',
+      '<!--->\n不合格: X-01 が失敗',
+      '確認 <!--> 不合格: X-01 が失敗',
+      '確認 <!---> 不合格: X-01 が失敗',
+      '\t```\n不合格: X-01 が失敗',
+      '\t~~~\n不合格: X-01 が失敗',
+      '\u3000```\n不合格: X-01 が失敗',
+      '\u3000~~~\n不合格: X-01 が失敗',
+      '\\<!-- 不合格: X-01 が失敗',
+      '\\`text` <!--` 不合格: X-01 が失敗',
+      [
+        '| 項目 | 内容 |',
+        '| --- | --- |',
+        '| Row1 | ` 未閉鎖 |',
+        '| Row2 | `<!--` |',
+        '| Row3 | 不合格: X-01 が失敗 |',
+      ].join('\n'),
+      '| Row1 | ` 未閉鎖 |\n`<!--` 不合格: X-01 が失敗',
+      'メモ ` 未閉鎖\n> `<!--` 不合格: X-01 が失敗',
+      'メモ ` 未閉鎖\n- `<!--` 不合格: X-01 が失敗',
+      'メモ ` 未閉鎖\n1. `<!--` 不合格: X-01 が失敗',
+      'メモ ` 未閉鎖\n---\n`<!--` 不合格: X-01 が失敗',
+    ];
+    expect(failClosedBodies.length).toBeGreaterThan(0);
+    for (const body of failClosedBodies) {
+      expect(verifyEvidenceCommentBody(body)).toEqual({
+        ok: false,
+        reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+      });
+    }
+
+    // Contrast: escaped backslash before real comment STILL strips the comment
+    expect(
+      verifyEvidenceCommentBody('\\\\<!-- 不合格: X-01 が失敗 -->\n確認完了'),
+    ).toEqual({
+      ok: true,
+      reason: 'OK',
+    });
+
+    // Closing fence accepts trailing space/tab ([ \t]*$), NOT ideographic space (\u3000)
+    expect(
+      stripVisibleMarkdownIgnoredRegions('```\nline1\n``` \t\nvisible'),
+    ).toBe('\n\n\nvisible');
+    expect(
+      stripVisibleMarkdownIgnoredRegions(
+        '```\nline1\n```\u3000\nstill-in-fence\n```\nafter',
+      ),
+    ).toBe('\n\n\n\n\nafter');
+  });
+
+  it('Fix 3 (A2-P2-3 / B2-P2-2): applies case-insensitive trimmed owner comparison consistently across hold, PR decision, evidence, and normal PR release', () => {
+    expect(isTrustedOwner).toBe(isTrustedOwnerFromShared);
+    expect(isTrustedOwner('rymetry', ['Rymetry'])).toBe(true);
+    expect(isTrustedOwner('  RYMETRY ', ['  rymetry  '])).toBe(true);
+    expect(isTrustedOwner('alice', ['bob', 'Alice'])).toBe(true);
+    for (const [actor, owners] of [
+      ['outsider', ['Rymetry']],
+      ['', ['']],
+      ['   ', ['   ']],
+      [null, ['rymetry']],
+      [undefined, ['rymetry']],
+      [123, ['123']],
+      ['rymetry', []],
+      ['rymetry', ['', '   ']],
+      ['rymetry', [null, 42]],
+      ['rymetry', null],
+      ['rymetry', 'rymetry'],
+    ] as const) {
+      expect(isTrustedOwner(actor, owners)).toBe(false);
+    }
+
+    const mixedCaseOwners = ['  Rymetry  '];
+    const hold = evaluateHoldIssue(
+      {
+        repo: REPO,
+        number: 99,
+        isPullRequest: false,
+        author: 'rymetry',
+        state: 'CLOSED',
+        stateReason: 'COMPLETED',
+        latestClosedEvent: {
+          id: 'CE_RELEASE_2',
+          createdAt: '2026-12-19T02:00:00Z',
+          actor: 'RYMETRY',
+          closer: null,
+        },
+      },
+      { expectedRepo: REPO, expectedIssueNumber: 99, owners: mixedCaseOwners },
+    );
+    expect(hold.kind).toBe('RELEASED');
+
+    const tuple = {
+      holdEventId: 'CE_RELEASE_2',
+      baseSha: SHA_A,
+      headSha: SHA_B_HEAD,
+      lastDeployedSha: SHA_A,
+    };
+    const prBody = makePrBody({ evidence: '証跡 #issuecomment-701' });
+
+    expect(
+      resolveExplicitDecisionTimestamp({
+        repoFullName: REPO,
+        body: prBody,
+        createdAt: '2026-12-19T02:05:00Z',
+        lastEditedAt: '2026-12-19T02:06:00Z',
+        mergedAt: '2026-12-19T02:20:00Z',
+        author: 'rymetry',
+        editor: 'RYMETRY',
+        editsTotalCount: 1,
+        edits: [
+          {
+            createdAt: '2026-12-19T02:06:00Z',
+            deletedAt: null,
+            editor: ' rYmEtRy ',
+            diff: prBody,
+          },
+        ],
+        owners: mixedCaseOwners,
+        expectedTuple: tuple,
+      }),
+    ).toEqual({
+      ok: true,
+      reason: 'INITIAL_BODY_ESTABLISHED',
+      decisionEstablishedAt: '2026-12-19T02:05:00Z',
+      decisionEstablishedMs: Date.parse('2026-12-19T02:05:00Z'),
+    });
+
+    const commentsById = new Map([
+      [
+        701,
+        {
+          exists: true,
+          author: 'rymetry',
+          editor: 'RYMETRY',
+          createdAt: '2026-12-19T02:04:00Z',
+          lastEditedAt: '2026-12-19T02:05:00Z',
+          edits: [
+            {
+              editor: ' rYmEtRy ',
+              deletedAt: null,
+              createdAt: '2026-12-19T02:05:00Z',
+            },
+          ],
+          editsTotalCount: 1,
+          body: '確認完了',
+        },
+      ],
+    ]);
+
+    expect(
+      verifyReferencedEvidence(
+        [{ kind: 'comment', commentId: 701, repo: REPO }],
+        {
+          commentsById,
+          runsById: new Map(),
+          owners: mixedCaseOwners,
+          mergedMs: Date.parse('2026-12-19T02:20:00Z'),
+        },
+      ),
+    ).toEqual({ ok: true, reason: 'OK', detail: '' });
+
+    const normalRes = evaluateNormalPrRelease({
+      repoFullName: REPO,
+      pr: {
+        number: 90,
+        body: prBody,
+        createdAt: '2026-12-19T02:05:00Z',
+        lastEditedAt: '2026-12-19T02:06:00Z',
+        mergedAt: '2026-12-19T02:20:00Z',
+        mergedBy: 'rymetry',
+        mergeCommitSha: SHA_B,
+        firstParentSha: SHA_A,
+        baseSha: SHA_A,
+        headSha: SHA_B_HEAD,
+        mergeTreeSha: TREE_1,
+        headTreeSha: TREE_1,
+        author: 'RYMETRY',
+        editor: ' rYmEtRy ',
+        edits: [
+          {
+            createdAt: '2026-12-19T02:06:00Z',
+            deletedAt: null,
+            editor: 'rymetry',
+            diff: prBody,
+          },
+        ],
+        editsTotalCount: 1,
+        requiredCheckPassed: true,
+      },
+      evidenceContext: { commentsById, runsById: new Map() },
+      holdState: hold,
+      liveState: makeLiveState(SHA_A),
+      isAncestorFn: isAncestorInChain,
+      owners: mixedCaseOwners,
+    });
+    expect(normalRes).toMatchObject({
+      ok: true,
+      reason: 'ELIGIBLE',
+      intentionalSkip: false,
+    });
+
+    // Empty / whitespace-only actors and empty owners MUST fail closed everywhere
+    for (const emptyOwners of [[], ['', '   ']]) {
+      expect(
+        resolveExplicitDecisionTimestamp({
+          repoFullName: REPO,
+          body: prBody,
+          createdAt: '2026-12-19T02:05:00Z',
+          lastEditedAt: null,
+          mergedAt: '2026-12-19T02:20:00Z',
+          author: '',
+          editor: null,
+          editsTotalCount: 0,
+          edits: [],
+          owners: emptyOwners,
+          expectedTuple: tuple,
+        }),
+      ).toEqual({ ok: false, reason: 'UNTRUSTED_AUTHOR' });
+
+      expect(
+        verifyReferencedEvidence(
+          [{ kind: 'comment', commentId: 701, repo: REPO }],
+          {
+            commentsById: new Map([
+              [
+                701,
+                {
+                  exists: true,
+                  author: '   ',
+                  editor: null,
+                  createdAt: '2026-12-19T02:04:00Z',
+                  lastEditedAt: null,
+                  edits: [],
+                  editsTotalCount: 0,
+                  body: '確認完了',
+                },
+              ],
+            ]),
+            runsById: new Map(),
+            owners: emptyOwners,
+            mergedMs: Date.parse('2026-12-19T02:20:00Z'),
+          },
+        ),
+      ).toMatchObject({ ok: false, reason: 'EVIDENCE_COMMENT_UNTRUSTED' });
+    }
+  });
+
+  it('Fix 4 (A2-P2-2): fails closed with GIT_HISTORY_UNAVAILABLE when rollbackFromSha is invalid or rollback ancestor check returns null', () => {
+    const hold = makeReleasedHold('CE_AFTER_RB', '2026-12-19T05:00:00Z');
+    const makeRollbackLive = (rollbackFromSha: string | null) =>
+      makeLiveState(SHA_A, '2026-12-19T01:00:00Z', [
+        {
+          databaseId: 300,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          sha: SHA_A,
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'rollback',
+            deployRequestId: 'rb-300',
+            targetSha: SHA_A,
+            rollbackFromSha,
+            rollbackToVersionId: 'ver-a',
+          },
+          latestState: 'SUCCESS',
+          latestDescription: formatSuccessStatusDescription({
+            cfDeployedAt: '2026-12-19T04:00:00Z',
+            cfVersionId: 'ver-a',
+            cfDeploymentId: 'dep-rb-300',
+          }),
+        },
+      ]);
+
+    const prAfterRollback = {
+      number: 95,
+      body: makePrBody({
+        lastDep: SHA_A,
+        base: SHA_D,
+        head: SHA_E_HEAD,
+        holdEventId: 'CE_AFTER_RB',
+      }),
+      createdAt: '2026-12-19T05:10:00Z',
+      lastEditedAt: null,
+      mergedAt: '2026-12-19T05:20:00Z',
+      mergedBy: 'rymetry',
+      mergeCommitSha: SHA_E,
+      firstParentSha: SHA_D,
+      baseSha: SHA_D,
+      headSha: SHA_E_HEAD,
+      mergeTreeSha: TREE_1,
+      headTreeSha: TREE_1,
+      author: 'rymetry',
+      editor: null,
+      edits: [],
+      editsTotalCount: 0,
+      requiredCheckPassed: true,
+    };
+    const evidenceContext = {
+      commentsById: new Map(),
+      runsById: new Map([
+        [9001, { exists: true, status: 'completed', conclusion: 'success' }],
+      ]),
+    };
+
+    // 4a. evaluateNormalPrRelease: isAncestorFn returns null on rollbackFromSha check
+    const nullOnRollbackCheck = (anc: string, desc: string) => {
+      if (anc === SHA_E && desc === SHA_D) return null;
+      return isAncestorInChain(anc, desc);
+    };
+    expect(
+      evaluateNormalPrRelease({
+        repoFullName: REPO,
+        pr: prAfterRollback,
+        evidenceContext,
+        holdState: hold,
+        liveState: makeRollbackLive(SHA_D),
+        isAncestorFn: nullOnRollbackCheck,
+        owners: OWNERS,
+      }),
+    ).toEqual({
+      ok: false,
+      reason: 'GIT_HISTORY_UNAVAILABLE',
+      intentionalSkip: false,
+    });
+
+    // 4b. evaluateNormalPrRelease: rollbackFromSha is missing or invalid
+    for (const badRollbackFrom of [null, '', 'not-a-sha']) {
+      expect(
+        evaluateNormalPrRelease({
+          repoFullName: REPO,
+          pr: prAfterRollback,
+          evidenceContext,
+          holdState: hold,
+          liveState: makeRollbackLive(badRollbackFrom),
+          isAncestorFn: isAncestorInChain,
+          owners: OWNERS,
+        }),
+      ).toEqual({
+        ok: false,
+        reason: 'GIT_HISTORY_UNAVAILABLE',
+        intentionalSkip: false,
+      });
+    }
+
+    // 4c. selectHighestEligibleCommit (Dependabot pure prefix): isAncestorFn returns null on rollbackFromSha check
+    const depCommitMap = new Map([
+      [
+        SHA_E,
+        {
+          kind: 'dependabot-pr' as const,
+          dependabot: {
+            prNumber: 96,
+            mergedAt: '2026-12-19T05:20:00Z',
+            firstParentSha: SHA_D,
+            baseSha: SHA_D,
+            headSha: SHA_E_HEAD,
+            mergeTreeSha: TREE_1,
+            headTreeSha: TREE_1,
+            requiredCheckPassed: true,
+            policyEligible: true,
+            policyReasonCode: 'NPM_ELIGIBLE',
+          },
+        },
+      ],
+    ]);
+
+    expect(
+      selectHighestEligibleCommit({
+        repoFullName: REPO,
+        commitsNewestFirst: [SHA_E],
+        commitMap: depCommitMap,
+        holdState: hold,
+        liveState: makeRollbackLive(SHA_D),
+        isAncestorFn: nullOnRollbackCheck,
+        owners: OWNERS,
+      }),
+    ).toEqual({
+      eligible: false,
+      reason: 'GIT_HISTORY_UNAVAILABLE',
+      intentionalSkip: false,
+      targetSha: null,
+      kind: null,
+      prNumber: 96,
+      evaluations: [
+        {
+          sha: SHA_E,
+          kind: 'dependabot-pr',
+          prNumber: 96,
+          eligible: false,
+          reason: 'GIT_HISTORY_UNAVAILABLE',
+          intentionalSkip: false,
+        },
+      ],
+    });
+
+    // 4d. selectHighestEligibleCommit (Dependabot pure prefix): invalid rollbackFromSha
+    for (const badRollbackFrom of [null, '', 'not-a-sha']) {
+      expect(
+        selectHighestEligibleCommit({
+          repoFullName: REPO,
+          commitsNewestFirst: [SHA_E],
+          commitMap: depCommitMap,
+          holdState: hold,
+          liveState: makeRollbackLive(badRollbackFrom),
+          isAncestorFn: isAncestorInChain,
+          owners: OWNERS,
+        }),
+      ).toMatchObject({
+        eligible: false,
+        reason: 'GIT_HISTORY_UNAVAILABLE',
+        intentionalSkip: false,
+      });
+    }
+  });
+});
+
+describe('final P2 fixes (Batch 1)', () => {
+  it('Item 1: extractGhHttpStatus parses JSON stdout/stderr (whole or line-by-line) and multiline trailing (HTTP ddd) in stderr/message with Buffer support', () => {
+    const extractCases: Array<{
+      name: string;
+      error: unknown;
+      expected: number | null;
+    }> = [
+      {
+        name: 'stdout JSON string 3-digit status',
+        error: { stdout: '{"message":"Not Found","status":"404"}' },
+        expected: 404,
+      },
+      {
+        name: 'stdout JSON integer status',
+        error: { stdout: '{"message":"Forbidden","status":403}' },
+        expected: 403,
+      },
+      {
+        name: 'stdout pretty-printed multiline JSON with whitespace',
+        error: {
+          stdout: '  {\n  "message": "Bad Gateway",\n  "status": "502"\n}\n',
+        },
+        expected: 502,
+      },
+      {
+        name: 'stdout Buffer JSON status',
+        error: {
+          stdout: Buffer.from('{"message":"Internal Error","status":500}'),
+        },
+        expected: 500,
+      },
+      {
+        name: 'stdout JSON line surrounded by extra text',
+        error: {
+          stdout:
+            'warning: retrying request\n{"message":"Bad Gateway","status":"502"}\ntrailing note\n',
+        },
+        expected: 502,
+      },
+      {
+        name: 'stdout JSON takes precedence over stderr JSON and stderr trailing HTTP status',
+        error: {
+          stdout: '{"message":"ref 404 Not Found","status":"500"}',
+          stderr: '{"status":"404"}\ngh: Not Found (HTTP 404)\n',
+        },
+        expected: 500,
+      },
+      {
+        name: 'falls through from non-status JSON stdout to stderr JSON',
+        error: {
+          stdout: '{"message":"ok","status":"completed"}',
+          stderr: 'log line\n{"message":"Forbidden","status":"403"}\n',
+        },
+        expected: 403,
+      },
+      {
+        name: 'stderr Buffer JSON status',
+        error: {
+          stderr: Buffer.from('{"message":"Not Found","status":404}'),
+        },
+        expected: 404,
+      },
+      {
+        name: 'ignores JSON array in stdout and falls through to stderr',
+        error: {
+          stdout: '[404]',
+          stderr: 'gh: Bad Gateway (HTTP 502)\nRequest ID: ABC123\n',
+        },
+        expected: 502,
+      },
+      {
+        name: 'multiline stderr with Request ID line after trailing (HTTP 502)',
+        error: {
+          stderr: 'gh: Bad Gateway (HTTP 502)\nRequest ID: ABC123\n',
+        },
+        expected: 502,
+      },
+      {
+        name: 'CRLF multiline stderr ignores mid-line HTTP 404 and extracts trailing (HTTP 403)',
+        error: {
+          stderr:
+            'gh: Upstream HTTP 404 wrapped (HTTP 403)   \r\nRequest ID: XYZ\r\n',
+        },
+        expected: 403,
+      },
+      {
+        name: 'line with multiple (HTTP ...) tokens extracts the trailing one',
+        error: {
+          stderr: 'gh: Upstream (HTTP 404) wrapped (HTTP 502)\n',
+        },
+        expected: 502,
+      },
+      {
+        name: 'stderr Buffer multiline trailing HTTP status',
+        error: {
+          stderr: Buffer.from(
+            'gh: Service Unavailable (HTTP 503)\nRequest ID: R1\n',
+          ),
+        },
+        expected: 503,
+      },
+      {
+        name: 'stderr takes precedence over message',
+        error: {
+          stderr: 'gh: Bad Gateway (HTTP 502)\nRequest ID: ABC123\n',
+          message: 'gh: Not Found (HTTP 404)',
+        },
+        expected: 502,
+      },
+      {
+        name: 'message single-line trailing (HTTP 404)',
+        error: new Error('gh: Not Found (HTTP 404)'),
+        expected: 404,
+      },
+      {
+        name: 'message multiline trailing (HTTP 503)',
+        error: new Error(
+          'Command failed: gh api ...\ngh: Service Unavailable (HTTP 503)\nRequest ID: 999',
+        ),
+        expected: 503,
+      },
+      {
+        name: 'message Buffer trailing (http 403) case-insensitive',
+        error: {
+          message: Buffer.from('gh: Forbidden (http 403)\n'),
+        },
+        expected: 403,
+      },
+      {
+        name: 'returns null when only unstructured HTTP text exists without JSON status or trailing (HTTP ddd)',
+        error: {
+          stdout: 'HTTP 404',
+          stderr: '404 Not Found',
+          message: 'Resource not accessible by integration',
+        },
+        expected: null,
+      },
+      {
+        name: 'returns null when (HTTP 404) is not at end of line',
+        error: {
+          stderr: 'gh: (HTTP 404) extra trailing text',
+        },
+        expected: null,
+      },
+      {
+        name: 'returns null for non-3-digit or non-integer JSON status values',
+        error: {
+          stdout:
+            '{"status":"4040"}\n{"status":"40"}\n{"status":404.5}\n{"status":99}\n{"status":1000}\n{"status":null}',
+        },
+        expected: null,
+      },
+      {
+        name: 'returns null for null, undefined, primitives, and empty object',
+        error: null,
+        expected: null,
+      },
+      {
+        name: 'returns null for bare string error',
+        error: 'gh: Not Found (HTTP 404)',
+        expected: null,
+      },
+      {
+        name: 'returns null for empty object',
+        error: {},
+        expected: null,
+      },
+    ];
+    expect(extractCases.length).toBeGreaterThan(0);
+    for (const tc of extractCases) {
+      expect(extractGhHttpStatus(tc.error), tc.name).toBe(tc.expected);
+    }
+  });
+
+  it('Item 1: isGhHttpStatus enforces integer statusCode, blocks fallback when explicit status disagrees, and applies fallback only when explicit status is null', () => {
+    // Non-integer or out-of-range statusCode always returns false
+    const err404 = { stdout: '{"message":"Not Found","status":"404"}' };
+    for (const badCode of [
+      Number.NaN,
+      404.5,
+      '404' as unknown as number,
+      null as unknown as number,
+      undefined as unknown as number,
+    ]) {
+      expect(isGhHttpStatus(err404, badCode)).toBe(false);
+    }
+
+    // Explicit non-matching status MUST NEVER fall back to substring matching
+    const wrappedCases: Array<{
+      name: string;
+      error: unknown;
+      deniedCode: number;
+      actualCode: number;
+    }> = [
+      {
+        name: 'JSON 500 mentioning 404 Not Found',
+        error: {
+          stdout: '{"message":"ref 404 Not Found","status":"500"}',
+          stderr: 'gh: ref 404 Not Found (HTTP 500)',
+        },
+        deniedCode: 404,
+        actualCode: 500,
+      },
+      {
+        name: 'JSON 500 mentioning Resource not accessible by integration',
+        error: {
+          stdout:
+            '{"message":"Resource not accessible by integration","status":500}',
+        },
+        deniedCode: 403,
+        actualCode: 500,
+      },
+      {
+        name: 'multiline stderr HTTP 502 wrapping HTTP 404',
+        error: {
+          stderr:
+            'gh: Upstream HTTP 404 wrapped (HTTP 502)\nRequest ID: ABC123\n',
+        },
+        deniedCode: 404,
+        actualCode: 502,
+      },
+      {
+        name: 'multiline stderr Buffer HTTP 502 wrapping 403 Forbidden and integration message',
+        error: {
+          stderr: Buffer.from(
+            'gh: 403 Forbidden / Resource not accessible by integration (HTTP 502)\nRequest ID: ABC123\n',
+          ),
+        },
+        deniedCode: 403,
+        actualCode: 502,
+      },
+      {
+        name: 'JSON 403 in stdout with HTTP 404 in stderr',
+        error: {
+          stdout: '{"message":"Forbidden","status":"403"}',
+          stderr: 'gh: Not Found (HTTP 404)',
+        },
+        deniedCode: 404,
+        actualCode: 403,
+      },
+    ];
+    expect(wrappedCases.length).toBeGreaterThan(0);
+    for (const tc of wrappedCases) {
+      expect(isGhHttpStatus(tc.error, tc.deniedCode), `${tc.name} denied`).toBe(
+        false,
+      );
+      expect(isGhHttpStatus(tc.error, tc.actualCode), `${tc.name} actual`).toBe(
+        true,
+      );
+    }
+
+    // Fallback patterns when extractGhHttpStatus(error) === null
+    expect(
+      isGhHttpStatus(new Error('upstream failed with HTTP 502'), 502),
+    ).toBe(true);
+    expect(
+      isGhHttpStatus(new Error('upstream failed with HTTP 502'), 500),
+    ).toBe(false);
+    expect(
+      isGhHttpStatus({ stdout: Buffer.from('error: http 4040 happened') }, 404),
+    ).toBe(false);
+    expect(
+      isGhHttpStatus({ stdout: Buffer.from('error: http 404 happened') }, 404),
+    ).toBe(true);
+    expect(isGhHttpStatus(new Error('404 Not Found'), 404)).toBe(true);
+    expect(isGhHttpStatus(new Error('404 Not Found'), 403)).toBe(false);
+    expect(isGhHttpStatus(new Error('403 Forbidden'), 403)).toBe(true);
+    expect(isGhHttpStatus(new Error('403 Forbidden'), 404)).toBe(false);
+    expect(
+      isGhHttpStatus(
+        { stderr: 'gh: Resource not accessible by integration' },
+        403,
+      ),
+    ).toBe(true);
+    expect(
+      isGhHttpStatus(
+        { stderr: 'gh: Resource not accessible by integration' },
+        404,
+      ),
+    ).toBe(false);
+    expect(
+      isGhHttpStatus(
+        { stderr: 'gh: Resource not accessible by integration' },
+        500,
+      ),
+    ).toBe(false);
+  });
+
+  it('Item 2 (P2-1): deriveLiveDeploymentState keeps scanning after corrupt success records to collect all unresolved deployments and preserves first invalid reason', () => {
+    const unresolvedBefore = {
+      databaseId: 501,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      sha: SHA_C,
+      payload: { schema: DEPLOY_RECORD_SCHEMA, targetSha: SHA_C },
+      latestState: 'in_progress',
+    };
+    const corruptSha = {
+      databaseId: 502,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      sha: SHA_B,
+      payload: {
+        schema: DEPLOY_RECORD_SCHEMA,
+        deployMode: 'forward',
+        targetSha: SHA_A,
+      },
+      latestState: 'SUCCESS',
+      latestDescription: formatSuccessStatusDescription({
+        cfDeployedAt: '2026-12-19T02:00:00Z',
+        cfVersionId: 'ver-b',
+        cfDeploymentId: 'dep-b',
+      }),
+    };
+    const corruptCfTime = {
+      databaseId: 503,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      sha: SHA_A,
+      payload: {
+        schema: DEPLOY_RECORD_SCHEMA,
+        deployMode: 'forward',
+        targetSha: SHA_A,
+      },
+      latestState: 'SUCCESS',
+      latestDescription: 'manual success without timestamp',
+    };
+    const validSuccess = {
+      databaseId: 504,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      sha: SHA_A,
+      payload: {
+        schema: DEPLOY_RECORD_SCHEMA,
+        deployMode: 'forward',
+        targetSha: SHA_A,
+      },
+      latestState: 'SUCCESS',
+      latestDescription: formatSuccessStatusDescription({
+        cfDeployedAt: '2026-12-19T01:00:00Z',
+        cfVersionId: 'ver-a',
+        cfDeploymentId: 'dep-a',
+      }),
+    };
+    const unresolvedQueued = {
+      databaseId: 505,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      sha: SHA_D,
+      payload: { schema: DEPLOY_RECORD_SCHEMA, targetSha: SHA_D },
+      latestState: 'queued',
+    };
+    const unresolvedPending = {
+      databaseId: 506,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      sha: SHA_E,
+      payload: { schema: DEPLOY_RECORD_SCHEMA, targetSha: SHA_E },
+      latestState: 'PENDING',
+    };
+    const unresolvedNull = {
+      databaseId: 507,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      sha: SHA_D0,
+      payload: { schema: DEPLOY_RECORD_SCHEMA, targetSha: SHA_D0 },
+      latestState: null,
+    };
+    const ignoredOtherEnv = {
+      databaseId: 508,
+      environment: 'preview',
+      sha: SHA_E,
+      payload: { schema: DEPLOY_RECORD_SCHEMA, targetSha: SHA_E },
+      latestState: 'in_progress',
+    };
+
+    // Corrupt SHA record appears before older unresolved records -> ALL unresolved collected
+    expect(
+      deriveLiveDeploymentState([
+        unresolvedBefore,
+        corruptSha,
+        validSuccess,
+        unresolvedQueued,
+        unresolvedPending,
+        unresolvedNull,
+        ignoredOtherEnv,
+      ]),
+    ).toEqual({
+      ok: false,
+      reason: 'INVALID_SUCCESS_DEPLOYMENT_SHA',
+      lastDeployed: null,
+      lastRollback: null,
+      unresolved: [
+        unresolvedBefore,
+        unresolvedQueued,
+        unresolvedPending,
+        unresolvedNull,
+      ],
+    });
+
+    // Corrupt cfDeployedAt record appears before older unresolved records -> ALL unresolved collected
+    expect(
+      deriveLiveDeploymentState([
+        corruptCfTime,
+        unresolvedQueued,
+        unresolvedPending,
+        unresolvedNull,
+      ]),
+    ).toEqual({
+      ok: false,
+      reason: 'MISSING_OR_INVALID_CF_DEPLOYED_AT',
+      lastDeployed: null,
+      lastRollback: null,
+      unresolved: [unresolvedQueued, unresolvedPending, unresolvedNull],
+    });
+
+    // Preserves first invalid reason when multiple corrupt success records exist (both orders)
+    expect(
+      deriveLiveDeploymentState([corruptSha, corruptCfTime, unresolvedQueued]),
+    ).toEqual({
+      ok: false,
+      reason: 'INVALID_SUCCESS_DEPLOYMENT_SHA',
+      lastDeployed: null,
+      lastRollback: null,
+      unresolved: [unresolvedQueued],
+    });
+
+    expect(
+      deriveLiveDeploymentState([corruptCfTime, corruptSha, unresolvedQueued]),
+    ).toEqual({
+      ok: false,
+      reason: 'MISSING_OR_INVALID_CF_DEPLOYED_AT',
+      lastDeployed: null,
+      lastRollback: null,
+      unresolved: [unresolvedQueued],
+    });
+  });
+
+  it('Item 3 (P2-2): selectHighestEligibleCommit separates Dependabot integrity failures from policy skips and sets intentionalSkip accurately', () => {
+    const hold = makeReleasedHold();
+    const live = makeLiveState(SHA_A);
+    const makeDep = (overrides: Record<string, unknown> = {}) => ({
+      prNumber: 120,
+      mergedAt: '2026-12-19T02:10:00Z',
+      firstParentSha: SHA_A,
+      baseSha: SHA_A,
+      headSha: SHA_B_HEAD,
+      mergeTreeSha: TREE_1,
+      headTreeSha: TREE_1,
+      requiredCheckPassed: true,
+      policyEligible: true,
+      policyReasonCode: 'NPM_ELIGIBLE',
+      ...overrides,
+    });
+
+    // Single-commit integrity failures on policy-eligible Dependabot PR -> intentionalSkip: false and exact reason
+    const integrityCases: Array<{
+      name: string;
+      overrides: Record<string, unknown>;
+      expectedReason: string;
+    }> = [
+      {
+        name: 'requiredCheckPassed false',
+        overrides: { requiredCheckPassed: false },
+        expectedReason: 'REQUIRED_CI_CHECK_NOT_PASSED',
+      },
+      {
+        name: 'firstParentSha differs from baseSha',
+        overrides: { firstParentSha: SHA_D0, baseSha: SHA_A },
+        expectedReason: 'MERGE_FIRST_PARENT_MISMATCH',
+      },
+      {
+        name: 'firstParentSha is null',
+        overrides: { firstParentSha: null, baseSha: SHA_A },
+        expectedReason: 'MERGE_FIRST_PARENT_MISMATCH',
+      },
+      {
+        name: 'both firstParentSha and baseSha are equal non-SHA40 strings',
+        overrides: { firstParentSha: 'not-a-sha', baseSha: 'not-a-sha' },
+        expectedReason: 'MERGE_FIRST_PARENT_MISMATCH',
+      },
+      {
+        name: 'mergeTreeSha differs from headTreeSha',
+        overrides: { mergeTreeSha: TREE_2, headTreeSha: TREE_1 },
+        expectedReason: 'MERGE_TREE_MISMATCH',
+      },
+      {
+        name: 'both mergeTreeSha and headTreeSha are equal non-SHA40 strings',
+        overrides: {
+          mergeTreeSha: 'invalid-tree',
+          headTreeSha: 'invalid-tree',
+        },
+        expectedReason: 'MERGE_TREE_MISMATCH',
+      },
+      {
+        name: 'headTreeSha is null while mergeTreeSha is valid',
+        overrides: { mergeTreeSha: TREE_1, headTreeSha: null },
+        expectedReason: 'MERGE_TREE_MISMATCH',
+      },
+    ];
+    expect(integrityCases.length).toBeGreaterThan(0);
+    for (const tc of integrityCases) {
+      expect(
+        selectHighestEligibleCommit({
+          repoFullName: REPO,
+          commitsNewestFirst: [SHA_B],
+          commitMap: new Map([
+            [
+              SHA_B,
+              { kind: 'dependabot-pr', dependabot: makeDep(tc.overrides) },
+            ],
+          ]),
+          holdState: hold,
+          liveState: live,
+          isAncestorFn: isAncestorInChain,
+          owners: OWNERS,
+        }),
+        tc.name,
+      ).toEqual({
+        eligible: false,
+        reason: tc.expectedReason,
+        intentionalSkip: false,
+        targetSha: null,
+        kind: null,
+        prNumber: 120,
+        evaluations: [
+          {
+            sha: SHA_B,
+            kind: 'dependabot-pr',
+            prNumber: 120,
+            eligible: false,
+            reason: tc.expectedReason,
+            intentionalSkip: false,
+          },
+        ],
+      });
+    }
+
+    // Policy-ineligible Dependabot PR takes precedence and keeps intentionalSkip: true
+    expect(
+      selectHighestEligibleCommit({
+        repoFullName: REPO,
+        commitsNewestFirst: [SHA_B],
+        commitMap: new Map([
+          [
+            SHA_B,
+            {
+              kind: 'dependabot-pr',
+              dependabot: makeDep({
+                policyEligible: false,
+                policyReasonCode: 'MAJOR_BUMP',
+                requiredCheckPassed: false,
+              }),
+            },
+          ],
+        ]),
+        holdState: hold,
+        liveState: live,
+        isAncestorFn: isAncestorInChain,
+        owners: OWNERS,
+      }),
+    ).toEqual({
+      eligible: false,
+      reason: 'MAJOR_BUMP',
+      intentionalSkip: true,
+      targetSha: null,
+      kind: null,
+      prNumber: 120,
+      evaluations: [
+        {
+          sha: SHA_B,
+          kind: 'dependabot-pr',
+          prNumber: 120,
+          eligible: false,
+          reason: 'MAJOR_BUMP',
+          intentionalSkip: true,
+        },
+      ],
+    });
+
+    // Multi-commit prefix [SHA_C (valid), SHA_B (integrity failure)] propagates exact reason & intentionalSkip: false
+    expect(
+      selectHighestEligibleCommit({
+        repoFullName: REPO,
+        commitsNewestFirst: [SHA_C, SHA_B],
+        commitMap: new Map([
+          [
+            SHA_C,
+            {
+              kind: 'dependabot-pr',
+              dependabot: makeDep({
+                prNumber: 121,
+                firstParentSha: SHA_B,
+                baseSha: SHA_B,
+                headSha: SHA_C_HEAD,
+              }),
+            },
+          ],
+          [
+            SHA_B,
+            {
+              kind: 'dependabot-pr',
+              dependabot: makeDep({
+                prNumber: 120,
+                requiredCheckPassed: false,
+              }),
+            },
+          ],
+        ]),
+        holdState: hold,
+        liveState: live,
+        isAncestorFn: isAncestorInChain,
+        owners: OWNERS,
+      }),
+    ).toEqual({
+      eligible: false,
+      reason: 'REQUIRED_CI_CHECK_NOT_PASSED',
+      intentionalSkip: false,
+      targetSha: null,
+      kind: null,
+      prNumber: 121,
+      evaluations: [
+        {
+          sha: SHA_C,
+          kind: 'dependabot-pr',
+          prNumber: 121,
+          eligible: false,
+          reason: 'REQUIRED_CI_CHECK_NOT_PASSED',
+          intentionalSkip: false,
+        },
+        {
+          sha: SHA_B,
+          kind: 'dependabot-pr',
+          prNumber: 120,
+          eligible: false,
+          reason: 'REQUIRED_CI_CHECK_NOT_PASSED',
+          intentionalSkip: false,
+        },
+      ],
+    });
+
+    // Intentional skip reasons (pre-hold & rolled-back) keep intentionalSkip: true
+    expect(
+      selectHighestEligibleCommit({
+        repoFullName: REPO,
+        commitsNewestFirst: [SHA_B],
+        commitMap: new Map([
+          [
+            SHA_B,
+            {
+              kind: 'dependabot-pr',
+              dependabot: makeDep({ mergedAt: '2026-12-19T01:59:59Z' }),
+            },
+          ],
+        ]),
+        holdState: hold,
+        liveState: live,
+        isAncestorFn: isAncestorInChain,
+        owners: OWNERS,
+      }),
+    ).toMatchObject({
+      eligible: false,
+      reason: 'DEPENDABOT_MERGED_BEFORE_HOLD_RELEASE',
+      intentionalSkip: true,
+    });
+
+    const liveWithRollback = makeLiveState(SHA_A, '2026-12-19T01:00:00Z', [
+      {
+        databaseId: 601,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: SHA_A,
+        payload: {
+          schema: DEPLOY_RECORD_SCHEMA,
+          deployMode: 'rollback',
+          deployRequestId: 'rb-601',
+          targetSha: SHA_A,
+          rollbackFromSha: SHA_D,
+          rollbackToVersionId: 'ver-a',
+        },
+        latestState: 'SUCCESS',
+        latestDescription: formatSuccessStatusDescription({
+          cfDeployedAt: '2026-12-19T04:00:00Z',
+          cfVersionId: 'ver-a',
+          cfDeploymentId: 'dep-rb-601',
+        }),
+      },
+    ]);
+    expect(
+      selectHighestEligibleCommit({
+        repoFullName: REPO,
+        commitsNewestFirst: [SHA_D],
+        commitMap: new Map([
+          [
+            SHA_D,
+            {
+              kind: 'dependabot-pr',
+              dependabot: makeDep({
+                mergedAt: '2026-12-19T04:10:00Z',
+                firstParentSha: SHA_C,
+                baseSha: SHA_C,
+              }),
+            },
+          ],
+        ]),
+        holdState: hold,
+        liveState: liveWithRollback,
+        isAncestorFn: isAncestorInChain,
+        owners: OWNERS,
+      }),
+    ).toMatchObject({
+      eligible: false,
+      reason: 'DEPENDABOT_ROLLED_BACK_RANGE',
+      intentionalSkip: true,
     });
   });
 });

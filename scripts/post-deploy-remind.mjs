@@ -3,6 +3,8 @@
 // 配信後の公開環境確認（第 12 節・観点 18）リマインドを単一追跡 Issue へ 1 件ずつ収束させる。
 
 import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { collectPages } from './lib/pages.mjs';
 import {
   collectActualDeploymentTargets,
@@ -13,6 +15,8 @@ import {
   POST_DEPLOY_LABEL,
   planPostDeployReminders,
 } from './lib/post-deploy-reminder.mjs';
+
+const INCLUDED_PR_LOOKUP_LIMIT = 50;
 
 const PRODUCTION_DEPLOYMENTS_QUERY = `
 query($owner: String!, $name: String!, $environment: String!, $cursor: String) {
@@ -99,7 +103,12 @@ function resolveAllowedTrackingAuthors(botLogin, repoOwner) {
   return [...new Set([botLogin, ...owners])];
 }
 
-function fetchProductionReleaseDeployments(owner, name) {
+/**
+ * @param {string} owner
+ * @param {string} name
+ * @param {(args: string[], input?: string) => any} [ghFn]
+ */
+export function fetchProductionReleaseDeployments(owner, name, ghFn = gh) {
   const deployments = [];
   /** @type {string | null} */
   let cursor = null;
@@ -121,7 +130,7 @@ function fetchProductionReleaseDeployments(owner, name) {
       args.push('-f', `cursor=${cursor}`);
     }
 
-    const response = gh(args);
+    const response = ghFn(args);
     if (Array.isArray(response?.errors) && response.errors.length > 0) {
       const messages = response.errors
         .map((err) => err?.message ?? String(err))
@@ -132,7 +141,12 @@ function fetchProductionReleaseDeployments(owner, name) {
     }
 
     const connection = response?.data?.repository?.deployments;
-    const nodes = Array.isArray(connection?.nodes) ? connection.nodes : [];
+    if (!connection || !Array.isArray(connection.nodes)) {
+      throw new Error(
+        'GitHub GraphQL deployments 応答に deployments.nodes が含まれていません',
+      );
+    }
+    const nodes = connection.nodes;
     for (const node of nodes) {
       if (!node) continue;
       deployments.push({
@@ -156,8 +170,25 @@ function fetchProductionReleaseDeployments(owner, name) {
   return deployments;
 }
 
+/**
+ * @param {string | null} baseDeployedSha
+ * @param {string} targetSha
+ * @returns {{
+ *   prs: Array<{ number: number, title: string, authorLogin: string }>,
+ *   lookupFailedCount: number,
+ *   truncatedCount: number,
+ *   historyError: string | null,
+ * }}
+ */
 function collectIncludedPrs(baseDeployedSha, targetSha) {
-  if (!baseDeployedSha || baseDeployedSha === targetSha) return [];
+  if (!baseDeployedSha || baseDeployedSha === targetSha) {
+    return {
+      prs: [],
+      lookupFailedCount: 0,
+      truncatedCount: 0,
+      historyError: null,
+    };
+  }
   let shas = [];
   try {
     execFileSync(
@@ -172,13 +203,22 @@ function collectIncludedPrs(baseDeployedSha, targetSha) {
       `${baseDeployedSha}..${targetSha}`,
     ]);
     shas = raw ? raw.split(/\r?\n/).filter(Boolean) : [];
-  } catch {
-    return [];
+  } catch (error) {
+    return {
+      prs: [],
+      lookupFailedCount: 0,
+      truncatedCount: 0,
+      historyError: `前回実配信 SHA（${baseDeployedSha.slice(0, 7)}）から対象 SHA（${targetSha.slice(0, 7)}）までの git 履歴を照会できませんでした（${formatError(error)}）`,
+    };
   }
+
+  const targetShas = shas.slice(0, INCLUDED_PR_LOOKUP_LIMIT);
+  const truncatedCount = Math.max(0, shas.length - targetShas.length);
 
   /** @type {Map<number, { number: number, title: string, authorLogin: string }>} */
   const prMap = new Map();
-  for (const sha of shas) {
+  let lookupFailedCount = 0;
+  for (const sha of targetShas) {
     try {
       const pulls = collectPages((page) =>
         gh([
@@ -195,10 +235,15 @@ function collectIncludedPrs(baseDeployedSha, targetSha) {
         });
       }
     } catch {
-      // 個別 PR 照会失敗は通知全体を抑止しない。
+      lookupFailedCount += 1;
     }
   }
-  return [...prMap.values()].sort((a, b) => a.number - b.number);
+  return {
+    prs: [...prMap.values()].sort((a, b) => a.number - b.number),
+    lookupFailedCount,
+    truncatedCount,
+    historyError: null,
+  };
 }
 
 async function fetchLiveRunningSha(siteUrl) {
@@ -227,6 +272,14 @@ async function main(argv) {
 
   const githubDeployments = fetchProductionReleaseDeployments(owner, name);
   const targets = collectActualDeploymentTargets({ githubDeployments });
+
+  for (const target of targets) {
+    if (target.metadataWarning) {
+      console.warn(
+        `[warn] ${target.deployEventId} (${target.targetSha.slice(0, 7)}): ${target.metadataWarning}`,
+      );
+    }
+  }
 
   console.log(`実配信対象イベント: ${targets.length} 件`);
   if (targets.length === 0) {
@@ -271,7 +324,7 @@ async function main(argv) {
       !alreadyNotified.has(`${target.deployEventId}:${target.targetSha}`),
   );
 
-  /** @type {Record<string, Array<{ number: number, title: string, authorLogin: string }>>} */
+  /** @type {Record<string, ReturnType<typeof collectIncludedPrs>>} */
   const includedPrsByEventId = {};
   for (const target of unnotifiedTargets) {
     if (target.deployMode === 'rollback') continue;
@@ -363,7 +416,13 @@ async function main(argv) {
   }
 }
 
-main(process.argv.slice(2)).catch((error) => {
-  console.error(formatError(error));
-  process.exit(1);
-});
+const isDirectExecution =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+
+if (isDirectExecution) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(formatError(error));
+    process.exit(1);
+  });
+}

@@ -9,6 +9,8 @@
 
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { collectPages } from './lib/pages.mjs';
 import {
   analyzeImpact,
@@ -17,8 +19,9 @@ import {
   evaluateVerificationRecords,
   extractChapterMetadata,
   planVerificationGuide,
-  selectLatestProductionDeployment,
+  selectLatestProductionDeploymentWithStatus,
 } from './lib/pr-verification.mjs';
+import { isGhHttpStatus } from './lib/release-shared.mjs';
 
 const CHAPTERS_DIR = new URL('../src/content/chapters/', import.meta.url);
 const PR_FILES_LIMIT = 3000;
@@ -28,6 +31,7 @@ const UNDEPLOYED_PR_LOOKUP_LIMIT = 20;
 const HOLD_ISSUE_QUERY = `
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
+    nameWithOwner
     issue(number: $number) {
       number
       state
@@ -110,6 +114,35 @@ function send(method, path, payload) {
   );
 }
 
+/**
+ * @param {number} commentId
+ * @param {typeof execFileSync} [execFn]
+ * @returns {boolean}
+ */
+export function deleteComment(commentId, execFn = execFileSync) {
+  try {
+    execFn(
+      'gh',
+      [
+        'api',
+        '--method',
+        'DELETE',
+        `repos/{owner}/{repo}/issues/comments/${commentId}`,
+      ],
+      {
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+    return true;
+  } catch (error) {
+    if (isGhHttpStatus(error, 404)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 /** @param {unknown} error */
 function formatError(error) {
   return error instanceof Error ? error.message : String(error);
@@ -149,9 +182,10 @@ function resolveReleaseOwners(repoOwner) {
  * @param {string} owner
  * @param {string} name
  * @param {number} holdIssueNumber
+ * @param {(args: string[], input?: string) => any} [ghFn]
  */
-function fetchHoldIssueGraphql(owner, name, holdIssueNumber) {
-  const response = gh([
+export function fetchHoldIssueGraphql(owner, name, holdIssueNumber, ghFn = gh) {
+  const response = ghFn([
     'api',
     'graphql',
     '-f',
@@ -169,14 +203,24 @@ function fetchHoldIssueGraphql(owner, name, holdIssueNumber) {
       .join('; ');
     throw new Error(messages);
   }
-  return response?.data?.repository?.issue ?? null;
+  const repository = response?.data?.repository;
+  const issue = repository?.issue ?? null;
+  if (!issue) return null;
+  return {
+    ...issue,
+    repo:
+      typeof repository?.nameWithOwner === 'string'
+        ? repository.nameWithOwner
+        : '',
+  };
 }
 
 /**
  * @param {string} owner
  * @param {string} name
+ * @param {(args: string[], input?: string) => any} [ghFn]
  */
-function fetchProductionDeploymentsGraphql(owner, name) {
+export function fetchProductionDeploymentsGraphql(owner, name, ghFn = gh) {
   const deployments = [];
   /** @type {string | null} */
   let cursor = null;
@@ -197,7 +241,7 @@ function fetchProductionDeploymentsGraphql(owner, name) {
     if (cursor !== null) {
       args.push('-f', `cursor=${cursor}`);
     }
-    const response = gh(args);
+    const response = ghFn(args);
     if (Array.isArray(response?.errors) && response.errors.length > 0) {
       const messages = response.errors
         .map((err) => err?.message ?? String(err))
@@ -205,7 +249,12 @@ function fetchProductionDeploymentsGraphql(owner, name) {
       throw new Error(messages);
     }
     const connection = response?.data?.repository?.deployments;
-    const nodes = Array.isArray(connection?.nodes) ? connection.nodes : [];
+    if (!connection || !Array.isArray(connection.nodes)) {
+      throw new Error(
+        'GitHub GraphQL deployments 応答に deployments.nodes が含まれていません',
+      );
+    }
+    const nodes = connection.nodes;
     for (const node of nodes) {
       if (!node) continue;
       deployments.push({
@@ -261,7 +310,10 @@ function loadRepoReleaseStateBestEffort() {
           repoInfo.name,
           holdIssueNumber,
         );
-        const evaluated = evaluateHoldIssueState(issue, releaseOwners);
+        const evaluated = evaluateHoldIssueState(issue, releaseOwners, {
+          expectedRepo: `${repoInfo.owner}/${repoInfo.name}`,
+          expectedIssueNumber: holdIssueNumber,
+        });
         holdState = evaluated.holdState;
         holdEventId = evaluated.holdEventId;
         holdIssueNumber = evaluated.holdIssueNumber ?? holdIssueNumber;
@@ -289,10 +341,13 @@ function loadRepoReleaseStateBestEffort() {
         repoInfo.owner,
         repoInfo.name,
       );
-      const latest = selectLatestProductionDeployment(deployments);
-      if (latest) {
-        lastDeployedSha = latest.sha;
-        lastDeployedAt = latest.deployedAt;
+      const latestResult =
+        selectLatestProductionDeploymentWithStatus(deployments);
+      if (!latestResult.ok) {
+        deployFetchError = latestResult.error;
+      } else if (latestResult.latest) {
+        lastDeployedSha = latestResult.latest.sha;
+        lastDeployedAt = latestResult.latest.deployedAt;
       }
     } catch (error) {
       deployFetchError = `取得失敗: ${formatError(error)}`;
@@ -308,6 +363,7 @@ function loadRepoReleaseStateBestEffort() {
     lastDeployedAt,
     deployFetchError,
     releaseOwners,
+    repoFullName: repoInfo ? `${repoInfo.owner}/${repoInfo.name}` : null,
   };
 }
 
@@ -353,20 +409,27 @@ function toDiffEntry(rawFile) {
 /**
  * @param {string} lastDeployedSha
  * @param {string} baseSha
+ * @param {(args: string[], input?: string) => any} [ghFn]
  */
-function fetchUndeployedCumulativeBestEffort(lastDeployedSha, baseSha) {
+export function fetchUndeployedCumulativeBestEffort(
+  lastDeployedSha,
+  baseSha,
+  ghFn = gh,
+) {
   if (lastDeployedSha.toLowerCase() === baseSha.toLowerCase()) {
     return {
       undeployedCumulativeFiles: [],
       undeployedCommits: [],
       undeployedPullRequests: [],
+      failedPrLookupCount: 0,
+      prLookupTruncated: false,
       cumulativeDiffStatus: /** @type {const} */ ('not-applicable'),
       cumulativeDiffErrorMessage: null,
     };
   }
 
   try {
-    const compare = gh([
+    const compare = ghFn([
       'api',
       `repos/{owner}/{repo}/compare/${encodeURIComponent(lastDeployedSha)}...${encodeURIComponent(baseSha)}`,
     ]);
@@ -382,11 +445,17 @@ function fetchUndeployedCumulativeBestEffort(lastDeployedSha, baseSha) {
         subject: String(commit.commit?.message ?? '').split('\n', 1)[0],
       }));
 
-    /** @type {'ok' | 'truncated'} */
+    /** @type {'ok' | 'truncated' | 'behind' | 'diverged'} */
     let cumulativeDiffStatus = 'ok';
     /** @type {string | null} */
     let cumulativeDiffErrorMessage = null;
-    if (!hasFilesArray && compare?.status !== 'identical') {
+    if (compare?.status === 'behind') {
+      cumulativeDiffStatus = 'behind';
+      cumulativeDiffErrorMessage = `比較元 base（${baseSha.slice(0, 7)}）が前回配信 SHA（${lastDeployedSha.slice(0, 7)}）より後方にあります（status=behind）`;
+    } else if (compare?.status === 'diverged') {
+      cumulativeDiffStatus = 'diverged';
+      cumulativeDiffErrorMessage = `前回配信 SHA（${lastDeployedSha.slice(0, 7)}）と比較元 base（${baseSha.slice(0, 7)}）の履歴が分岐しています（status=diverged）`;
+    } else if (!hasFilesArray && compare?.status !== 'identical') {
       cumulativeDiffStatus = 'truncated';
       cumulativeDiffErrorMessage = `前回配信（${lastDeployedSha.slice(0, 7)}）から base までの Compare API 差分一覧が省略されました`;
     } else if (rawFiles.length >= COMPARE_FILES_LIMIT) {
@@ -396,13 +465,16 @@ function fetchUndeployedCumulativeBestEffort(lastDeployedSha, baseSha) {
 
     /** @type {Map<number, { number: number, title: string, authorLogin: string }>} */
     const prMap = new Map();
+    const prLookupTruncated =
+      undeployedCommits.length > UNDEPLOYED_PR_LOOKUP_LIMIT;
+    let failedPrLookupCount = 0;
     for (const commit of undeployedCommits.slice(
       0,
       UNDEPLOYED_PR_LOOKUP_LIMIT,
     )) {
       try {
         const pulls = collectPages((page) =>
-          gh([
+          ghFn([
             'api',
             `repos/{owner}/{repo}/commits/${commit.sha}/pulls?per_page=100&page=${page}`,
           ]),
@@ -416,8 +488,30 @@ function fetchUndeployedCumulativeBestEffort(lastDeployedSha, baseSha) {
           });
         }
       } catch {
-        // 個別コミットの PR 照会失敗は無視し、コミット一覧で補う。
+        failedPrLookupCount += 1;
       }
+    }
+
+    /** @type {string[]} */
+    const lookupWarnings = [];
+    if (prLookupTruncated) {
+      lookupWarnings.push(
+        `未配信コミットが ${undeployedCommits.length} 件あるため PR 照会を先頭 ${UNDEPLOYED_PR_LOOKUP_LIMIT} 件で打ち切りました`,
+      );
+    }
+    if (failedPrLookupCount > 0) {
+      lookupWarnings.push(
+        `未配信コミットの PR 照会が ${failedPrLookupCount} 件失敗しました`,
+      );
+    }
+    if (lookupWarnings.length > 0) {
+      if (cumulativeDiffStatus === 'ok') {
+        cumulativeDiffStatus = 'truncated';
+      }
+      const warningText = lookupWarnings.join('・');
+      cumulativeDiffErrorMessage = cumulativeDiffErrorMessage
+        ? `${cumulativeDiffErrorMessage}（${warningText}）`
+        : warningText;
     }
 
     return {
@@ -426,6 +520,8 @@ function fetchUndeployedCumulativeBestEffort(lastDeployedSha, baseSha) {
       undeployedPullRequests: [...prMap.values()].sort(
         (a, b) => a.number - b.number,
       ),
+      failedPrLookupCount,
+      prLookupTruncated,
       cumulativeDiffStatus,
       cumulativeDiffErrorMessage,
     };
@@ -434,6 +530,8 @@ function fetchUndeployedCumulativeBestEffort(lastDeployedSha, baseSha) {
       undeployedCumulativeFiles: [],
       undeployedCommits: [],
       undeployedPullRequests: [],
+      failedPrLookupCount: 0,
+      prLookupTruncated: false,
       cumulativeDiffStatus: /** @type {const} */ ('error'),
       cumulativeDiffErrorMessage: `前回配信（${lastDeployedSha.slice(0, 7)}）からの差分取得に失敗しました: ${formatError(error)}`,
     };
@@ -539,13 +637,25 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
         repoReleaseState.lastDeployedSha,
         pr.baseSha,
       )
-    : {
-        undeployedCumulativeFiles: [],
-        undeployedCommits: [],
-        undeployedPullRequests: [],
-        cumulativeDiffStatus: /** @type {const} */ ('not-applicable'),
-        cumulativeDiffErrorMessage: null,
-      };
+    : repoReleaseState.deployFetchError
+      ? {
+          undeployedCumulativeFiles: [],
+          undeployedCommits: [],
+          undeployedPullRequests: [],
+          failedPrLookupCount: 0,
+          prLookupTruncated: false,
+          cumulativeDiffStatus: /** @type {const} */ ('error'),
+          cumulativeDiffErrorMessage: `本番配信履歴の取得失敗により未配信累積差分を確認できません（${repoReleaseState.deployFetchError}）`,
+        }
+      : {
+          undeployedCumulativeFiles: [],
+          undeployedCommits: [],
+          undeployedPullRequests: [],
+          failedPrLookupCount: 0,
+          prLookupTruncated: false,
+          cumulativeDiffStatus: /** @type {const} */ ('not-applicable'),
+          cumulativeDiffErrorMessage: null,
+        };
 
   const impact = analyzeImpact({
     prFiles,
@@ -553,6 +663,8 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
     undeployedCumulativeFiles: cumulative.undeployedCumulativeFiles,
     diffStatus,
     diffErrorMessage,
+    cumulativeDiffStatus: cumulative.cumulativeDiffStatus,
+    cumulativeDiffErrorMessage: cumulative.cumulativeDiffErrorMessage,
     chapterOrder: metadata.chapterOrder,
     imageToChapters: metadata.imageToChapters,
   });
@@ -566,6 +678,7 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
     lastDeployedAt: repoReleaseState.lastDeployedAt,
     deployFetchError: repoReleaseState.deployFetchError,
     releaseOwners: repoReleaseState.releaseOwners,
+    repoFullName: repoReleaseState.repoFullName,
     undeployedCommits: cumulative.undeployedCommits,
     undeployedPullRequests: cumulative.undeployedPullRequests,
     cumulativeDiffStatus: cumulative.cumulativeDiffStatus,
@@ -580,8 +693,9 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
     return;
   }
 
-  const plan = planVerificationGuide({
+  let plan = planVerificationGuide({
     pr,
+    prAuthor: pr.user?.login ?? null,
     livePr: {
       baseSha: latestRawPr.base.sha,
       headSha: latestRawPr.head.sha,
@@ -592,6 +706,35 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
     releaseContext,
   });
 
+  if (plan.kind === 'create' && !dryRun) {
+    // check-pr と check-all の競合による重複コメント作成を抑えるため、POST 直前にコメント一覧を再取得して計画を作り直す。
+    const freshComments = collectPages((page) =>
+      gh([
+        'api',
+        `repos/{owner}/{repo}/issues/${prNumber}/comments?per_page=100&page=${page}`,
+      ]),
+    );
+    const freshPr = gh(['api', `repos/{owner}/{repo}/pulls/${prNumber}`]);
+    if (freshPr.state !== 'open') {
+      console.log(
+        `PR #${prNumber}: 処理中に state=${freshPr.state} へ変わったため書き込みをスキップします`,
+      );
+      return;
+    }
+    plan = planVerificationGuide({
+      pr,
+      prAuthor: pr.user?.login ?? null,
+      livePr: {
+        baseSha: freshPr.base.sha,
+        headSha: freshPr.head.sha,
+      },
+      comments: freshComments,
+      evaluation,
+      impact,
+      releaseContext,
+    });
+  }
+
   if (plan.kind === 'noop') {
     console.log(
       `PR #${prNumber}: 変更なし（status=${evaluation.status}, reason=${plan.reason}）`,
@@ -599,29 +742,56 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
     return;
   }
 
-  const firstMarkerLine = plan.body.split('\n', 1)[0];
-  console.log(
-    `PR #${prNumber}: ${plan.kind}${plan.kind === 'edit' ? ` comment #${plan.commentId}` : ''}（status=${evaluation.status}, ${plan.body.length} 文字）\n  ${firstMarkerLine}`,
-  );
-  if (dryRun) {
-    console.log(plan.body);
-    return;
+  const deleteIds =
+    'deleteCommentIds' in plan && Array.isArray(plan.deleteCommentIds)
+      ? plan.deleteCommentIds
+      : [];
+
+  if (plan.kind === 'consolidate') {
+    console.log(
+      `PR #${prNumber}: consolidate comment #${plan.commentId}（status=${evaluation.status}, 重複削除=${deleteIds.map((id) => `#${id}`).join(', ')}）`,
+    );
+    if (dryRun) {
+      return;
+    }
+  } else {
+    const firstMarkerLine = plan.body.split('\n', 1)[0];
+    const deleteSuffix =
+      deleteIds.length > 0
+        ? `, 重複削除=${deleteIds.map((id) => `#${id}`).join(', ')}`
+        : '';
+    console.log(
+      `PR #${prNumber}: ${plan.kind}${plan.kind === 'edit' ? ` comment #${plan.commentId}` : ''}（status=${evaluation.status}, ${plan.body.length} 文字${deleteSuffix}）\n  ${firstMarkerLine}`,
+    );
+    if (dryRun) {
+      console.log(plan.body);
+      return;
+    }
+
+    if (plan.kind === 'create') {
+      const created = send(
+        'POST',
+        `repos/{owner}/{repo}/issues/${prNumber}/comments`,
+        { body: plan.body },
+      );
+      console.log(`  ${created.html_url}`);
+    } else {
+      const updated = send(
+        'PATCH',
+        `repos/{owner}/{repo}/issues/comments/${plan.commentId}`,
+        { body: plan.body },
+      );
+      console.log(`  ${updated.html_url}`);
+    }
   }
 
-  if (plan.kind === 'create') {
-    const created = send(
-      'POST',
-      `repos/{owner}/{repo}/issues/${prNumber}/comments`,
-      { body: plan.body },
+  for (const duplicateId of deleteIds) {
+    const deleted = deleteComment(duplicateId);
+    console.log(
+      deleted
+        ? `  deleted duplicate bot comment #${duplicateId}`
+        : `  duplicate bot comment #${duplicateId} was already deleted (HTTP 404)`,
     );
-    console.log(`  ${created.html_url}`);
-  } else {
-    const updated = send(
-      'PATCH',
-      `repos/{owner}/{repo}/issues/comments/${plan.commentId}`,
-      { body: plan.body },
-    );
-    console.log(`  ${updated.html_url}`);
   }
 }
 
@@ -707,9 +877,15 @@ function main(args) {
   }
 }
 
-try {
-  main(process.argv.slice(2));
-} catch (error) {
-  console.error(formatError(error));
-  process.exit(1);
+const isDirectExecution =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+
+if (isDirectExecution) {
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    console.error(formatError(error));
+    process.exit(1);
+  }
 }

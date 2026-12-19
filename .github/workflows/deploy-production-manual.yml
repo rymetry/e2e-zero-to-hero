@@ -48,6 +48,11 @@ on:
         type: boolean
         required: false
         default: false
+      target_deployment_id:
+        description: 'reconcile で confirm_not_deployed_on_cloudflare=true 時に未配信解消する単一 GitHub Deployment ID'
+        type: string
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -60,6 +65,7 @@ jobs:
       issues: read
       pull-requests: read
       checks: read
+      actions: read
       deployments: read
     outputs:
       should_deploy: ${{ steps.gate.outputs.should_deploy }}
@@ -132,23 +138,23 @@ jobs:
       - name: Write artifact manifest and SHA-256
         id: manifest
         env:
-          DIST_DIR: .target/dist
-          MANIFEST_OUT: .artifact/deploy-manifest.json
+          DIST_DIR: deploy-artifact/dist
+          MANIFEST_OUT: deploy-artifact/deploy-manifest.json
           WRANGLER_CONFIG: .target/wrangler.jsonc
           TARGET_SHA: ${{ steps.gate.outputs.target_sha }}
           DEPLOY_MODE: ${{ steps.gate.outputs.deploy_mode }}
           DEPLOY_REQUEST_ID: ${{ steps.gate.outputs.deploy_request_id }}
         run: |
           set -euo pipefail
-          mkdir -p .artifact
-          cp -R .target/dist .artifact/dist
+          mkdir -p deploy-artifact
+          cp -R .target/dist deploy-artifact/dist
           node .gate/scripts/deploy-production.mjs write-artifact-manifest
 
       - name: Upload verified build bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: production-manual-bundle-${{ github.run_id }}
-          path: .artifact
+          path: deploy-artifact
           retention-days: 1
           if-no-files-found: error
 
@@ -156,7 +162,7 @@ jobs:
     needs: verify-and-build
     if: >-
       github.ref == 'refs/heads/main' &&
-      always() &&
+      !cancelled() &&
       (
         ((inputs.mode == 'catch-up' || inputs.mode == 'early-deploy') &&
          needs.verify-and-build.result == 'success' &&
@@ -196,7 +202,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: production-manual-bundle-${{ github.run_id }}
-          path: .bundle
+          path: deploy-bundle
 
       - name: Set up pnpm
         if: inputs.mode == 'catch-up' || inputs.mode == 'early-deploy' || inputs.mode == 'rollback'
@@ -238,6 +244,9 @@ jobs:
           CF_DEPLOYMENT_ID: ${{ inputs.cf_deployment_id }}
           DEPLOY_REASON: ${{ inputs.reason }}
           CONFIRM_NOT_DEPLOYED_ON_CLOUDFLARE: ${{ inputs.confirm_not_deployed_on_cloudflare }}
+          TARGET_DEPLOYMENT_ID: ${{ inputs.target_deployment_id }}
+          BUNDLE_DIR: deploy-bundle
+          SITE_URL: ${{ vars.SITE_URL }}
           SELF_JOB_NAME: deploy
         run: |
           set -euo pipefail

@@ -3,6 +3,9 @@ set -uo pipefail
 
 IFS= read -r -d '' input || true
 
+# 64KB 超の入力は軽量案内 hook の処理対象外として即終了する（5 秒タイムアウト対策）。
+[ "${#input}" -gt 65536 ] && exit 0
+
 case "$input" in
   *gh*pr*create*) ;;
   *) exit 0 ;;
@@ -10,53 +13,210 @@ esac
 
 jq -n 1 >/dev/null 2>&1 || exit 0
 
-command_line="$(jq -r '[.tool_input.command // empty] | flatten | join(" ") | gsub("\\\\\n"; " ")' <<<"$input" 2>/dev/null)" || exit 0
+matched="$(jq -r '
+  # 引用符・コメント・ヒアドキュメントを扱う軽量トークナイザ。配列コマンドはそのまま 1 コマンド分として扱う。
+  def flush_word:
+    if .has then
+      if .redir == "hd_delim" then
+        .hd_queue += [{ delim: .tok, strip: .hd_strip }]
+        | .redir = "none" | .hd_strip = false
+        | .tok = "" | .has = false
+      else
+        .cur += [.tok] | .tok = "" | .has = false
+      end
+    else
+      .
+    end;
 
-is_gh_pr_create() {
-  local state=start word
-  for word in "$@"; do
-    case "$state" in
-      start)
-        case "$word" in
-          gh|*/gh) state=gh ;;
-          *=*) ;;
-          *) return 1 ;;
-        esac
-        ;;
-      gh)
-        case "$word" in
-          pr) state=pr ;;
-          -h|--help|help) return 1 ;;
-          -*) ;;
-          *) return 1 ;;
-        esac
-        ;;
-      pr)
-        case "$word" in
-          create) state=create_args ;;
-          -h|--help|help) return 1 ;;
-          -*) ;;
-          *) return 1 ;;
-        esac
-        ;;
-      create_args)
-        case "$word" in
-          -h|--help) return 1 ;;
-        esac
-        ;;
-    esac
-  done
-  [ "$state" = create_args ]
-}
+  def flush_cmd:
+    flush_word
+    | (if .redir != "none" then .redir = "none" | .hd_strip = false else . end)
+    | (if (.cur | length) > 0 then .cmds += [.cur] | .cur = [] else . end);
 
-while IFS= read -r simple_command; do
-  IFS=' ' read -r -a words <<<"$simple_command"
-  if [ "${#words[@]}" -gt 0 ] && is_gh_pr_create "${words[@]}"; then
-    printf '%s\n' '{"systemMessage":"PR 本文または作成後のコメントに、差分検証記録を含めてください。記録済みの場合は追加投稿不要です。"}'
-    exit 0
-  fi
-done < <(
-  printf '%s\n' "$command_line" | tr -d "\"'" | tr ';&|()`' '\n'
-)
+  def start_heredoc_if_queued:
+    if (.hd_queue | length) > 0 then .in_hd = true | .hd_line = "" else . end;
+
+  def consume_unquoted($ch):
+    if $ch == "\\" then .esc = true
+    elif $ch == "\u0027" then .q = "single" | .has = true
+    elif $ch == "\"" then .q = "double" | .has = true
+    elif ($ch == "#" and (.has | not)) then
+      (if .redir != "none" then .redir = "none" | .hd_strip = false else . end)
+      | .comment = true
+    elif $ch == "<" then
+      flush_word | .redir = "lt1"
+    elif $ch == ">" then
+      flush_word
+      | (if .redir == "hd_delim" then .redir = "none" | .hd_strip = false else . end)
+    elif ($ch == " " or $ch == "\t" or $ch == "\r") then
+      flush_word
+    elif $ch == "\n" then
+      flush_cmd | start_heredoc_if_queued
+    elif ($ch == ";" or $ch == "&" or $ch == "|" or $ch == "(" or $ch == ")" or $ch == "`") then
+      flush_cmd
+    else
+      .tok += $ch | .has = true
+    end;
+
+  def tokenize_commands:
+    if type == "array" then
+      [[flatten[] | tostring]]
+    elif type == "string" then
+      reduce (split("")[]) as $ch (
+        {
+          cmds: [], cur: [], tok: "", has: false,
+          q: "none", esc: false, comment: false,
+          redir: "none", hd_strip: false,
+          hd_queue: [], in_hd: false, hd_line: ""
+        };
+        if .in_hd then
+          if $ch == "\n" then
+            (.hd_queue[0]) as $hd
+            | (.hd_line | sub("\r$"; "") | if $hd.strip then sub("^\t+"; "") else . end) as $line
+            | if $line == $hd.delim then
+                .hd_queue = .hd_queue[1:]
+                | .hd_line = ""
+                | .in_hd = ((.hd_queue | length) > 0)
+              else
+                .hd_line = ""
+              end
+          else
+            .hd_line += $ch
+          end
+        elif .comment then
+          if $ch == "\n" then
+            .comment = false | flush_cmd | start_heredoc_if_queued
+          else
+            .
+          end
+        elif .esc then
+          if .q == "none" and $ch == "\n" then
+            .esc = false
+          else
+            .tok += $ch | .has = true | .esc = false
+          end
+        elif .q == "single" then
+          if $ch == "\u0027" then .q = "none"
+          else .tok += $ch | .has = true
+          end
+        elif .q == "double" then
+          if $ch == "\"" then .q = "none"
+          elif $ch == "\\" then .esc = true
+          else .tok += $ch | .has = true
+          end
+        elif .redir == "lt1" then
+          if $ch == "<" then .redir = "lt2"
+          else .redir = "none" | consume_unquoted($ch)
+          end
+        elif .redir == "lt2" then
+          if $ch == "<" then .redir = "none"
+          elif $ch == "-" then .redir = "hd_delim" | .hd_strip = true
+          else .redir = "hd_delim" | .hd_strip = false | consume_unquoted($ch)
+          end
+        else
+          consume_unquoted($ch)
+        end
+      )
+      | (if .in_hd then . else flush_cmd end)
+      | .cmds
+    else
+      []
+    end;
+
+  def takes_create_value:
+    . == "-t" or . == "--title" or
+    . == "-b" or . == "--body" or
+    . == "-F" or . == "--body-file" or
+    . == "-B" or . == "--base" or
+    . == "-H" or . == "--head" or
+    . == "-l" or . == "--label" or
+    . == "-a" or . == "--assignee" or
+    . == "--attach" or
+    . == "-r" or . == "--reviewer" or
+    . == "-m" or . == "--milestone" or
+    . == "-p" or . == "--project" or
+    . == "--recover" or
+    . == "-R" or . == "--repo" or
+    . == "-T" or . == "--template";
+
+  def is_gh_cmd:
+    . == "gh" or endswith("/gh");
+
+  def is_env_cmd:
+    . == "env" or endswith("/env");
+
+  def is_env_assign:
+    test("^[A-Za-z_][A-Za-z0-9_]*=");
+
+  def is_gh_pr_create:
+    reduce .[] as $w (
+      "start";
+      if . == "reject" or . == "done" then .
+      elif . == "start" then
+        if ($w | is_gh_cmd) then "gh"
+        elif ($w | is_env_assign) then "start"
+        elif $w == "command" then "cmd_wrapper"
+        elif ($w | is_env_cmd) then "env_wrapper"
+        else "reject"
+        end
+      elif . == "cmd_wrapper" then
+        if $w == "-p" then "cmd_wrapper"
+        elif $w == "--" then "cmd_exec"
+        elif ($w | is_gh_cmd) then "gh"
+        elif ($w | is_env_cmd) then "env_wrapper"
+        elif $w == "command" then "cmd_wrapper"
+        else "reject"
+        end
+      elif . == "cmd_exec" then
+        if ($w | is_gh_cmd) then "gh"
+        elif ($w | is_env_cmd) then "env_wrapper"
+        else "reject"
+        end
+      elif . == "env_wrapper" then
+        if ($w | is_gh_cmd) then "gh"
+        elif $w == "command" then "cmd_wrapper"
+        elif ($w | is_env_cmd) then "env_wrapper"
+        elif ($w | is_env_assign) then "env_wrapper"
+        elif ($w == "-i" or $w == "-" or $w == "-0" or $w == "--null" or $w == "--ignore-environment") then "env_wrapper"
+        elif ($w == "-u" or $w == "--unset" or $w == "-C" or $w == "--chdir") then "env_opt_val"
+        elif (($w | startswith("--unset=")) or ($w | startswith("--chdir=")) or ($w | startswith("-u")) or ($w | startswith("-C"))) then "env_wrapper"
+        elif $w == "--" then "start"
+        else "reject"
+        end
+      elif . == "env_opt_val" then "env_wrapper"
+      elif . == "gh" then
+        if $w == "pr" then "pr"
+        elif ($w == "-R" or $w == "--repo" or $w == "--hostname") then "gh_opt_val"
+        elif ($w == "-h" or $w == "--help" or $w == "help") then "reject"
+        elif ($w | startswith("-")) then "gh"
+        else "reject"
+        end
+      elif . == "gh_opt_val" then "gh"
+      elif . == "pr" then
+        if $w == "create" then "create_args"
+        elif ($w == "-R" or $w == "--repo" or $w == "--hostname") then "pr_opt_val"
+        elif ($w == "-h" or $w == "--help" or $w == "help") then "reject"
+        elif ($w | startswith("-")) then "pr"
+        else "reject"
+        end
+      elif . == "pr_opt_val" then "pr"
+      elif . == "create_opt_val" then "create_args"
+      elif . == "create_args" then
+        if $w == "--" then "done"
+        elif ($w == "-h" or $w == "--help") then "reject"
+        elif ($w | takes_create_value) then "create_opt_val"
+        else "create_args"
+        end
+      else "reject"
+      end
+    )
+    | (. == "create_args" or . == "create_opt_val" or . == "done");
+
+  (.tool_input.command // null) | tokenize_commands | any(is_gh_pr_create)
+' <<<"$input" 2>/dev/null)" || exit 0
+
+if [ "$matched" = true ]; then
+  printf '%s\n' '{"systemMessage":"PR 本文の「### 差分検証メモ」に検証結果と公開前判定を記入してください。長い証跡はコメントに置き、本文から #issuecomment-<id> で参照できます。記入済みなら追加投稿は不要です。"}'
+fi
 
 exit 0

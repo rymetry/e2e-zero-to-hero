@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # =============================================================================
-# setup-repo.sh — 新規リポジトリの GitHub 設定を自動化
+# setup-repo.sh: 新規リポジトリの GitHub 設定を自動化
 #
 # 使い方:
 #   gh repo create my-project --template rymetry/repo-template --public --clone
@@ -201,5 +201,5 @@ echo "  1. 依存とプラグインを入れる（README の手順 3）"
 echo "  2. エージェントに相談してアーキテクチャを決める（README の手順 4）"
 echo "  3. README.md と AGENTS.md をプロジェクト固有の内容に書き換える"
 echo "  4. Settings > Security で Private vulnerability reporting を有効化する（UI のみ）"
-echo "  5. 本番配信制御を使う場合は docs/release-gate-operations.md に従い production / production-manual Environment・保留管理 Issue（RELEASE_HOLD_ISSUE_NUMBER）・SITE_URL を設定し、本番移行順（旧 Workers Builds 停止 → 保護適用・読み戻し → seed-baseline）に従って切り替える"
+echo "  5. 本番配信制御を使う場合は docs/release-gate-operations.md に従い production / production-manual Environment・保留管理 Issue（RELEASE_HOLD_ISSUE_NUMBER）・SITE_URL・3 ファイル限定の pull_request_target Actions ポリシーを設定し、本番移行順（旧 Workers Builds 停止 → 保護適用・読み戻し → seed-baseline）に従って切り替える"
 echo ""

@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  deleteComment,
+  fetchHoldIssueGraphql,
+  fetchProductionDeploymentsGraphql,
+  fetchUndeployedCumulativeBestEffort,
+} from '../pr-verification-check.mjs';
+import {
+  deriveLiveDeploymentState,
+  evaluateHoldIssue,
+  evaluateNormalPrRelease,
+} from './deploy-gate.mjs';
+import {
   analyzeImpact,
   type ChapterOrderEntry,
   COMMENT_BODY_LIMIT,
@@ -27,6 +38,7 @@ import {
   type ReleaseContext,
   renderVerificationGuide,
   selectLatestProductionDeployment,
+  selectLatestProductionDeploymentWithStatus,
 } from './pr-verification.mjs';
 
 const BASE_A = '3d0513c000000000000000000000000000000001';
@@ -3305,13 +3317,13 @@ v3 の更新です。${extraBody ? `\n\n${extraBody}` : ''}
 | 項目 | 内容 |
 | --- | --- |
 | 前回配信 SHA | ${lastDeployedSha} |
-| 比較元 SHA（base） | ${baseSha} |
-| 対象 SHA（head） | ${headSha} |
+| base SHA | ${baseSha} |
+| head SHA | ${headSha} |
 | 保留解除基準 | ${holdEventId} |
-| 公開前判定 | ${decision} |
 | 影響範囲と選定理由 | ${impact} |
 | 確認結果・証跡リンク | ${result} |
 | 未検証の必須項目と理由 | ${unverified} |
+| 公開前判定 | ${decision} |
 `;
 }
 
@@ -3759,7 +3771,7 @@ describe('v3 PR-body canonical release fields, 不合格 rejection, and Viewpoin
       '観点 18（デプロイ後に公開環境で確認）',
       'X-14（公開時必須）',
       '公開時必須のみ',
-      '公開前必須はすべて充足し、デプロイ後の確認待ちのみ',
+      '観点 18・公開時必須（公開前必須はすべて充足し、デプロイ後の確認待ちのみ）',
     ]) {
       const withPass = parseVerificationRecord({
         kind: 'pr-body',
@@ -3779,6 +3791,25 @@ describe('v3 PR-body canonical release fields, 不合格 rejection, and Viewpoin
         body: makeV3PrBody({ result: '未検証', unverified: boilerplate }),
       });
       expect(withoutPass, boilerplate).toEqual([]);
+    }
+
+    // Mixed or non-Viewpoint-18 text must remain hasUnverifiedItems: true (matching deploy-gate classifyUnverifiedItems)
+    for (const preReleaseUnverified of [
+      '公開前必須はすべて充足し、デプロイ後の確認待ちのみ',
+      '観点 18 は配信後、X-04 変異テスト未検証',
+      '観点 18 は配信後、変異テスト未実施',
+    ]) {
+      const parsed = parseVerificationRecord({
+        kind: 'pr-body',
+        id: 0,
+        authorLogin: 'rymetry',
+        body: makeV3PrBody({ unverified: preReleaseUnverified }),
+      });
+      expect(parsed, preReleaseUnverified).toHaveLength(1);
+      expect(parsed[0].hasUnverifiedItems, preReleaseUnverified).toBe(true);
+      expect(parsed[0].unverifiedItems, preReleaseUnverified).toEqual([
+        preReleaseUnverified,
+      ]);
     }
 
     // Multi-line mixed cell keeps X-11 and drops Viewpoint 18 line
@@ -3895,6 +3926,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
             nodes: [
               {
                 id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
                 actor: { login: 'rymetry' },
                 closer: { __typename: 'PullRequest' },
               },
@@ -3911,7 +3943,12 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           author: { login: 'rymetry' },
           timelineItems: {
             nodes: [
-              { id: HOLD_EVENT_1, actor: { login: 'rymetry' }, closer: null },
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
             ],
           },
         },
@@ -3925,7 +3962,12 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           author: { login: 'rymetry' },
           timelineItems: {
             nodes: [
-              { id: HOLD_EVENT_1, actor: { login: 'stranger' }, closer: null },
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'stranger' },
+                closer: null,
+              },
             ],
           },
         },
@@ -3939,7 +3981,12 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           author: { login: 'stranger' },
           timelineItems: {
             nodes: [
-              { id: HOLD_EVENT_1, actor: { login: 'rymetry' }, closer: null },
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
             ],
           },
         },
@@ -3977,7 +4024,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
       holdFetchError: 'RELEASE_OWNERS が未設定のため検証できませんでした',
     });
 
-    // Unknown or null state returns 未取得 with exact state string
+    // Unknown or null state / invalid issue number fail closed as 公開保留中 via shared evaluateHoldIssue
     expect(
       evaluateHoldIssueState(
         {
@@ -3987,11 +4034,10 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
         },
         ['rymetry'],
       ),
-    ).toEqual({
-      holdState: '未取得',
+    ).toMatchObject({
+      holdState: '公開保留中',
       holdEventId: null,
       holdIssueNumber: 80,
-      holdFetchError: '公開保留管理 Issue の state が不明です（null）',
     });
     expect(
       evaluateHoldIssueState(
@@ -4002,11 +4048,10 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
         },
         ['rymetry'],
       ),
-    ).toEqual({
-      holdState: '未取得',
+    ).toMatchObject({
+      holdState: '公開保留中',
       holdEventId: null,
       holdIssueNumber: null,
-      holdFetchError: '公開保留管理 Issue の state が不明です（DRAFT）',
     });
 
     // Null author, null timelineItems, null actor fail closed as 公開保留中
@@ -4023,7 +4068,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
         {
           number: 1,
           state: 'CLOSED',
-          stateReason: null,
+          stateReason: 'COMPLETED',
           author: { login: 'rymetry' },
           timelineItems: null,
         },
@@ -4031,8 +4076,8 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
       ),
     ).toMatchObject({
       holdState: '公開保留中',
+      holdEventId: null,
       holdIssueNumber: 1,
-      holdFetchError: '有効な ClosedEvent が取得できないため公開保留扱いです',
     });
     expect(
       evaluateHoldIssueState(
@@ -4042,37 +4087,38 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           stateReason: 'COMPLETED',
           author: { login: 'rymetry' },
           timelineItems: {
-            nodes: [{ id: HOLD_EVENT_1, actor: null, closer: null }],
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: null,
+                closer: null,
+              },
+            ],
           },
         },
         ['rymetry'],
       ),
     ).toMatchObject({
       holdState: '公開保留中',
-      holdFetchError:
-        '最新の close 操作者が RELEASE_OWNERS ではないため公開保留扱いです',
+      holdEventId: null,
     });
 
-    // Normalized trimmed fields, null stateReason, undefined closer, and filtered invalid trailing timeline nodes
+    // Normalized trimmed fields and case-insensitive owners succeed when COMPLETED + valid createdAt + closer: null
     expect(
       evaluateHoldIssueState(
         {
           number: 1,
           state: '  closed  ',
-          stateReason: null,
+          stateReason: '  completed  ',
           author: { login: '  Rymetry  ' },
           timelineItems: {
             nodes: [
               {
                 id: `  ${HOLD_EVENT_1}  `,
+                createdAt: '2026-12-19T00:00:00Z',
                 actor: { login: '  rymetry  ' },
-              },
-              null,
-              { id: null, actor: { login: 'stranger' } },
-              { id: '   ', actor: { login: 'stranger' } },
-              {
-                id: 123 as unknown as string,
-                actor: { login: 'stranger' },
+                closer: null,
               },
             ],
           },
@@ -4083,6 +4129,314 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
       holdState: '公開可能',
       holdEventId: HOLD_EVENT_1,
       holdIssueNumber: 1,
+      holdFetchError: null,
+    });
+
+    // Round 1 regressions (B-P1-3): stateReason: null, missing/invalid createdAt, undefined closer,
+    // corrupt trailing ClosedEvent missing id, and expectedIssueNumber/expectedRepo mismatch MUST fail closed
+    const round1HoldRejectCases: Array<{
+      label: string;
+      issue: {
+        isPullRequest?: boolean;
+        repo?: string | null;
+        number: number;
+        state: string;
+        stateReason: string | null;
+        author: { login: string };
+        timelineItems: {
+          nodes: Array<{
+            id?: string | null;
+            createdAt?: string | null;
+            actor?: { login?: string | null } | null;
+            closer?: { __typename?: string | null } | null;
+          } | null>;
+        };
+      };
+      options?: {
+        expectedRepo?: string;
+        expectedIssueNumber?: number;
+      };
+    }> = [
+      {
+        label: 'stateReason: null',
+        issue: {
+          number: 80,
+          state: 'CLOSED',
+          stateReason: null,
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+            ],
+          },
+        },
+      },
+      {
+        label: 'missing createdAt',
+        issue: {
+          number: 80,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+            ],
+          },
+        },
+      },
+      {
+        label: 'invalid createdAt',
+        issue: {
+          number: 80,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19 00:00:00',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+            ],
+          },
+        },
+      },
+      {
+        label: 'closer: undefined (omitted)',
+        issue: {
+          number: 80,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'rymetry' },
+              },
+            ],
+          },
+        },
+      },
+      {
+        label:
+          'corrupt trailing ClosedEvent with id: null must NOT fall back to older event',
+        issue: {
+          number: 80,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-18T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+              {
+                id: null,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+            ],
+          },
+        },
+      },
+      {
+        label:
+          'corrupt trailing ClosedEvent with whitespace id must NOT fall back to older event',
+        issue: {
+          number: 80,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-18T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+              {
+                id: '   ',
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+            ],
+          },
+        },
+      },
+      {
+        label: 'trailing null timeline node must NOT fall back to older event',
+        issue: {
+          number: 80,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-18T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+              null,
+            ],
+          },
+        },
+      },
+      {
+        label: 'expectedIssueNumber mismatch',
+        issue: {
+          number: 81,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+            ],
+          },
+        },
+        options: {
+          expectedRepo: 'rymetry/e2e-zero-to-hero',
+          expectedIssueNumber: 80,
+        },
+      },
+      {
+        label: 'expectedRepo mismatch',
+        issue: {
+          repo: 'other-org/other-repo',
+          number: 80,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+            ],
+          },
+        },
+        options: {
+          expectedRepo: 'rymetry/e2e-zero-to-hero',
+          expectedIssueNumber: 80,
+        },
+      },
+      {
+        label: 'isPullRequest true must fail closed',
+        issue: {
+          isPullRequest: true,
+          number: 80,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'rymetry' },
+                closer: null,
+              },
+            ],
+          },
+        },
+        options: {
+          expectedRepo: 'rymetry/e2e-zero-to-hero',
+          expectedIssueNumber: 80,
+        },
+      },
+    ];
+    for (const tc of round1HoldRejectCases) {
+      const res = evaluateHoldIssueState(tc.issue, ['rymetry'], tc.options);
+      expect(res.holdState, tc.label).toBe('公開保留中');
+      expect(res.holdEventId, tc.label).toBeNull();
+      expect(res.holdFetchError, tc.label).toBeTruthy();
+
+      const rawNodes = tc.issue.timelineItems?.nodes ?? [];
+      const rawLast = rawNodes.length > 0 ? rawNodes.at(-1) : null;
+      const gateRes = evaluateHoldIssue(
+        {
+          isPullRequest: tc.issue.isPullRequest === true,
+          repo: tc.issue.repo ?? tc.options?.expectedRepo ?? 'local/repo',
+          number: tc.issue.number,
+          author: tc.issue.author?.login ?? null,
+          state: tc.issue.state,
+          stateReason: tc.issue.stateReason,
+          latestClosedEvent: rawLast
+            ? {
+                id: rawLast.id ?? null,
+                createdAt: rawLast.createdAt ?? null,
+                actor: rawLast.actor?.login ?? null,
+                closer: rawLast.closer,
+              }
+            : null,
+        },
+        {
+          expectedRepo: tc.options?.expectedRepo ?? 'local/repo',
+          expectedIssueNumber:
+            tc.options?.expectedIssueNumber ?? tc.issue.number,
+          owners: ['rymetry'],
+        },
+      );
+      expect(gateRes.blocksDeploy, `parity:${tc.label}`).toBe(true);
+      expect(gateRes.holdEventId, `parity:${tc.label}`).toBeNull();
+    }
+
+    // Matching expectedRepo + expectedIssueNumber succeeds cleanly
+    expect(
+      evaluateHoldIssueState(
+        {
+          number: 80,
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          author: { login: 'rymetry' },
+          timelineItems: {
+            nodes: [
+              {
+                id: HOLD_EVENT_1,
+                createdAt: '2026-12-19T00:00:00Z',
+                actor: { login: 'RYMETRY' },
+                closer: null,
+              },
+            ],
+          },
+        },
+        ['rymetry'],
+        { expectedRepo: 'rymetry/e2e-zero-to-hero', expectedIssueNumber: 80 },
+      ),
+    ).toEqual({
+      holdState: '公開可能',
+      holdEventId: HOLD_EVENT_1,
+      holdIssueNumber: 80,
       holdFetchError: null,
     });
   });
@@ -4170,6 +4524,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           schema: DEPLOY_RECORD_SCHEMA,
           deployEventId: 'seed-baseline-1',
           deployMode: 'baseline',
+          targetSha: DEPLOYED_A,
         }),
         createdAt: '2026-12-19T09:00:00Z',
       },
@@ -4185,6 +4540,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
             schema: DEPLOY_RECORD_SCHEMA,
             deployEventId: 'deploy-run-49',
             deployMode: 'forward',
+            targetSha: DEPLOYED_B,
           }),
         ),
         createdAt: '2026-12-19T03:00:05Z',
@@ -4235,6 +4591,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           schema: DEPLOY_RECORD_SCHEMA,
           deployEventId: 'seed-1',
           deployMode: 'baseline',
+          targetSha: DEPLOYED_A,
           cfDeployedAt: '2026-12-18T12:00:00Z',
         },
       },
@@ -4277,7 +4634,47 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
       ]),
     ).toBeNull();
 
-    // Fallbacks for deployMode, deployRequestId, gh-deployment-id, null deployedAt, and tie-break by githubDeploymentId
+    // Missing or non-baseline-only cfDeployedAt fails closed (never falls back to latestStatusCreatedAt / createdAt)
+    for (const invalidDep of [
+      {
+        id: 0,
+        sha: `  ${DEPLOYED_A.toUpperCase()}  `,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        latestState: '  SUCCESS  ',
+        payload: {
+          schema: DEPLOY_RECORD_SCHEMA,
+          targetSha: DEPLOYED_A,
+          deployEventId: '   ',
+          deployRequestId: '  req-77  ',
+          deployMode: '   ',
+        },
+        createdAt: 'not-a-date',
+      },
+      {
+        id: 10,
+        sha: DEPLOYED_A,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        latestState: 'SUCCESS',
+        latestStatusCreatedAt: '2026-12-19T05:00:00Z',
+        createdAt: '2026-12-19T05:00:00Z',
+        payload: {
+          schema: DEPLOY_RECORD_SCHEMA,
+          targetSha: DEPLOYED_A,
+          deployMode: 'forward',
+          cfDeployedAt: '2026-12-19T05:00:00Z',
+        },
+      },
+    ]) {
+      expect(selectLatestProductionDeployment([invalidDep])).toBeNull();
+      const statusRes = selectLatestProductionDeploymentWithStatus([
+        invalidDep,
+      ]);
+      expect(statusRes.ok).toBe(false);
+      expect(statusRes.latest).toBeNull();
+      expect(statusRes.error).toContain('cfDeployedAt');
+    }
+
+    // Fallbacks for deployMode, deployRequestId, gh-deployment-id, non-integer id, and tie-break by githubDeploymentId
     expect(
       selectLatestProductionDeployment([
         {
@@ -4285,8 +4682,10 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           sha: `  ${DEPLOYED_A.toUpperCase()}  `,
           environment: DEPLOY_RECORD_ENVIRONMENT,
           latestState: '  SUCCESS  ',
+          latestDescription: 'v1 at=2026-12-19T04:00:00Z ver=v0 dep=d0',
           payload: {
             schema: DEPLOY_RECORD_SCHEMA,
+            targetSha: DEPLOYED_A,
             deployEventId: '   ',
             deployRequestId: '  req-77  ',
             deployMode: '   ',
@@ -4296,7 +4695,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
       ]),
     ).toEqual({
       sha: DEPLOYED_A,
-      deployedAt: null,
+      deployedAt: '2026-12-19T04:00:00Z',
       deployMode: 'forward',
       deployEventId: 'req-77',
       githubDeploymentId: null,
@@ -4309,9 +4708,11 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           sha: DEPLOYED_A,
           environment: DEPLOY_RECORD_ENVIRONMENT,
           latestState: 'SUCCESS',
-          latestStatusCreatedAt: '2026-12-19T05:00:00Z',
+          latestDescription: 'v1 at=2026-12-19T05:00:00Z ver=v10 dep=d10',
+          latestStatusCreatedAt: '2026-12-19T09:00:00Z',
           payload: {
             schema: DEPLOY_RECORD_SCHEMA,
+            targetSha: DEPLOYED_A,
             deployEventId: '   ',
             deployRequestId: '   ',
             deployMode: '  early-deploy  ',
@@ -4322,9 +4723,11 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           sha: DEPLOYED_B,
           environment: DEPLOY_RECORD_ENVIRONMENT,
           latestState: 'SUCCESS',
+          latestDescription: 'v1 at=2026-12-19T05:00:00Z ver=v25 dep=d25',
           latestStatusCreatedAt: '2026-12-19T05:00:00Z',
           payload: {
             schema: DEPLOY_RECORD_SCHEMA,
+            targetSha: DEPLOYED_B,
             deployEventId: '',
             deployRequestId: null,
           },
@@ -4334,9 +4737,11 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           sha: HEAD_1,
           environment: DEPLOY_RECORD_ENVIRONMENT,
           latestState: 'SUCCESS',
+          latestDescription: 'v1 at=2026-12-19T05:00:00Z ver=v0 dep=d0',
           latestStatusCreatedAt: '2026-12-19T05:00:00Z',
           payload: {
             schema: DEPLOY_RECORD_SCHEMA,
+            targetSha: HEAD_1,
             deployEventId: '  ev-zero  ',
           },
         },
@@ -4349,7 +4754,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
       githubDeploymentId: 25,
     });
 
-    // Non-integer id resolves to githubDeploymentId: null and loses to positive integer id on same timestamp
+    // Non-integer id resolves to githubDeploymentId: null
     expect(
       selectLatestProductionDeployment([
         {
@@ -4357,9 +4762,11 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           sha: DEPLOYED_A,
           environment: DEPLOY_RECORD_ENVIRONMENT,
           latestState: 'SUCCESS',
-          createdAt: '2026-12-19T06:00:00Z',
+          latestDescription: 'v1 at=2026-12-19T06:00:00Z ver=vf dep=df',
+          createdAt: '2026-12-19T09:00:00Z',
           payload: {
             schema: DEPLOY_RECORD_SCHEMA,
+            targetSha: DEPLOYED_A,
             deployEventId: '  ev-float  ',
           },
         },
@@ -4718,10 +5125,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(guide).toContain(
       '固定の公開保留管理 Issue（#80） を reopen してください',
     );
-    // Ready-to-paste snippet pre-filled with 40-char SHAs & holdEventId
+    // Ready-to-paste snippet pre-filled with 40-char SHAs & holdEventId (canonical .github/PULL_REQUEST_TEMPLATE.md keys)
     expect(guide).toContain(`| 前回配信 SHA | \`${DEPLOYED_A}\` |`);
-    expect(guide).toContain(`| 比較元 SHA（base） | \`${BASE_A}\` |`);
-    expect(guide).toContain(`| 対象 SHA（head） | \`${HEAD_1}\` |`);
+    expect(guide).toContain(`| base SHA | \`${BASE_A}\` |`);
+    expect(guide).toContain(`| head SHA | \`${HEAD_1}\` |`);
     expect(guide).toContain(`| 保留解除基準 | \`${HOLD_EVENT_1}\` |`);
     // Forbidden dashes check
     expect(guide).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
@@ -4880,7 +5287,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         lastDeployedSha: null,
       },
     });
-    expect(holdGuide).toContain('| 前回配信 SHA | なし |');
+    expect(holdGuide).toContain(
+      '| 前回配信 SHA | なし（基準登録後に再記入） |',
+    );
+    expect(holdGuide).toContain('seed-baseline');
     expect(holdGuide).toContain('| 保留解除基準 | 公開保留中 |');
     expect(holdGuide).toContain(
       '| 最新の保留解除基準（ClosedEvent.id） | 公開保留中（解除後に確定） |',
@@ -4946,7 +5356,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       label: 'マージのみ（理由: 本番配信履歴が未取得）',
     });
 
-    // No deploy history yet: なし is eligible, specifying a SHA is blocked
+    // No deploy history yet (B-P1-1): lastDeployedSha === null MUST NEVER be eligible: true
     const firstDeployPr = makePr({
       user: { login: 'rymetry', type: 'User' },
       body: makeV3PrBody({ lastDeployedSha: 'なし' }),
@@ -4955,24 +5365,107 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       pr: firstDeployPr,
       comments: [],
     });
-    expect(
-      evaluateAutoDeployReadiness({
-        pr: firstDeployPr,
-        evaluation: firstDeployEval,
-        releaseContext: { ...readyReleaseContext, lastDeployedSha: null },
-      }),
-    ).toEqual({
-      eligible: true,
-      reasons: [],
-      label: '自動配信対象（マージ後に本番配信ワークフローの対象になります）',
+    const firstDeployReadiness = evaluateAutoDeployReadiness({
+      pr: firstDeployPr,
+      evaluation: firstDeployEval,
+      releaseContext: { ...readyReleaseContext, lastDeployedSha: null },
     });
+    expect(firstDeployReadiness.eligible).toBe(false);
+    expect(firstDeployReadiness.reasons).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('BASELINE_NOT_ESTABLISHED'),
+      ]),
+    );
+
+    const shaWithoutBaselineReadiness = evaluateAutoDeployReadiness({
+      pr: okPr,
+      evaluation: okEval,
+      releaseContext: { ...readyReleaseContext, lastDeployedSha: null },
+    });
+    expect(shaWithoutBaselineReadiness.eligible).toBe(false);
+    expect(shaWithoutBaselineReadiness.reasons).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('BASELINE_NOT_ESTABLISHED'),
+      ]),
+    );
+
+    // B-P1-2: holdState === '公開可能' with missing/null/blank holdEventId MUST fail closed
+    for (const missingHoldEventId of [null, undefined, '', '   ']) {
+      const missingHoldIdRes = evaluateAutoDeployReadiness({
+        pr: okPr,
+        evaluation: okEval,
+        releaseContext: {
+          ...readyReleaseContext,
+          holdState: '公開可能',
+          holdEventId: missingHoldEventId,
+        },
+      });
+      expect(missingHoldIdRes.eligible, String(missingHoldEventId)).toBe(false);
+      expect(missingHoldIdRes.label, String(missingHoldEventId)).toContain(
+        '保留解除基準',
+      );
+    }
+
+    // B-P2-14: prAuthor not in releaseOwners MUST fail closed with UNTRUSTED_PR_AUTHOR
+    const untrustedAuthorRes = evaluateAutoDeployReadiness({
+      pr: okPr,
+      evaluation: okEval,
+      releaseContext: readyReleaseContext,
+      prAuthor: 'external-contributor',
+    });
+    expect(untrustedAuthorRes.eligible).toBe(false);
+    expect(untrustedAuthorRes.reasons).toEqual(
+      expect.arrayContaining([expect.stringContaining('UNTRUSTED_PR_AUTHOR')]),
+    );
+
+    const untrustedPrUserRes = evaluateAutoDeployReadiness({
+      pr: makePr({
+        user: { login: 'external-contributor', type: 'User' },
+        body: makeV3PrBody(),
+      }),
+      evaluation: okEval,
+      releaseContext: readyReleaseContext,
+    });
+    expect(untrustedPrUserRes.eligible).toBe(false);
+    expect(untrustedPrUserRes.reasons).toEqual(
+      expect.arrayContaining([expect.stringContaining('UNTRUSTED_PR_AUTHOR')]),
+    );
+
+    // Case-insensitive prAuthor match against releaseOwners remains eligible; empty releaseOwners skips author check
     expect(
       evaluateAutoDeployReadiness({
         pr: okPr,
         evaluation: okEval,
-        releaseContext: { ...readyReleaseContext, lastDeployedSha: null },
-      }).reasons,
-    ).toEqual(['本番配信履歴がない状態で前回配信 SHA が指定されている']);
+        releaseContext: readyReleaseContext,
+        prAuthor: 'Rymetry',
+      }).eligible,
+    ).toBe(true);
+    expect(
+      evaluateAutoDeployReadiness({
+        pr: okPr,
+        evaluation: okEval,
+        releaseContext: { ...readyReleaseContext, releaseOwners: [] },
+        prAuthor: 'external-contributor',
+      }).eligible,
+    ).toBe(true);
+
+    // planVerificationGuide propagates prAuthor into readiness display
+    const untrustedPlan = planVerificationGuide({
+      pr: okPr,
+      prAuthor: 'external-contributor',
+      comments: [],
+      evaluation: okEval,
+      impact: analyzeImpact({
+        prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+        diffStatus: 'ok',
+        chapterOrder: CHAPTER_ORDER,
+      }),
+      releaseContext: readyReleaseContext,
+    });
+    expect(untrustedPlan.kind).toBe('create');
+    if (untrustedPlan.kind === 'create') {
+      expect(untrustedPlan.body).toContain('UNTRUSTED_PR_AUTHOR');
+    }
 
     // Defensive check for hasFailedResult on a pr-template record
     expect(
@@ -5058,7 +5551,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       'PR 本文の ### 差分検証メモに有効な記録がない（コメントのみでは自動配信対象外）',
     ]);
 
-    // Later ### 差分検証メモ in PR body wins over earlier block, and update-log entry matching 40-char SHA qualifies
+    // Multiple ### 差分検証メモ sections in PR body MUST be rejected to match deploy-gate canonical memo parsing
     const multiBlockPr = makePr({
       user: { login: 'rymetry', type: 'User' },
       body: `${makeV3PrBody({ decision: '公開保留' })}\n\n${makeV3PrBody({ decision: '公開可能' })}`,
@@ -5071,23 +5564,74 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
           comments: [],
         }),
         releaseContext: readyReleaseContext,
-      }).eligible,
-    ).toBe(true);
+      }),
+    ).toMatchObject({
+      eligible: false,
+      reasons: [
+        'PR 本文に ### 差分検証メモが複数あるため自動配信対象外（単一セクションへ統合してください）',
+      ],
+    });
 
+    // Update-log entry alone (without updating head SHA in ### 差分検証メモ table) satisfies PR review
+    // but MUST NOT pass auto-deploy readiness (matches deploy-gate canonical memo check)
     const updateLogPr = makePr({
       user: { login: 'rymetry', type: 'User' },
       body: `${makeV3PrBody({ headSha: `\`${HEAD_2}\`` })}\n#### 更新ログ\n\n| 日時 | 段階 | 対象 SHA | 内容 |\n| --- | --- | --- | --- |\n| 2026-12-19 | 追加コミット | \`${HEAD_1}\` | 最新確認 |\n`,
     });
+    const updateLogEval = evaluateVerificationRecords({
+      pr: updateLogPr,
+      comments: [],
+    });
+    expect(updateLogEval.status).toBe('current');
     expect(
       evaluateAutoDeployReadiness({
         pr: updateLogPr,
+        evaluation: updateLogEval,
+        releaseContext: readyReleaseContext,
+      }),
+    ).toMatchObject({
+      eligible: false,
+      reasons: [
+        'PR 本文の base SHA または head SHA が最新の 40 桁 SHA と一致しない',
+      ],
+    });
+
+    // Duplicate row, missing impact summary, missing unverified field, and external evidence URL are rejected cleanly
+    const dupRowPr = makePr({
+      user: { login: 'rymetry', type: 'User' },
+      body: `${makeV3PrBody()}| 公開前判定 | 公開可能 |\n`,
+    });
+    expect(
+      evaluateAutoDeployReadiness({
+        pr: dupRowPr,
+        evaluation: evaluateVerificationRecords({ pr: dupRowPr, comments: [] }),
+        releaseContext: readyReleaseContext,
+      }),
+    ).toMatchObject({
+      eligible: false,
+      reasons: ['PR 本文の ### 差分検証メモに重複した項目行がある'],
+    });
+
+    const missingImpactPr = makePr({
+      user: { login: 'rymetry', type: 'User' },
+      body: makeV3PrBody({ impact: '', unverified: '' }),
+    });
+    expect(
+      evaluateAutoDeployReadiness({
+        pr: missingImpactPr,
         evaluation: evaluateVerificationRecords({
-          pr: updateLogPr,
+          pr: missingImpactPr,
           comments: [],
         }),
         releaseContext: readyReleaseContext,
-      }).eligible,
-    ).toBe(true);
+      }),
+    ).toMatchObject({
+      eligible: false,
+      reasons: [
+        '影響範囲と選定理由が記入されていない',
+        '未検証の必須項目と理由が未記入',
+      ],
+    });
 
     // Individual 40-char SHA match/length clauses (mismatched base only, mismatched head only, short base only, short head only)
     for (const overrides of [
@@ -5346,5 +5890,1190 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     });
     expect(guidePrsOnly).toContain('未配信 PR（1 件）:');
     expect(guidePrsOnly).not.toContain('未配信コミット（');
+  });
+
+  it('review regression: never falls back to GitHub registration timestamp when cfDeployedAt is invalid (Finding 10)', () => {
+    const selected = selectLatestProductionDeployment([
+      {
+        id: 101,
+        sha: 'a'.repeat(40),
+        environment: 'production-release',
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=2026-12-19T01:00:00Z ver=v1 dep=d1',
+        latestStatusCreatedAt: '2026-12-19T01:00:01Z',
+        createdAt: '2026-12-19T01:00:00Z',
+        payload: {
+          schema: 'deploy-record-v2',
+          deployMode: 'forward',
+          deployRequestId: 'req-a',
+          targetSha: 'a'.repeat(40),
+        },
+      },
+      {
+        id: 102,
+        sha: 'b'.repeat(40),
+        environment: 'production-release',
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=not-a-timestamp ver=v2 dep=d2',
+        latestStatusCreatedAt: '2026-12-19T02:00:01Z',
+        createdAt: '2026-12-19T02:00:00Z',
+        payload: {
+          schema: 'deploy-record-v2',
+          deployMode: 'forward',
+          deployRequestId: 'req-b',
+          targetSha: 'b'.repeat(40),
+        },
+      },
+    ]);
+    expect(selected).toBeNull();
+  });
+
+  it('review regression: consolidates duplicate bot guide comments instead of returning noop (Finding 11a)', () => {
+    const pr = makePr({
+      number: 78,
+      baseSha: 'a'.repeat(40),
+      headSha: 'b'.repeat(40),
+      user: { login: 'rymetry', type: 'User' },
+      body: '',
+    });
+    const evaluation = evaluateVerificationRecords({
+      pr,
+      comments: [],
+      prCommitShas: [pr.headSha],
+    });
+    const impact = analyzeImpact({
+      prFiles: [{ status: 'modified', path: 'README.md' }],
+      diffStatus: 'ok',
+      chapterOrder: [],
+    });
+    const firstPlan = planVerificationGuide({
+      pr,
+      evaluation,
+      impact,
+      comments: [],
+    });
+    expect(firstPlan.kind).toBe('create');
+    if (firstPlan.kind !== 'create') return;
+
+    // Duplicate comments with unchanged primary body -> consolidate (never noop)
+    const duplicatePlan = planVerificationGuide({
+      pr,
+      evaluation,
+      impact,
+      comments: [
+        {
+          id: 501,
+          body: firstPlan.body,
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+        },
+        {
+          id: 502,
+          body: firstPlan.body,
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+        },
+      ],
+    });
+    expect(duplicatePlan).toEqual({
+      kind: 'consolidate',
+      commentId: 501,
+      deleteCommentIds: [502],
+    });
+
+    // Duplicate comments when primary body also needs an update -> edit + deleteCommentIds
+    const duplicateEditPlan = planVerificationGuide({
+      pr,
+      evaluation,
+      impact,
+      comments: [
+        {
+          id: 501,
+          body: `${GUIDE_MARKER_PREFIX} {"version":1,"pr":78} -->\noutdated`,
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+        },
+        {
+          id: 502,
+          body: firstPlan.body,
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+        },
+        {
+          id: 503,
+          body: firstPlan.body,
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+        },
+      ],
+    });
+    expect(duplicateEditPlan).toEqual({
+      kind: 'edit',
+      commentId: 501,
+      body: firstPlan.body,
+      deleteCommentIds: [502, 503],
+    });
+  });
+
+  it('maintains cross-module parity between evaluateAutoDeployReadiness and deploy-gate evaluateNormalPrRelease (Findings 2 & 8)', () => {
+    const repoFullName = 'rymetry/e2e-zero-to-hero';
+    const owners = ['rymetry'];
+
+    const holdStateGate = evaluateHoldIssue(
+      {
+        number: 80,
+        repo: repoFullName,
+        isPullRequest: false,
+        author: 'rymetry',
+        state: 'CLOSED',
+        stateReason: 'COMPLETED',
+        latestClosedEvent: {
+          id: HOLD_EVENT_1,
+          createdAt: '2026-12-19T01:00:00Z',
+          actor: 'rymetry',
+          closer: null,
+        },
+      },
+      { expectedRepo: repoFullName, expectedIssueNumber: 80, owners },
+    );
+    const holdStateGuide = evaluateHoldIssueState(
+      {
+        number: 80,
+        state: 'CLOSED',
+        stateReason: 'COMPLETED',
+        author: { login: 'rymetry' },
+        timelineItems: {
+          nodes: [
+            {
+              id: HOLD_EVENT_1,
+              createdAt: '2026-12-19T01:00:00Z',
+              actor: { login: 'rymetry' },
+              closer: null,
+            },
+          ],
+        },
+      },
+      owners,
+    );
+    expect(holdStateGate.kind).toBe('RELEASED');
+    expect(holdStateGuide.holdState).toBe('公開可能');
+    expect(holdStateGuide.holdEventId).toBe(holdStateGate.holdEventId);
+
+    const deploymentPayload = {
+      schema: DEPLOY_RECORD_SCHEMA,
+      deployMode: 'forward',
+      deployRequestId: 'req-live-1',
+      targetSha: DEPLOYED_A,
+    };
+    const liveStateGate = deriveLiveDeploymentState([
+      {
+        databaseId: 10,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: DEPLOYED_A,
+        payload: deploymentPayload,
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=2026-12-19T00:30:00Z ver=cf-v1 dep=cf-d1',
+      },
+    ]);
+    const liveStateGuide = selectLatestProductionDeploymentWithStatus([
+      {
+        id: 10,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: DEPLOYED_A,
+        payload: deploymentPayload,
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=2026-12-19T00:30:00Z ver=cf-v1 dep=cf-d1',
+      },
+    ]);
+    expect(liveStateGate.ok).toBe(true);
+    expect(liveStateGuide.ok).toBe(true);
+    expect(liveStateGuide.latest?.sha).toBe(liveStateGate.lastDeployed?.sha);
+    expect(liveStateGuide.latest?.deployedAt).toBe(
+      liveStateGate.lastDeployed?.cfDeployedAt,
+    );
+
+    // Invalid cfDeployedAt fails closed in BOTH deploy-gate and pr-verification
+    const corruptGate = deriveLiveDeploymentState([
+      {
+        databaseId: 11,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: DEPLOYED_B,
+        payload: { ...deploymentPayload, targetSha: DEPLOYED_B },
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=not-a-timestamp ver=cf-v2 dep=cf-d2',
+      },
+    ]);
+    const corruptGuide = selectLatestProductionDeploymentWithStatus([
+      {
+        id: 11,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: DEPLOYED_B,
+        payload: { ...deploymentPayload, targetSha: DEPLOYED_B },
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=not-a-timestamp ver=cf-v2 dep=cf-d2',
+        latestStatusCreatedAt: '2026-12-19T02:00:00Z',
+        createdAt: '2026-12-19T02:00:00Z',
+      },
+    ]);
+    expect(corruptGate.ok).toBe(false);
+    expect(corruptGuide.ok).toBe(false);
+    expect(corruptGuide.latest).toBeNull();
+
+    const evidenceContext = {
+      commentsById: new Map([
+        [
+          987654,
+          {
+            exists: true,
+            author: 'rymetry',
+            editor: null,
+            createdAt: '2026-12-19T01:30:00Z',
+            lastEditedAt: null,
+            edits: [],
+            editsTotalCount: 0,
+            body: 'pnpm check・pnpm test・pnpm build 合格',
+          },
+        ],
+      ]),
+      runsById: new Map([
+        [123456, { exists: true, status: 'completed', conclusion: 'success' }],
+      ]),
+    };
+
+    const isAncestorFn = (ancestor: string, descendant: string) => {
+      if (ancestor === MERGE_SHA && descendant === DEPLOYED_A) return false;
+      if (ancestor === DEPLOYED_A && descendant === MERGE_SHA) return true;
+      return false;
+    };
+
+    const parityReleaseContext: ReleaseContext = {
+      holdState: holdStateGuide.holdState,
+      holdIssueNumber: 80,
+      holdEventId: holdStateGuide.holdEventId,
+      lastDeployedSha: liveStateGuide.latest?.sha ?? null,
+      lastDeployedAt: liveStateGuide.latest?.deployedAt ?? null,
+      releaseOwners: owners,
+      repoFullName,
+    };
+
+    const validSameRepoBody = makeV3PrBody({
+      result:
+        'https://github.com/rymetry/e2e-zero-to-hero/actions/runs/123456 と #issuecomment-987654 合格',
+      unverified: 'なし',
+    });
+
+    const cases: Array<{
+      name: string;
+      body: string;
+      repoOverride?: string;
+      expectedAllowed: boolean;
+      expectedGateReason: string;
+      expectedReadinessReason?: string;
+    }> = [
+      {
+        name: 'valid canonical memo with unverified=なし',
+        body: validSameRepoBody,
+        expectedAllowed: true,
+        expectedGateReason: 'ELIGIBLE',
+      },
+      {
+        name: 'valid Viewpoint-18-only memo',
+        body: makeV3PrBody({
+          result:
+            'https://github.com/rymetry/e2e-zero-to-hero/actions/runs/123456 合格',
+          unverified: 'なし（公開時必須の観点 18・X-14 はデプロイ後に確認）',
+        }),
+        expectedAllowed: true,
+        expectedGateReason: 'ELIGIBLE',
+      },
+      {
+        name: 'mixed unverified: 観点 18 は配信後、X-04 変異テスト未検証',
+        body: makeV3PrBody({
+          result:
+            'https://github.com/rymetry/e2e-zero-to-hero/actions/runs/123456 合格',
+          unverified: '観点 18 は配信後、X-04 変異テスト未検証',
+        }),
+        expectedAllowed: false,
+        expectedGateReason: 'REQUIRED_ITEMS_UNVERIFIED',
+        expectedReadinessReason: '未検証の公開前必須項目が残っている',
+      },
+      {
+        name: 'external repo comment URL alongside valid same-repo run URL',
+        body: makeV3PrBody({
+          result:
+            'https://github.com/rymetry/e2e-zero-to-hero/actions/runs/123456 参考 https://github.com/other-org/other-repo/issues/1#issuecomment-999',
+          unverified: 'なし',
+        }),
+        expectedAllowed: false,
+        expectedGateReason: 'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE',
+        expectedReadinessReason:
+          '確認結果・証跡リンクに同一リポジトリ以外の GitHub URL が含まれている（外部参考リンクは ## 参考 等の別セクションへ記載してください）',
+      },
+      {
+        name: 'external repo Actions run URL alongside valid same-repo comment ref',
+        body: makeV3PrBody({
+          result:
+            '#issuecomment-987654 参考 https://github.com/other-org/other-repo/actions/runs/777777',
+          unverified: 'なし',
+        }),
+        expectedAllowed: false,
+        expectedGateReason: 'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE',
+        expectedReadinessReason:
+          '確認結果・証跡リンクに同一リポジトリ以外の GitHub URL が含まれている（外部参考リンクは ## 参考 等の別セクションへ記載してください）',
+      },
+      {
+        name: 'same-repo URL rejected when repoFullName points to a different repository',
+        body: validSameRepoBody,
+        repoOverride: 'other-org/fork-repo',
+        expectedAllowed: false,
+        expectedGateReason: 'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE',
+        expectedReadinessReason:
+          '確認結果・証跡リンクに同一リポジトリ以外の GitHub URL が含まれている（外部参考リンクは ## 参考 等の別セクションへ記載してください）',
+      },
+      {
+        name: 'HTML-commented memo',
+        body: `<!--\n${validSameRepoBody}\n-->`,
+        expectedAllowed: false,
+        expectedGateReason: 'MISSING_MEMO_SECTION',
+        expectedReadinessReason: 'PR 本文の ### 差分検証メモに有効な記録がない',
+      },
+      {
+        name: 'fenced-code memo',
+        body: `\`\`\`markdown\n${validSameRepoBody}\n\`\`\``,
+        expectedAllowed: false,
+        expectedGateReason: 'MISSING_MEMO_SECTION',
+        expectedReadinessReason: 'PR 本文の ### 差分検証メモに有効な記録がない',
+      },
+      {
+        name: 'multiple ### 差分検証メモ sections',
+        body: `${validSameRepoBody}\n\n${validSameRepoBody}`,
+        expectedAllowed: false,
+        expectedGateReason: 'MULTIPLE_MEMO_SECTIONS',
+        expectedReadinessReason:
+          'PR 本文に ### 差分検証メモが複数あるため自動配信対象外（単一セクションへ統合してください）',
+      },
+    ];
+
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const tc of cases) {
+      const effectiveRepo = tc.repoOverride ?? repoFullName;
+      const prMeta = makePr({
+        number: 78,
+        baseSha: BASE_A,
+        headSha: HEAD_1,
+        user: { login: 'rymetry', type: 'User' },
+        body: tc.body,
+      });
+      const evaluation = evaluateVerificationRecords({
+        pr: prMeta,
+        comments: [],
+      });
+      const readiness = evaluateAutoDeployReadiness({
+        pr: prMeta,
+        evaluation,
+        releaseContext: {
+          ...parityReleaseContext,
+          repoFullName: effectiveRepo,
+        },
+      });
+      const gateResult = evaluateNormalPrRelease({
+        repoFullName: effectiveRepo,
+        pr: {
+          number: 78,
+          body: tc.body,
+          createdAt: '2026-12-19T01:20:00Z',
+          lastEditedAt: null,
+          mergedAt: '2026-12-19T02:00:00Z',
+          mergedBy: 'rymetry',
+          mergeCommitSha: MERGE_SHA,
+          firstParentSha: BASE_A,
+          baseSha: BASE_A,
+          headSha: HEAD_1,
+          mergeTreeSha: HEAD_3,
+          headTreeSha: HEAD_3,
+          author: 'rymetry',
+          editor: null,
+          edits: [],
+          editsTotalCount: 0,
+          requiredCheckPassed: true,
+        },
+        evidenceContext,
+        holdState: holdStateGate,
+        liveState: liveStateGate,
+        isAncestorFn,
+        owners,
+      });
+
+      expect(readiness.eligible, tc.name).toBe(tc.expectedAllowed);
+      expect(gateResult.ok, tc.name).toBe(tc.expectedAllowed);
+      expect(readiness.eligible, tc.name).toBe(gateResult.ok);
+      expect(gateResult.reason, tc.name).toBe(tc.expectedGateReason);
+      if (tc.expectedReadinessReason) {
+        expect(readiness.reasons, tc.name).toContain(
+          tc.expectedReadinessReason,
+        );
+      }
+    }
+  });
+
+  it('Round 1 regressions: deployment SHA/targetSha validation (B-P2-14), deterministic guide comment sort (B-P2-10), and cumulativeDiffStatus indeterminate propagation (B-P2-15)', () => {
+    // 1) B-P2-14: Invalid SHA or mismatched/invalid payload.targetSha on SUCCESS record fails closed
+    const validDep = {
+      id: 201,
+      sha: DEPLOYED_A,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      latestState: 'SUCCESS',
+      latestDescription: 'v1 at=2026-12-19T01:00:00Z ver=v1 dep=d1',
+      payload: {
+        schema: DEPLOY_RECORD_SCHEMA,
+        deployMode: 'forward',
+        targetSha: DEPLOYED_A.toUpperCase(),
+      },
+    };
+    expect(selectLatestProductionDeploymentWithStatus([validDep])).toEqual({
+      ok: true,
+      latest: {
+        sha: DEPLOYED_A,
+        deployedAt: '2026-12-19T01:00:00Z',
+        deployMode: 'forward',
+        deployEventId: 'gh-deployment-201',
+        githubDeploymentId: 201,
+      },
+      error: null,
+    });
+
+    for (const [label, badDep] of [
+      [
+        'invalid short sha alongside valid deployment',
+        {
+          id: 202,
+          sha: 'short-sha',
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription: 'v1 at=2026-12-19T02:00:00Z ver=v2 dep=d2',
+          payload: { schema: DEPLOY_RECORD_SCHEMA, deployMode: 'forward' },
+        },
+      ],
+      [
+        'mismatched payload.targetSha',
+        {
+          id: 203,
+          sha: DEPLOYED_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription: 'v1 at=2026-12-19T02:00:00Z ver=v2 dep=d2',
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'forward',
+            targetSha: DEPLOYED_B,
+          },
+        },
+      ],
+      [
+        'null payload.targetSha',
+        {
+          id: 204,
+          sha: DEPLOYED_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription: 'v1 at=2026-12-19T02:00:00Z ver=v2 dep=d2',
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'forward',
+            targetSha: null,
+          },
+        },
+      ],
+      [
+        'invalid short payload.targetSha',
+        {
+          id: 205,
+          sha: DEPLOYED_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription: 'v1 at=2026-12-19T02:00:00Z ver=v2 dep=d2',
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'forward',
+            targetSha: DEPLOYED_A.slice(0, 7),
+          },
+        },
+      ],
+    ] as const) {
+      const res = selectLatestProductionDeploymentWithStatus([
+        validDep,
+        badDep,
+      ]);
+      expect(res.ok, label).toBe(false);
+      expect(res.latest, label).toBeNull();
+      expect(res.error, label).toContain('INVALID_SUCCESS_DEPLOYMENT_SHA');
+    }
+
+    // 2) B-P2-10: findBotGuideComments sorts deterministically by numeric id ascending
+    const unsortedBotComments: PullRequestComment[] = [
+      {
+        id: 503,
+        user: { login: DEFAULT_BOT_LOGIN, type: 'Bot' },
+        body: `${GUIDE_MARKER_PREFIX} {"version":1} -->\nthird`,
+      },
+      {
+        id: 501,
+        user: { login: DEFAULT_BOT_LOGIN, type: 'Bot' },
+        body: `${GUIDE_MARKER_PREFIX} {"version":1} -->\nfirst`,
+      },
+      {
+        id: 502,
+        user: { login: DEFAULT_BOT_LOGIN, type: 'Bot' },
+        body: `${GUIDE_MARKER_PREFIX} {"version":1} -->\nsecond`,
+      },
+    ];
+    expect(findBotGuideComments(unsortedBotComments).map((c) => c.id)).toEqual([
+      501, 502, 503,
+    ]);
+
+    // planVerificationGuide deterministically keeps lowest comment id (501) and deletes [502, 503]
+    const prForSort = makePr({
+      user: { login: 'rymetry', type: 'User' },
+      body: makeV3PrBody(),
+    });
+    const evalForSort = evaluateVerificationRecords({
+      pr: prForSort,
+      comments: [],
+    });
+    const impactForSort = analyzeImpact({
+      prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const sortedPlan = planVerificationGuide({
+      pr: prForSort,
+      comments: unsortedBotComments,
+      evaluation: evalForSort,
+      impact: impactForSort,
+    });
+    expect(sortedPlan.kind).toBe('edit');
+    if (sortedPlan.kind === 'edit') {
+      expect(sortedPlan.commentId).toBe(501);
+      expect(sortedPlan.deleteCommentIds).toEqual([502, 503]);
+    }
+
+    // 3) B-P2-15: cumulativeDiffStatus (truncated/error/behind/diverged) makes impact indeterminate
+    //    and NEVER classifies X-04 as not-applicable (対象外)
+    for (const cumulativeDiffStatus of [
+      'truncated',
+      'error',
+      'behind',
+      'diverged',
+    ] as const) {
+      const impact = analyzeImpact({
+        prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+        diffStatus: 'ok',
+        cumulativeDiffStatus,
+        cumulativeDiffErrorMessage: `status=${cumulativeDiffStatus}`,
+        chapterOrder: CHAPTER_ORDER,
+      });
+      expect(impact.diffIndeterminate, cumulativeDiffStatus).toBe(true);
+      expect(impact.x04.status, cumulativeDiffStatus).toBe(
+        'needs-confirmation',
+      );
+      expect(
+        impact.items.find((i) => i.id === 'x04')?.checks,
+        cumulativeDiffStatus,
+      ).toEqual(['確認不能（要確認）']);
+
+      const pr = makePr({
+        user: { login: 'rymetry', type: 'User' },
+        body: makeV3PrBody(),
+      });
+      const evaluation = evaluateVerificationRecords({ pr, comments: [] });
+      const guide = renderVerificationGuide({
+        pr,
+        evaluation,
+        impact,
+        releaseContext: {
+          ...readyReleaseContext,
+          cumulativeDiffStatus,
+          cumulativeDiffErrorMessage: `status=${cumulativeDiffStatus}`,
+        },
+      });
+      expect(guide, cumulativeDiffStatus).toContain('確認不能（要確認）');
+      expect(guide, cumulativeDiffStatus).not.toContain(
+        '対象外（理由を検証記録へ明記）',
+      );
+      expect(guide, cumulativeDiffStatus).not.toMatch(
+        /\u2014|(?<=\s)\u2013(?=\s)/,
+      );
+    }
+
+    // Defensive check: even if analyzeImpact did not receive cumulativeDiffStatus,
+    // renderVerificationGuide with diverged releaseContext never renders 対象外 for X-04
+    const okOnlyImpact = analyzeImpact({
+      prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const defensiveGuide = renderVerificationGuide({
+      pr: prForSort,
+      evaluation: evalForSort,
+      impact: okOnlyImpact,
+      releaseContext: {
+        ...readyReleaseContext,
+        lastDeployedSha: null,
+        deployFetchError: 'GraphQL deployments failed',
+        cumulativeDiffStatus: 'error',
+        cumulativeDiffErrorMessage: '取得失敗',
+      },
+    });
+    expect(defensiveGuide).toContain('確認不能（要確認）');
+    expect(defensiveGuide).not.toContain('対象外（理由を検証記録へ明記）');
+    expect(defensiveGuide).not.toContain('null...');
+  });
+
+  it('Round 1 CLI regressions (B-P2-10, B-P2-15): idempotent 404 deleteComment, strict GraphQL deployments.nodes check, and behind/diverged cumulative compare classification', () => {
+    // 1) deleteComment treats HTTP 404 as idempotent success, returns true on delete, rethrows non-404
+    const deletedCalls: string[][] = [];
+    expect(
+      deleteComment(123, ((_cmd: string, args: string[]) => {
+        deletedCalls.push(args);
+        return '';
+      }) as never),
+    ).toBe(true);
+    expect(deletedCalls).toHaveLength(1);
+
+    const err404 = Object.assign(new Error('Command failed'), {
+      stderr: 'gh: Not Found (HTTP 404)',
+      stdout: '{"message":"Not Found","status":"404"}',
+    });
+    expect(
+      deleteComment(123, (() => {
+        throw err404;
+      }) as never),
+    ).toBe(false);
+
+    const err500 = Object.assign(new Error('Command failed'), {
+      stderr: 'gh: Internal Server Error (HTTP 500)',
+    });
+    expect(() =>
+      deleteComment(123, (() => {
+        throw err500;
+      }) as never),
+    ).toThrow('Command failed');
+
+    // 2) fetchProductionDeploymentsGraphql throws when deployments or deployments.nodes is missing/non-array
+    for (const [label, badResponse] of [
+      ['null data', { data: null }],
+      ['missing repository', { data: { repository: null } }],
+      ['missing deployments', { data: { repository: {} } }],
+      ['null deployments', { data: { repository: { deployments: null } } }],
+      [
+        'missing nodes',
+        { data: { repository: { deployments: { pageInfo: {} } } } },
+      ],
+      [
+        'non-array nodes',
+        { data: { repository: { deployments: { nodes: 'bad' } } } },
+      ],
+    ] as const) {
+      expect(
+        () =>
+          fetchProductionDeploymentsGraphql(
+            'rymetry',
+            'e2e-zero-to-hero',
+            () => badResponse,
+          ),
+        label,
+      ).toThrow(/deployments\.nodes/);
+    }
+
+    // Valid empty nodes array succeeds cleanly
+    expect(
+      fetchProductionDeploymentsGraphql('rymetry', 'e2e-zero-to-hero', () => ({
+        data: {
+          repository: {
+            deployments: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [],
+            },
+          },
+        },
+      })),
+    ).toEqual([]);
+
+    // 3) fetchUndeployedCumulativeBestEffort classifies behind and diverged compare statuses
+    const behindRes = fetchUndeployedCumulativeBestEffort(
+      DEPLOYED_A,
+      BASE_A,
+      () => ({
+        status: 'behind',
+        files: [],
+        commits: [],
+      }),
+    );
+    expect(behindRes.cumulativeDiffStatus).toBe('behind');
+    expect(behindRes.cumulativeDiffErrorMessage).toContain('behind');
+
+    const divergedRes = fetchUndeployedCumulativeBestEffort(
+      DEPLOYED_A,
+      BASE_A,
+      () => ({
+        status: 'diverged',
+        files: [{ status: 'modified', filename: 'README.md' }],
+        commits: [],
+      }),
+    );
+    expect(divergedRes.cumulativeDiffStatus).toBe('diverged');
+    expect(divergedRes.cumulativeDiffErrorMessage).toContain('diverged');
+  });
+
+  it('fails closed with UNTRUSTED_PR_AUTHOR when prAuthor is empty, null, or missing under non-empty releaseOwners while preserving empty releaseOwners skip', () => {
+    const validBody = makeV3PrBody();
+    const basePr = makePr({
+      user: { login: 'rymetry', type: 'User' },
+      body: validBody,
+    });
+    const baseEval = evaluateVerificationRecords({
+      pr: basePr,
+      comments: [],
+    });
+
+    for (const [label, input] of [
+      [
+        'explicit empty string prAuthor',
+        { pr: basePr, prAuthor: '' as string | null | undefined },
+      ],
+      [
+        'explicit whitespace-only prAuthor',
+        { pr: basePr, prAuthor: '   ' as string | null | undefined },
+      ],
+      [
+        'explicit null prAuthor',
+        { pr: basePr, prAuthor: null as string | null | undefined },
+      ],
+      [
+        'omitted prAuthor with empty pr.user.login',
+        {
+          pr: makePr({
+            user: { login: '', type: 'User' },
+            body: validBody,
+          }),
+          prAuthor: undefined,
+        },
+      ],
+      [
+        'omitted prAuthor with missing pr.user',
+        {
+          pr: {
+            baseSha: BASE_A,
+            headSha: HEAD_1,
+            body: validBody,
+          },
+          prAuthor: undefined,
+        },
+      ],
+    ] as const) {
+      const res = evaluateAutoDeployReadiness({
+        pr: input.pr,
+        evaluation: baseEval,
+        releaseContext: readyReleaseContext,
+        ...(input.prAuthor !== undefined ? { prAuthor: input.prAuthor } : {}),
+      });
+      expect(res.eligible, label).toBe(false);
+      expect(res.reasons, label).toEqual([
+        'PR 作成者が RELEASE_OWNERS に含まれないため自動配信対象外（UNTRUSTED_PR_AUTHOR）',
+      ]);
+    }
+
+    // Empty releaseOwners still skips the PR author check even when prAuthor is empty or null
+    for (const emptyAuthor of ['', null, 'external-contributor'] as const) {
+      const skippedRes = evaluateAutoDeployReadiness({
+        pr: basePr,
+        evaluation: baseEval,
+        releaseContext: { ...readyReleaseContext, releaseOwners: [] },
+        prAuthor: emptyAuthor,
+      });
+      expect(skippedRes.eligible, String(emptyAuthor)).toBe(true);
+      expect(skippedRes.reasons, String(emptyAuthor)).toEqual([]);
+    }
+
+    // Bot PR reports bot reason without duplicate UNTRUSTED_PR_AUTHOR
+    const botPr = makePr({
+      user: { login: 'dependabot[bot]', type: 'Bot' },
+      body: validBody,
+    });
+    const botRes = evaluateAutoDeployReadiness({
+      pr: botPr,
+      evaluation: baseEval,
+      releaseContext: readyReleaseContext,
+    });
+    expect(botRes.eligible).toBe(false);
+    expect(botRes.reasons).toEqual(['Bot 作成 PR のため自動配信対象外']);
+  });
+
+  it('requires payload.targetSha unconditionally on SUCCESS deployments and fails closed with INVALID_SUCCESS_DEPLOYMENT_SHA when omitted', () => {
+    const validDep = {
+      id: 301,
+      sha: DEPLOYED_A,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      latestState: 'SUCCESS',
+      latestDescription: 'v1 at=2026-12-19T01:00:00Z ver=v1 dep=d1',
+      payload: {
+        schema: DEPLOY_RECORD_SCHEMA,
+        deployMode: 'forward',
+        targetSha: DEPLOYED_A,
+      },
+    };
+
+    for (const [label, badDep] of [
+      [
+        'omitted targetSha on forward SUCCESS deployment',
+        {
+          id: 302,
+          sha: DEPLOYED_B,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription: 'v1 at=2026-12-19T02:00:00Z ver=v2 dep=d2',
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'forward',
+          },
+        },
+      ],
+      [
+        'explicit undefined targetSha on forward SUCCESS deployment',
+        {
+          id: 303,
+          sha: DEPLOYED_B,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription: 'v1 at=2026-12-19T02:00:00Z ver=v2 dep=d2',
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'forward',
+            targetSha: undefined,
+          },
+        },
+      ],
+      [
+        'omitted targetSha on baseline SUCCESS deployment',
+        {
+          id: 304,
+          sha: DEPLOYED_B,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'baseline',
+            cfDeployedAt: '2026-12-19T02:00:00Z',
+          },
+        },
+      ],
+      [
+        'empty targetSha on SUCCESS deployment',
+        {
+          id: 305,
+          sha: DEPLOYED_B,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'SUCCESS',
+          latestDescription: 'v1 at=2026-12-19T02:00:00Z ver=v2 dep=d2',
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'forward',
+            targetSha: '   ',
+          },
+        },
+      ],
+    ] as const) {
+      const statusRes = selectLatestProductionDeploymentWithStatus([
+        validDep,
+        badDep,
+      ]);
+      expect(statusRes.ok, label).toBe(false);
+      expect(statusRes.latest, label).toBeNull();
+      expect(statusRes.error, label).toContain(
+        'INVALID_SUCCESS_DEPLOYMENT_SHA',
+      );
+      expect(selectLatestProductionDeployment([badDep]), label).toBeNull();
+    }
+
+    // Cross-module parity with deploy-gate deriveLiveDeploymentState on omitted targetSha
+    const gateRes = deriveLiveDeploymentState([
+      {
+        databaseId: 302,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        sha: DEPLOYED_B,
+        payload: {
+          schema: DEPLOY_RECORD_SCHEMA,
+          deployMode: 'forward',
+        },
+        latestState: 'SUCCESS',
+        latestDescription: 'v1 at=2026-12-19T02:00:00Z ver=v2 dep=d2',
+      },
+    ]);
+    expect(gateRes.ok).toBe(false);
+    expect(gateRes.reason).toBe('INVALID_SUCCESS_DEPLOYMENT_SHA');
+
+    // Non-SUCCESS deployment without targetSha does not block valid SUCCESS selection
+    const withInProgress = selectLatestProductionDeploymentWithStatus([
+      validDep,
+      {
+        id: 306,
+        sha: DEPLOYED_B,
+        environment: DEPLOY_RECORD_ENVIRONMENT,
+        latestState: 'IN_PROGRESS',
+        payload: {
+          schema: DEPLOY_RECORD_SCHEMA,
+          deployMode: 'forward',
+        },
+      },
+    ]);
+    expect(withInProgress.ok).toBe(true);
+    expect(withInProgress.latest?.sha).toBe(DEPLOYED_A);
+  });
+
+  it('hardens deleteComment HTTP 404 detection against wrapped non-404 errors mentioning 404', () => {
+    // Wrapped non-404 errors mentioning 404 MUST throw
+    for (const [label, errorObj] of [
+      [
+        'JSON stdout status 500 with 404 Not Found message',
+        Object.assign(new Error('Command failed'), {
+          stdout: '{"message":"ref 404 Not Found","status":"500"}',
+          stderr: 'gh: ref 404 Not Found (HTTP 500)',
+        }),
+      ],
+      [
+        'JSON stdout status 403 string with HTTP 404 message',
+        Object.assign(new Error('Command failed'), {
+          stdout: '{"message":"Upstream HTTP 404","status":"403"}',
+          stderr: '',
+        }),
+      ],
+      [
+        'JSON stdout numeric status 403 with 404 Not Found message',
+        Object.assign(new Error('Command failed'), {
+          stdout: '{"message":"ref 404 Not Found","status":403}',
+        }),
+      ],
+      [
+        'Buffer JSON stdout status 500 with 404 Not Found message',
+        Object.assign(new Error('Command failed'), {
+          stdout: Buffer.from('{"message":"ref 404 Not Found","status":"500"}'),
+        }),
+      ],
+      [
+        'stderr wrapped HTTP 404 with trailing HTTP 403',
+        Object.assign(new Error('Command failed'), {
+          stderr: 'gh: Upstream HTTP 404 wrapped (HTTP 403)\n',
+        }),
+      ],
+      [
+        'Buffer stderr wrapped 404 Not Found with trailing HTTP 502',
+        Object.assign(new Error('Command failed'), {
+          stderr: Buffer.from('gh: Upstream 404 Not Found (HTTP 502)\n'),
+        }),
+      ],
+      [
+        'non-JSON stdout mentioning 404 with trailing HTTP 500 in stderr',
+        Object.assign(new Error('Command failed'), {
+          stdout: 'upstream returned 404 Not Found',
+          stderr: 'gh: Bad Gateway (HTTP 500)',
+        }),
+      ],
+      [
+        'message-only wrapped HTTP 404 with trailing HTTP 403',
+        new Error('gh: Upstream HTTP 404 wrapped (HTTP 403)'),
+      ],
+      [
+        'plain HTTP 403 error',
+        Object.assign(new Error('Command failed'), {
+          stdout: '{"message":"Forbidden","status":"403"}',
+          stderr: 'gh: Forbidden (HTTP 403)',
+        }),
+      ],
+      [
+        'plain HTTP 500 error',
+        Object.assign(new Error('Command failed'), {
+          stderr: 'gh: Internal Server Error (HTTP 500)',
+        }),
+      ],
+      [
+        'multiline stderr HTTP 502 with stdout mentioning 404 Not Found',
+        Object.assign(new Error('Command failed'), {
+          stdout: '{"message":"upstream returned 404 Not Found"}',
+          stderr: 'gh: Bad Gateway (HTTP 502)\nRequest ID: ABC123\n',
+        }),
+      ],
+      [
+        'empty stdout with stderr JSON status 500 mentioning 404 Not Found',
+        Object.assign(new Error('Command failed'), {
+          stdout: '',
+          stderr: '{"message":"404 Not Found","status":500}',
+        }),
+      ],
+    ] as const) {
+      expect(
+        () =>
+          deleteComment(456, (() => {
+            throw errorObj;
+          }) as never),
+        label,
+      ).toThrow();
+    }
+
+    // Genuine 404 errors MUST return false
+    for (const [label, errorObj] of [
+      [
+        'JSON stdout string status 404',
+        Object.assign(new Error('Command failed'), {
+          stdout: '{"message":"Not Found","status":"404"}',
+          stderr: 'gh: Not Found (HTTP 404)',
+        }),
+      ],
+      [
+        'JSON stdout numeric status 404',
+        Object.assign(new Error('Command failed'), {
+          stdout: '{"message":"Not Found","status":404}',
+        }),
+      ],
+      [
+        'stderr trailing HTTP 404 without stdout',
+        Object.assign(new Error('Command failed'), {
+          stderr: 'gh: Not Found (HTTP 404)\n',
+        }),
+      ],
+      [
+        'multiline stderr HTTP 404 with trailing Request ID line',
+        Object.assign(new Error('Command failed'), {
+          stderr: 'gh: Not Found (HTTP 404)\nRequest ID: ABC123\n',
+        }),
+      ],
+      [
+        'empty stdout with stderr JSON status 404',
+        Object.assign(new Error('Command failed'), {
+          stdout: '',
+          stderr: '{"message":"Not Found","status":404}',
+        }),
+      ],
+      [
+        'fallback 404 Not Found when no explicit status is present',
+        new Error('404 Not Found'),
+      ],
+    ] as const) {
+      expect(
+        deleteComment(456, (() => {
+          throw errorObj;
+        }) as never),
+        label,
+      ).toBe(false);
+    }
+  });
+
+  it('fetches repository.nameWithOwner in Hold Issue GraphQL query and fails closed on repository rename or mismatch', () => {
+    const capturedQueries: string[] = [];
+    const makeHoldIssueResponse = (
+      nameWithOwner: string | null | undefined,
+    ) => ({
+      data: {
+        repository: {
+          ...(nameWithOwner !== undefined ? { nameWithOwner } : {}),
+          issue: {
+            number: 80,
+            state: 'CLOSED',
+            stateReason: 'COMPLETED',
+            author: { login: 'rymetry' },
+            timelineItems: {
+              nodes: [
+                {
+                  id: HOLD_EVENT_1,
+                  createdAt: '2026-12-19T01:00:00Z',
+                  actor: { login: 'rymetry' },
+                  closer: null,
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    // Matching repository.nameWithOwner succeeds and requests nameWithOwner in GraphQL query
+    const matchingIssue = fetchHoldIssueGraphql(
+      'rymetry',
+      'e2e-zero-to-hero',
+      80,
+      (args) => {
+        const queryArg = args.find((arg) => arg.startsWith('query='));
+        if (queryArg) capturedQueries.push(queryArg);
+        return makeHoldIssueResponse('rymetry/e2e-zero-to-hero');
+      },
+    );
+    expect(capturedQueries).toHaveLength(1);
+    expect(capturedQueries[0]).toMatch(
+      /repository\(owner:\s*\$owner,\s*name:\s*\$name\)\s*\{[\s\S]*\bnameWithOwner\b[\s\S]*issue\(number:\s*\$number\)/,
+    );
+    expect(matchingIssue?.repo).toBe('rymetry/e2e-zero-to-hero');
+    expect(
+      evaluateHoldIssueState(matchingIssue, ['rymetry'], {
+        expectedRepo: 'rymetry/e2e-zero-to-hero',
+        expectedIssueNumber: 80,
+      }),
+    ).toEqual({
+      holdState: '公開可能',
+      holdEventId: HOLD_EVENT_1,
+      holdIssueNumber: 80,
+      holdFetchError: null,
+    });
+
+    // Repository rename/redirect mismatch MUST fail closed identically to deploy-production.mjs
+    const renamedIssue = fetchHoldIssueGraphql(
+      'rymetry',
+      'e2e-zero-to-hero',
+      80,
+      () => makeHoldIssueResponse('renamed-org/e2e-zero-to-hero'),
+    );
+    expect(renamedIssue?.repo).toBe('renamed-org/e2e-zero-to-hero');
+    const renamedEval = evaluateHoldIssueState(renamedIssue, ['rymetry'], {
+      expectedRepo: 'rymetry/e2e-zero-to-hero',
+      expectedIssueNumber: 80,
+    });
+    expect(renamedEval.holdState).toBe('公開保留中');
+    expect(renamedEval.holdEventId).toBeNull();
+    expect(renamedEval.holdFetchError).toBeTruthy();
+
+    // Missing or null repository.nameWithOwner MUST also fail closed (never fall back to expectedRepo)
+    for (const [label, missingName] of [
+      ['null nameWithOwner', null],
+      ['omitted nameWithOwner', undefined],
+    ] as const) {
+      const missingRepoIssue = fetchHoldIssueGraphql(
+        'rymetry',
+        'e2e-zero-to-hero',
+        80,
+        () => makeHoldIssueResponse(missingName),
+      );
+      const missingEval = evaluateHoldIssueState(
+        missingRepoIssue,
+        ['rymetry'],
+        {
+          expectedRepo: 'rymetry/e2e-zero-to-hero',
+          expectedIssueNumber: 80,
+        },
+      );
+      expect(missingEval.holdState, label).toBe('公開保留中');
+      expect(missingEval.holdEventId, label).toBeNull();
+      expect(missingEval.holdFetchError, label).toBeTruthy();
+    }
+
+    // Null issue returns null; GraphQL errors throw
+    expect(
+      fetchHoldIssueGraphql('rymetry', 'e2e-zero-to-hero', 80, () => ({
+        data: {
+          repository: {
+            nameWithOwner: 'rymetry/e2e-zero-to-hero',
+            issue: null,
+          },
+        },
+      })),
+    ).toBeNull();
+    expect(() =>
+      fetchHoldIssueGraphql('rymetry', 'e2e-zero-to-hero', 80, () => ({
+        errors: [{ message: 'GraphQL hold fetch failed' }],
+      })),
+    ).toThrow('GraphQL hold fetch failed');
   });
 });
