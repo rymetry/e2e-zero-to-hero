@@ -20,6 +20,7 @@ import {
 import {
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
+  deriveLiveDeploymentState,
   formatSuccessStatusDescription,
   PHASE_CF_DISPATCH_STARTED,
   PHASE_PRE_FENCE,
@@ -5275,14 +5276,19 @@ describe('Initial production baseline', () => {
     deployments = [latest],
     publicSha = SHA_LIVE,
     failStatus = false,
+    createdId = 999,
+    runStatus = 'completed',
+    restStatuses = undefined as unknown,
     fetchImpl = (async () =>
       makeJsonResponse({ sha: publicSha })) as typeof fetch,
   } = {}) {
     const sent: Array<{ path: string; payload: unknown }> = [];
     const outputs: Record<string, string> = {};
+    const summary: string[] = [];
     const cli = createDeployProductionCli({
       env: {
         GH_REPO: REPO,
+        GITHUB_RUN_ID: '700',
         TARGET_SHA: SHA_LIVE,
         CF_DEPLOYED_AT: deployedAt,
         CF_VERSION_ID: CF_VER_LIVE,
@@ -5292,13 +5298,35 @@ describe('Initial production baseline', () => {
         SITE_URL: 'https://example.test',
         ...input,
       },
-      ghJson: () => makeDeploymentsGraphqlResponse(records),
+      ghJson: (args) => {
+        const url = args[1];
+        if (url === 'graphql') return makeDeploymentsGraphqlResponse(records);
+        if (url === `repos/${REPO}/actions/runs/700`) {
+          return { id: 700, status: runStatus };
+        }
+        const deployment = records.find((record) =>
+          url.startsWith(
+            `repos/${REPO}/deployments/${record.databaseId}/statuses?`,
+          ),
+        );
+        if (!deployment) throw new Error(`Unexpected request: ${url}`);
+        if (restStatuses !== undefined) return restStatuses;
+        const status = deployment.latestStatus;
+        return status
+          ? [
+              {
+                state: status.state.toLowerCase(),
+                description: status.description,
+              },
+            ]
+          : [];
+      },
       ghSend: (_m, path, payload) => {
         sent.push({ path, payload });
         if (path.endsWith('/statuses') && failStatus) {
           throw new Error('temporary status API failure');
         }
-        return { id: 999, sha: SHA_LIVE };
+        return { id: createdId, sha: SHA_LIVE };
       },
       fetchImpl,
       fetchCloudflareState: async () => ({
@@ -5306,10 +5334,10 @@ describe('Initial production baseline', () => {
         cfVersions: [{ id: CF_VER_LIVE, tag: null }],
       }),
       writeOutputs: (out) => Object.assign(outputs, out),
-      appendSummary: () => {},
+      appendSummary: (lines) => summary.push(...lines),
       now: () => '2026-12-19T05:00:00Z',
     });
-    return { cli, sent, outputs };
+    return { cli, sent, outputs, summary };
   }
   it('records only verified latest deployment and SHA as initial baseline', async () => {
     const { cli, sent, outputs } = seed({
@@ -5325,6 +5353,7 @@ describe('Initial production baseline', () => {
       ref: SHA_LIVE,
       payload: {
         deployMode: 'baseline',
+        sourceRunId: 700,
         notifyPostDeploy: false,
         cfDeployedAt: deployedAt,
       },
@@ -5338,14 +5367,14 @@ describe('Initial production baseline', () => {
       },
     });
   });
-  async function interruptedBaseline(input: Record<string, string> = {}) {
-    const { cli, sent } = seed({ failStatus: true, input });
+  async function interruptedBaseline(options: Parameters<typeof seed>[0] = {}) {
+    const { cli, sent } = seed({ ...options, failStatus: true });
     await expect(cli.cmdSeedBaseline()).rejects.toThrow(
       'temporary status API failure',
     );
     const record = {
       ...makeGraphqlDeploymentNode({
-        databaseId: 999,
+        databaseId: options.createdId ?? 999,
         sha: SHA_LIVE,
         latestState: null,
       }),
@@ -5357,6 +5386,188 @@ describe('Initial production baseline', () => {
     return { record, expectedStatus: sent[1] };
   }
 
+  const reconcileInput = {
+    TARGET_DEPLOYMENT_ID: '999',
+    DEPLOY_REASON: '実行元終了後に登録未成立を確認。稼働版が変わったため再登録',
+    GITHUB_RUN_ID: '701',
+  };
+  const changed = {
+    deployments: [
+      { ...latest, id: CF_DEP_NEW, createdOn: '2024-03-01T12:00:00Z' },
+    ],
+    publicSha: SHA_NEW,
+  };
+  it('retries after two manual failures, completes the third claim once and derives only the success', async () => {
+    const records: ReturnType<typeof makeGraphqlDeploymentNode>[] = [];
+    for (const id of [999, 1000]) {
+      const { record } = await interruptedBaseline({ records, createdId: id });
+      const clear = seed({
+        ...changed,
+        records: [record, ...records],
+        input: { ...reconcileInput, TARGET_DEPLOYMENT_ID: String(id) },
+      });
+      await clear.cli.cmdReconcile();
+      expect(clear.outputs).toEqual({ outcome: 'cleared' });
+      const description = 'v1 reconciled=baseline-not-registered run=701';
+      expect(clear.sent).toEqual([
+        {
+          path: `repos/${REPO}/deployments/${id}/statuses`,
+          payload: { state: 'failure', auto_inactive: false, description },
+        },
+      ]);
+      const text = clear.summary.join('\n');
+      for (const evidence of [
+        `#${id}`,
+        '700',
+        'completed',
+        CF_DEP_NEW,
+        SHA_NEW,
+        reconcileInput.DEPLOY_REASON,
+      ]) {
+        expect(text).toContain(evidence);
+      }
+      records.push({
+        ...record,
+        latestStatus: {
+          state: 'FAILURE',
+          description,
+          createdAt: record.createdAt,
+        },
+      });
+    }
+    const { record, expectedStatus } = await interruptedBaseline({
+      records,
+      createdId: 1001,
+    });
+    records.push(record);
+    const retry = seed({ records });
+    await retry.cli.cmdSeedBaseline();
+    expect(retry.sent).toEqual([expectedStatus]);
+    const pending = deriveLiveDeploymentState(
+      retry.cli.fetchReleaseDeployments(REPO),
+    );
+    expect(pending.lastDeployed).toBeNull();
+    expect(pending.unresolved.map((d) => d.databaseId)).toEqual([1001]);
+    record.latestStatus = {
+      state: 'SUCCESS',
+      description: (expectedStatus.payload as { description: string })
+        .description,
+      createdAt: record.createdAt,
+    };
+    const after = deriveLiveDeploymentState(
+      retry.cli.fetchReleaseDeployments(REPO),
+    );
+    expect(after.succeeded?.map((d) => d.databaseId)).toEqual([1001]);
+    expect(after.lastDeployed).toMatchObject({
+      databaseId: 1001,
+      sha: SHA_LIVE,
+    });
+    const duplicate = seed({ records });
+    await expect(duplicate.cli.cmdSeedBaseline()).rejects.toThrow(
+      /BASELINE_ALREADY_REGISTERED/,
+    );
+    expect(duplicate.sent).toEqual([]);
+  });
+
+  it.each([
+    { input: {} },
+    { input: { ...reconcileInput, TARGET_DEPLOYMENT_ID: '998' } },
+    { input: { ...reconcileInput, DEPLOY_REASON: ' ' } },
+    { runStatus: 'in_progress' },
+    { runStatus: 'unknown' },
+    { restStatuses: [{ state: 'success' }] },
+    { restStatuses: { unavailable: true } },
+    { deployments: [] },
+    { fetchImpl: async () => makeJsonResponse({}, 503) },
+  ])(
+    'keeps the baseline unresolved if manual recovery is unproven %j',
+    async (invalid) => {
+      const { record } = await interruptedBaseline();
+      const attempt = seed({
+        ...changed,
+        records: [record],
+        input: reconcileInput,
+        ...invalid,
+      });
+      await expect(attempt.cli.cmdReconcile()).rejects.toThrow(/BASELINE_/);
+      expect(attempt.sent).toEqual([]);
+    },
+  );
+
+  it('never applies automatic pre-dispatch failure recovery to an interrupted seed', async () => {
+    const { record } = await interruptedBaseline();
+    record.payload = JSON.stringify({
+      ...JSON.parse(record.payload),
+      sourceRunId: 700,
+    });
+    const attempt = seed({
+      records: [record],
+      input: { GITHUB_RUN_ID: '701' },
+    });
+    await expect(attempt.cli.cmdReconcile()).rejects.toThrow(/BASELINE_/);
+    expect(attempt.sent).toEqual([]);
+  });
+
+  it('does not overwrite a status that has yet to reach GraphQL', async () => {
+    const { record } = await interruptedBaseline();
+    const retry = seed({
+      records: [record],
+      restStatuses: [{ state: 'success' }],
+    });
+    await expect(retry.cli.cmdSeedBaseline()).rejects.toThrow(
+      /BASELINE_ALREADY_REGISTERED/,
+    );
+    expect(retry.sent).toEqual([]);
+  });
+
+  it.each([
+    { schema: 'unknown' },
+    { sourceRunId: null },
+    { targetSha: SHA_NEW },
+    { cfDeployedAt: 'bad' },
+    { cfVersionId: '' },
+    { notifyPostDeploy: true },
+    { deployMode: 'forward' },
+    { deployRequestId: 'other' },
+    { baselineShaVerification: 'unknown' },
+  ])(
+    'rejects an invalid prior failure even with a recovery marker %j',
+    async (invalid) => {
+      const { record } = await interruptedBaseline();
+      record.payload = JSON.stringify({
+        ...JSON.parse(record.payload),
+        ...invalid,
+      });
+      record.latestStatus = {
+        state: 'FAILURE',
+        description: 'v1 reconciled=baseline-not-registered run=701',
+        createdAt: record.createdAt,
+      };
+      const retry = seed({ records: [record] });
+      await expect(retry.cli.cmdSeedBaseline()).rejects.toThrow(
+        /BASELINE_ALREADY_REGISTERED/,
+      );
+      expect(retry.sent).toEqual([]);
+    },
+  );
+
+  it('refuses to resolve multiple interrupted baselines or a mixed release history', async () => {
+    const { record } = await interruptedBaseline();
+    for (const other of [
+      { ...record, databaseId: 1000 },
+      makeGraphqlDeploymentNode({ databaseId: 1000, sha: SHA_OTHER }),
+    ]) {
+      const attempt = seed({
+        ...changed,
+        records: [record, other],
+        input: reconcileInput,
+      });
+      await expect(attempt.cli.cmdReconcile()).rejects.toThrow(
+        /BASELINE_ALREADY_REGISTERED/,
+      );
+      expect(attempt.sent).toEqual([]);
+    }
+  });
   it('completes an interrupted baseline registration without creating another deployment', async () => {
     const { record, expectedStatus } = await interruptedBaseline();
     const retry = seed({ records: [record] });
@@ -5505,12 +5716,41 @@ describe('Initial production baseline', () => {
         payload: {
           baselineShaVerification: 'legacy-build-record',
           legacyBaselineBuildId: 'workers-build-123',
+          legacyBuildInfoEvidence: status === 404 ? 'http-404' : 'root-html',
           reason: legacyInput.DEPLOY_REASON,
           sourceRunId: 801,
         },
       });
     },
   );
+  it('requires the original build ID and reason when completing a legacy claim', async () => {
+    const fetchImpl = async () => new Response('', { status: 404 });
+    const { record, expectedStatus } = await interruptedBaseline({
+      input: legacyInput,
+      fetchImpl,
+    });
+    for (const different of [
+      { LEGACY_BASELINE_BUILD_ID: 'other' },
+      { DEPLOY_REASON: '根拠の変更' },
+    ]) {
+      const retry = seed({
+        input: { ...legacyInput, ...different },
+        records: [record],
+        fetchImpl,
+      });
+      await expect(retry.cli.cmdSeedBaseline()).rejects.toThrow(
+        /BASELINE_ALREADY_REGISTERED/,
+      );
+      expect(retry.sent).toEqual([]);
+    }
+    const same = seed({
+      input: { ...legacyInput, GITHUB_RUN_ID: '802' },
+      records: [record],
+      fetchImpl,
+    });
+    await same.cli.cmdSeedBaseline();
+    expect(same.sent).toEqual([expectedStatus]);
+  });
   it.each([
     { fetchImpl: async () => new Response('', { status: 404 }), input: {} },
     {
@@ -6952,6 +7192,81 @@ describe('Manual early deployment freshness', () => {
 });
 
 describe('Periodic reconciliation alerts', () => {
+  it.each(['automatic', 'manual', 'unresolved', 'completed'])(
+    'rechecks a mismatch during a deployment without suggesting rollback (%s)',
+    async (phase) => {
+      const summary: string[] = [];
+      const writes: unknown[] = [];
+      let reads = 0;
+      const cli = createDeployProductionCli({
+        env: { GH_REPO: REPO, SITE_URL: 'https://example.test' },
+        ghJson: (args) => {
+          const url = args[1];
+          if (url === 'graphql') {
+            reads++;
+            const current = makeGraphqlDeploymentNode({
+              databaseId: 100,
+              sha: SHA_LIVE,
+            });
+            if (phase === 'completed' && reads > 1)
+              return makeDeploymentsGraphqlResponse([
+                makeGraphqlDeploymentNode({ databaseId: 101, sha: SHA_NEW }),
+              ]);
+            if (phase === 'unresolved')
+              return makeDeploymentsGraphqlResponse([
+                makeGraphqlDeploymentNode({
+                  databaseId: 101,
+                  sha: SHA_NEW,
+                  latestState: 'IN_PROGRESS',
+                }),
+                current,
+              ]);
+            return makeDeploymentsGraphqlResponse([current]);
+          }
+          if (url.includes('/actions/runs?'))
+            return {
+              workflow_runs: [
+                {
+                  id: 801,
+                  path:
+                    phase === 'manual'
+                      ? '.github/workflows/deploy-production-manual.yml'
+                      : '.github/workflows/deploy-production.yml',
+                },
+              ],
+            };
+          if (url.includes('/actions/runs/801/jobs?'))
+            return {
+              jobs: [
+                {
+                  id: 802,
+                  name: 'deploy',
+                  status:
+                    phase === 'automatic' || phase === 'manual'
+                      ? 'in_progress'
+                      : 'completed',
+                },
+              ],
+            };
+          throw new Error(`Unexpected request: ${url}`);
+        },
+        ghSend: (...args) => {
+          writes.push(args);
+          return {};
+        },
+        fetchImpl: async () => makeJsonResponse({ sha: SHA_NEW }),
+        appendSummary: (lines) => summary.push(...lines),
+        log: () => {},
+      });
+      await cli.cmdReadonlyReconcile();
+      const text = summary.join('\n');
+      expect(text).not.toMatch(/rollback|保留管理 Issue を再オープン/);
+      if (phase === 'completed')
+        expect(text).toContain(`GitHub 記録の最新稼働 SHA: \`${SHA_NEW}\``);
+      else expect(text).toContain('再照合');
+      expect(writes).toEqual([]);
+    },
+  );
   it.each([SHA_LIVE, SHA_OTHER])(
     'fails the job on a live SHA mismatch (%s)',
     async (publicSha) => {
@@ -6964,12 +7279,14 @@ describe('Periodic reconciliation alerts', () => {
           RELEASE_OWNERS: 'rymetry',
           SITE_URL: 'https://example.test',
         },
-        ghJson: (args) =>
-          args.join(' ').includes('issue(number:')
+        ghJson: (args) => {
+          if (args[1].includes('/actions/runs?')) return { workflow_runs: [] };
+          return args.join(' ').includes('issue(number:')
             ? makeHoldIssueResponse('OPEN')
             : makeDeploymentsGraphqlResponse([
                 makeGraphqlDeploymentNode({ databaseId: 100, sha: SHA_LIVE }),
-              ]),
+              ]);
+        },
         ghSend: (...args) => {
           writes.push(args);
           return {};
