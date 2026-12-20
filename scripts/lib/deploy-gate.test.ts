@@ -1914,6 +1914,227 @@ describe('evaluateNormalPrRelease & selectHighestEligibleCommit', () => {
     };
   }
 
+  describe('structured release decisions', () => {
+    const evidence = 'pnpm test 合格';
+    const body = makePrBody({ evidence });
+
+    function evaluate(
+      body: string,
+      commentBody = proofBody(evidence),
+      prNumber = 80,
+    ) {
+      const comment = {
+        exists: true,
+        author: 'rymetry',
+        editor: null,
+        createdAt: '2026-12-19T02:07:00Z',
+        lastEditedAt: null,
+        edits: [],
+        editsTotalCount: 0,
+        issue_url: `https://api.github.com/repos/${REPO}/issues/${prNumber}`,
+        body: commentBody,
+      };
+      return evaluateNormalPrRelease({
+        repoFullName: REPO,
+        pr: makeValidPr({ body }),
+        evidenceContext: {
+          commentsById: new Map([[501, comment]]),
+          runsById: new Map(),
+        },
+        holdState: makeReleasedHold(),
+        liveState: makeLiveState(),
+        isAncestorFn: isAncestorInChain,
+        owners: OWNERS,
+      });
+    }
+
+    it.each([
+      '修正前に失敗し修正後に成功',
+      'CI は赤のまま',
+      '観点 18 は配信後、X-04 変異テスト未検証',
+      '確認中の証跡は失効。再検証で 1 failed, 2 passed',
+      'ログでは不合格と表示されることを確認',
+    ])(
+      'keeps the decision independent of prose in each memo field and comment: %s',
+      (text) => {
+        for (const memo of [
+          { impact: text },
+          { evidence: text },
+          { unverified: text },
+        ]) {
+          expect(evaluate(makePrBody({ evidence, ...memo }))).toMatchObject({
+            ok: true,
+            reason: 'ELIGIBLE',
+          });
+        }
+        const detail = [text, `| X-04 | ${text} |`, '~~~', text, '~~~'].join(
+          '\n',
+        );
+        expect(
+          evaluate(
+            makePrBody({ evidence: '#issuecomment-501' }),
+            proofBody(detail),
+          ),
+        ).toMatchObject({
+          ok: true,
+          reason: 'ELIGIBLE',
+        });
+      },
+    );
+
+    it('requires each memo row exactly once, including empty or disguised duplicates', () => {
+      const fields = body
+        .split('\n')
+        .filter((line) => line.startsWith('| '))
+        .slice(2);
+      const missingReasons = new Map([
+        ['前回配信 SHA', 'RECORDED_LAST_DEPLOYED_SHA_INVALID'],
+        ['base SHA', 'RECORDED_BASE_SHA_MISMATCH'],
+        ['head SHA', 'RECORDED_HEAD_SHA_MISMATCH'],
+        ['保留解除基準', 'HOLD_EVENT_ID_MISMATCH'],
+        ['影響範囲と選定理由', 'IMPACT_SUMMARY_MISSING'],
+        ['公開前必須結果', 'REQUIRED_RESULT_NOT_PASSED'],
+        ['確認結果・証跡リンク', 'EVIDENCE_MISSING'],
+        ['未検証の必須項目と理由', 'UNVERIFIED_FIELD_MISSING'],
+        ['公開前判定', 'PR_DECISION_NOT_RELEASABLE'],
+      ]);
+      expect(fields).toHaveLength(missingReasons.size);
+      for (const row of fields) {
+        const key = row.split('|')[1].trim();
+        expect(evaluate(body.replace(row, '')), row).toEqual({
+          ok: false,
+          reason: missingReasons.get(key),
+          intentionalSkip: false,
+        });
+        for (const duplicate of [
+          row,
+          `| ${key} |`,
+          row.replace(/^\| (.*?) \|/, '| **$1** |'),
+        ]) {
+          expect(
+            evaluate(body.replace(row, `${row}\n${duplicate}`)),
+            duplicate,
+          ).toEqual({
+            ok: false,
+            reason: 'DUPLICATE_MEMO_ROW',
+            intentionalSkip: false,
+          });
+        }
+      }
+    });
+
+    it.each(['不合格', '未検証', '合格予定', '合格 | 不合格', '合格（仮）'])(
+      'rejects a nonpassing aggregate even with successful evidence: %s',
+      (result) => {
+        expect(
+          evaluate(
+            body.replace(
+              '| 公開前必須結果 | 合格 |',
+              `| 公開前必須結果 | ${result} |`,
+            ),
+          ),
+        ).toEqual({
+          ok: false,
+          reason: 'REQUIRED_RESULT_NOT_PASSED',
+          intentionalSkip: false,
+        });
+      },
+    );
+
+    it.each([
+      ['公開可能（仮）', 'PR_DECISION_NOT_RELEASABLE', false],
+      ['公開保留', 'PR_DECISION_HOLD', true],
+      ['公開保留（確認中）', 'PR_DECISION_HOLD', true],
+    ] as const)(
+      'rejects a decision other than an explicit release: %s',
+      (decision, reason, intentionalSkip) => {
+        expect(evaluate(makePrBody({ evidence, decision }))).toEqual({
+          ok: false,
+          reason,
+          intentionalSkip,
+        });
+      },
+    );
+
+    it('requires a unique matching head and passing aggregate in the referenced PR comment', () => {
+      const memo = makePrBody({ evidence: '#issuecomment-501' });
+      const proof = proofBody(evidence);
+      const passing = { ok: true, reason: 'ELIGIBLE' };
+      const rejected = {
+        ok: false,
+        reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+        intentionalSkip: false,
+      };
+      expect(evaluate(memo, proof)).toMatchObject(passing);
+      expect(evaluate(memo, proof, 81)).toEqual(rejected);
+      expect(evaluate(memo, proofBody(''))).toMatchObject(passing);
+      expect(
+        evaluate(memo, proofBody('| 公開前判定 | 公開可能 |')),
+      ).toMatchObject(passing);
+      expect(
+        evaluate(
+          memo,
+          proofBody(
+            '<!-- | 公開前判定 | 公開保留 | -->\n~~~\n| 公開前判定 | 公開保留 |\n~~~',
+          ),
+        ),
+      ).toMatchObject(passing);
+      for (const invalid of [
+        proof.replace(SHA_B_HEAD, SHA_C_HEAD),
+        proof.replace(/^.*\n/, ''),
+        proof.replace('| 公開前必須結果 | 合格 |', ''),
+        proof.replace('合格', '不合格'),
+        proof.replace('合格', '未検証'),
+        proof.replace('合格', '合格予定'),
+        proofBody(`| head SHA | ${SHA_B_HEAD} |`),
+        proofBody('| 公開前必須結果 | 合格 |'),
+        proofBody('| 公開前判定 | 公開可能 |\n| 公開前判定 | 公開可能 |'),
+        proofBody('| 公開前判定 | 公開保留 |'),
+        proofBody('| 公開前判定 | 公開保留（確認中） |'),
+        proofBody('| 公開前判定 | |'),
+        proofBody('| 公開前判定 | 公開可能（仮） |'),
+        proofBody('| 公開前判定 | 公開可能 | 公開保留 |'),
+        proofBody('| **公開前判定** | 公開保留 |'),
+        proofBody('公開前判定 | 公開保留 |'),
+        proofBody('| 公開前判定 | 公開保留'),
+      ]) {
+        expect(evaluate(memo, invalid), invalid).toEqual(rejected);
+      }
+    });
+
+    it.each([
+      ['https://example.org/report', 'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE'],
+      [
+        'https://github.com/other/project/actions/runs/1',
+        'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE',
+      ],
+      ['#issuecomment-abc', 'EVIDENCE_REFERENCE_INVALID'],
+      ['#issuecomment-0', 'EVIDENCE_REFERENCE_INVALID'],
+      ['#issuecomment-9007199254740992', 'EVIDENCE_REFERENCE_INVALID'],
+      [
+        `https://github.com/${REPO}/actions/runs/12abc`,
+        'EVIDENCE_REFERENCE_INVALID',
+      ],
+      [
+        `https://github.com/${REPO}/pull/80#issuecomment-12abc`,
+        'EVIDENCE_REFERENCE_INVALID',
+      ],
+    ])(
+      'checks every reference even after a valid summary and comment: %s',
+      (ref, reason) => {
+        expect(
+          evaluate(
+            makePrBody({ evidence: `${evidence} #issuecomment-501 ${ref}` }),
+          ),
+        ).toEqual({
+          ok: false,
+          reason,
+          intentionalSkip: false,
+        });
+      },
+    );
+  });
+
   it('適格な通常 PR（観点 18 公開時必須待ち含む）を許可し、古い base・tree 不一致・参照証跡消失を拒否する', () => {
     const hold = makeReleasedHold();
     const live = makeLiveState(SHA_A);
