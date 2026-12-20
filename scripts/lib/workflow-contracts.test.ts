@@ -147,6 +147,18 @@ describe('workflow contracts', () => {
       expect(wf.permissions).toEqual({});
       expect(wf.concurrency).toBeUndefined();
       expect(deploy.name ?? 'deploy').toBe('deploy');
+      expect(deploy.if?.trim()).toMatch(
+        /^github\.ref == 'refs\/heads\/main' &&/,
+      );
+      if (deployStepId === 'execute') {
+        expect(
+          deploy.steps?.find((step) => step.id === deployStepId)?.env
+            ?.BASE_DEPLOYMENT_ID,
+        ).toBe(ghaExpr('needs.verify-and-build.outputs.base_deployment_id'));
+        expect(wf.jobs['verify-and-build'].outputs?.base_deployment_id).toBe(
+          ghaExpr('steps.gate.outputs.base_deployment_id'),
+        );
+      }
       expect(deploy.concurrency).toEqual({
         group: 'production-deploy',
         queue: 'max',
@@ -174,6 +186,7 @@ describe('workflow contracts', () => {
       });
       if (deployStepId === 'deploy') {
         expect(wf.jobs['readonly-reconcile'].permissions).toEqual({
+          actions: 'read',
           contents: 'read',
           issues: 'read',
           deployments: 'read',

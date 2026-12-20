@@ -5291,7 +5291,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       status: 'completed',
       conclusion: 'success',
       head_sha: HEAD_1,
-      pull_requests: [{ number: 78 }],
+      path: '.github/workflows/ci.yml',
+      event: 'pull_request',
+      repository: { full_name: repoFullName },
+      pull_requests: [],
     };
     const check = (changes: { headSha?: string; prNumber?: number } = {}) =>
       verifyPrEvidenceReferences({
@@ -5313,7 +5316,11 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         status: 'invalid',
         reasons: [
           '参照コメントの PR・head SHA・公開前必須結果が一致しません',
-          '参照 Actions run #9 が成功完了していません (completed/success)',
+          ...(changes.headSha
+            ? [
+                '参照 Actions run #9 の対象が一致しません (EVIDENCE_RUN_TARGET_MISMATCH)',
+              ]
+            : []),
         ],
       });
     }
@@ -6416,7 +6423,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
             status: 'completed',
             conclusion: 'success',
             head_sha: HEAD_1,
-            pull_requests: [{ number: 78 }],
+            path: '.github/workflows/ci.yml',
+            event: 'pull_request',
+            repository: { full_name: repoFullName },
+            pull_requests: [],
           },
         ],
       ]),
@@ -7920,7 +7930,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
           status: 'completed',
           conclusion: 'success',
           head_sha: HEAD_1,
-          pull_requests: [{ number: 78 }],
+          path: '.github/workflows/ci.yml',
+          event: 'pull_request',
+          repository: { full_name: repoFullName },
+          pull_requests: [],
         };
       },
     });
@@ -8905,7 +8918,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
           status: 'completed',
           conclusion: 'success',
           head_sha: HEAD_1,
-          pull_requests: [{ number: 78 }],
+          path: '.github/workflows/ci.yml',
+          event: 'pull_request',
+          repository: { full_name: repoFullName },
+          pull_requests: [],
         };
       },
     });

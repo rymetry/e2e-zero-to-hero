@@ -177,19 +177,32 @@ describe('release evidence contract', () => {
         success,
       ]);
     }
-    for (const [head_sha, number, success] of [
-      [sha, 81, true],
-      ['b'.repeat(40), 81, false],
-      [sha, 82, false],
-      [sha, null, false],
+    const ci = {
+      exists: true,
+      status: 'completed',
+      conclusion: 'success',
+      path: '.github/workflows/ci.yml',
+      event: 'pull_request',
+      repository: { full_name: repo },
+      head_sha: sha,
+      pull_requests: [],
+    };
+    for (const [change, reason] of [
+      [{}, 'OK'],
+      [{ event: 'workflow_dispatch' }, 'OK'],
+      [
+        { repository: { full_name: 'other/repo' } },
+        'EVIDENCE_RUN_TARGET_MISMATCH',
+      ],
+      [{ head_sha: 'b'.repeat(40) }, 'EVIDENCE_RUN_TARGET_MISMATCH'],
+      [{ path: '.github/workflows/other.yml' }, 'EVIDENCE_RUN_TARGET_MISMATCH'],
+      [{ event: 'push' }, 'EVIDENCE_RUN_TARGET_MISMATCH'],
+      [{ event: 'pull_request_target' }, 'EVIDENCE_RUN_TARGET_MISMATCH'],
+      [{ status: 'queued' }, 'EVIDENCE_RUN_NOT_SUCCESS'],
+      [{ conclusion: 'failure' }, 'EVIDENCE_RUN_NOT_SUCCESS'],
     ] as const) {
-      const run = {
-        exists: true,
-        status: 'completed',
-        conclusion: 'success',
-        head_sha,
-        pull_requests: number ? [{ number }] : [],
-      };
+      const run = { ...ci, ...change };
+      const success = reason === 'OK';
       const gate = verifyReferencedEvidence(runRefs, {
         ...contract,
         owners,
@@ -204,6 +217,7 @@ describe('release evidence contract', () => {
         releaseOwners: owners,
         ghFn: () => run,
       });
+      expect(gate.reason, JSON.stringify(change)).toBe(reason);
       expect([gate.ok, guide.status === 'verified']).toEqual([
         success,
         success,

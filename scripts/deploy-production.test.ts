@@ -6994,7 +6994,26 @@ describe('Periodic reconciliation alerts', () => {
 });
 
 describe('Forward release', () => {
-  it('selects a merged verified PR, deploys once and records the Cloudflare result', async () => {
+  it.each([
+    'success',
+    'ci-failed',
+    'wrong-run',
+    'deleted',
+    'lookup-error',
+    'changed-comment',
+    'no-hash',
+    'held-comment',
+  ])('rechecks evidence before calling Cloudflare (%s)', async (scenario) => {
+    let selected = false;
+    const summary: string[] = [];
+    const evidence = [
+      '| 項目 | 内容 |',
+      '| --- | --- |',
+      `| head SHA | ${SHA_OTHER} |`,
+      '| 公開前必須結果 | 合格 |',
+      '| 公開前判定 | 公開可能 |',
+      'pnpm test OK',
+    ].join('\n');
     const runId = 801;
     const pullNumber = 42;
     const requestId = 'fwd-801-1-333333333333';
@@ -7008,7 +7027,9 @@ describe('Forward release', () => {
       `| head SHA | ${SHA_OTHER} |`,
       '| 保留解除基準 | CE_HOLD_10 |',
       '| 影響範囲と選定理由 | 運用スクリプトのみ |',
-      '| 確認結果・証跡リンク | pnpm test 合格 |',
+      '| 確認結果・証跡リンク | https://github.com/' +
+        REPO +
+        '/actions/runs/666 と #issuecomment-111 |',
       '| 公開前必須結果 | 合格 |',
       '| 未検証の必須項目と理由 | なし |',
       '| 公開前判定 | 公開可能 |',
@@ -7024,6 +7045,44 @@ describe('Forward release', () => {
     const config = {
       ghJson: (args: string[]) => {
         const query = args.join(' ');
+        if (query.includes('/actions/runs/666')) {
+          if (selected && scenario === 'deleted') throw new Error('HTTP 404');
+          if (selected && scenario === 'lookup-error')
+            throw new Error('HTTP 502');
+          return {
+            repository: { full_name: REPO },
+            head_sha: SHA_OTHER,
+            path: '.github/workflows/ci.yml',
+            event:
+              selected && scenario === 'wrong-run' ? 'push' : 'pull_request',
+            pull_requests: [],
+            status: 'completed',
+            conclusion: 'success',
+          };
+        }
+        if (query.includes('/issues/comments/111'))
+          return {
+            node_id: 'C_111',
+            issue_url: `https://api.github.com/repos/${REPO}/issues/${pullNumber}`,
+          };
+        if (query.includes('node(id:'))
+          return {
+            data: {
+              node: {
+                body:
+                  selected && scenario === 'changed-comment'
+                    ? `${evidence}!`
+                    : selected && scenario === 'held-comment'
+                      ? evidence.replace('公開可能', '公開保留')
+                      : evidence,
+                createdAt: '2026-12-19T02:11:00Z',
+                lastEditedAt: null,
+                author: { login: 'rymetry' },
+                editor: null,
+                userContentEdits: { totalCount: 0, nodes: [] },
+              },
+            },
+          };
         if (query.includes('issue(number:'))
           return makeHoldIssueResponse('RELEASED');
         if (query.includes('deployments('))
@@ -7071,7 +7130,8 @@ describe('Forward release', () => {
                 app: { id: 15368 },
                 head_sha: SHA_OTHER,
                 status: 'completed',
-                conclusion: 'success',
+                conclusion:
+                  selected && scenario === 'ci-failed' ? 'failure' : 'success',
               },
             ],
           };
@@ -7098,7 +7158,7 @@ describe('Forward release', () => {
       },
       writeOutputs: (out: Record<string, string>) =>
         Object.assign(outputs, out),
-      appendSummary: () => {},
+      appendSummary: (lines: string[]) => summary.push(...lines),
       execWrangler: (args: string[]) => wranglerCalls.push(args),
       fetchCloudflareState: async () => ({
         cfDeployments: [
@@ -7134,7 +7194,8 @@ describe('Forward release', () => {
       hold_event_id: 'CE_HOLD_10',
       pre_release_decision: '公開可能',
     });
-    await createDeployProductionCli({
+    selected = true;
+    const deploy = createDeployProductionCli({
       ...config,
       env: {
         ...sharedEnv,
@@ -7145,7 +7206,8 @@ describe('Forward release', () => {
         DEPLOY_REQUEST_ID: outputs.deploy_request_id,
         BASE_DEPLOYED_SHA: outputs.base_deployed_sha,
         EXPECTED_HOLD_EVENT_ID: outputs.hold_event_id,
-        EXPECTED_PR_BODY_SHA256: outputs.pr_body_sha256,
+        EXPECTED_PR_BODY_SHA256:
+          scenario === 'no-hash' ? '' : outputs.pr_body_sha256,
         PR_NUMBER: outputs.pr_number,
         CANDIDATE_KIND: outputs.candidate_kind,
         PRE_RELEASE_DECISION: outputs.pre_release_decision,
@@ -7154,6 +7216,29 @@ describe('Forward release', () => {
         GATE_DIR: built.gateDir,
       },
     }).cmdDeploy();
+    if (scenario !== 'success') {
+      if (scenario === 'no-hash' || scenario === 'changed-comment')
+        await expect(deploy).rejects.toThrow(/本文/);
+      else {
+        await deploy;
+        expect(outputs.outcome).toBe('aborted');
+        expect(summary.join('\n')).toContain(
+          (
+            {
+              'ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
+              'wrong-run': 'EVIDENCE_RUN_TARGET_MISMATCH',
+              'lookup-error': 'EVIDENCE_RUN_UNAVAILABLE',
+              deleted: 'EVIDENCE_RUN_MISSING',
+              'held-comment': 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+            } as Record<string, string>
+          )[scenario],
+        );
+      }
+      expect(wranglerCalls).toEqual([]);
+      expect(sent).toEqual([]);
+      return;
+    }
+    await deploy;
     expect(wranglerCalls).toEqual([
       [
         'deploy',

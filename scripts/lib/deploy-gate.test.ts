@@ -1882,7 +1882,10 @@ describe('evaluateNormalPrRelease & selectHighestEligibleCommit', () => {
           status: 'completed',
           conclusion: 'success',
           head_sha: SHA_B_HEAD,
-          pull_requests: [{ number: 80 }],
+          path: '.github/workflows/ci.yml',
+          event: 'pull_request',
+          repository: { full_name: REPO },
+          pull_requests: [],
         },
       ],
     ]),
@@ -3900,7 +3903,10 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
               status: 'completed',
               conclusion: 'success',
               head_sha: SHA_B_HEAD,
-              pull_requests: [{ number: 80 }],
+              path: '.github/workflows/ci.yml',
+              event: 'pull_request',
+              repository: { full_name: REPO },
+              pull_requests: [],
             },
           ],
         ]),
@@ -4324,7 +4330,10 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
               status: 'completed',
               conclusion: 'success',
               head_sha: SHA_B_HEAD,
-              pull_requests: [{ number: 80 }],
+              path: '.github/workflows/ci.yml',
+              event: 'pull_request',
+              repository: { full_name: REPO },
+              pull_requests: [],
             },
           ],
         ]),
@@ -4634,6 +4643,15 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
       { expectedRepo: REPO, expectedIssueNumber: 99, owners: OWNERS },
     );
     const releasedHold = makeReleasedHold();
+    expect(
+      evaluateManualDeployHoldGate({ mode: 'catch-up', holdState: openHold }),
+    ).toEqual({ ok: false, reason: 'HOLD_OPEN' });
+    expect(
+      evaluateManualDeployHoldGate({
+        mode: 'catch-up',
+        holdState: releasedHold,
+      }),
+    ).toEqual({ ok: true, reason: 'OK' });
 
     expect(
       evaluateManualDeployHoldGate({
@@ -5691,7 +5709,10 @@ describe('self-review round 2 regressions', () => {
             status: 'completed',
             conclusion: 'success',
             head_sha: SHA_B_HEAD,
-            pull_requests: [{ number: 80 }],
+            path: '.github/workflows/ci.yml',
+            event: 'pull_request',
+            repository: { full_name: REPO },
+            pull_requests: [],
           },
         ],
       ]),
