@@ -6,12 +6,15 @@ import {
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
   evaluateHoldIssue,
+  evaluateMemoForRelease,
   extractRealCfDeploymentMeta,
   hasEvidenceFailureSignal,
   isNoneOrEmptyValue,
   isPlaceholderText,
   isSha40,
   isTrustedOwner,
+  matchesEvidenceComment,
+  matchesEvidenceRun,
   parseCanonicalPrMemo,
   parseDeploymentPayload,
   parseStrictIsoMs,
@@ -482,9 +485,10 @@ export function resolveExplicitDecisionTimestamp({
  *     lastEditedAt: string | null,
  *     edits: readonly { editor: string | null, deletedAt: string | null, createdAt: string | null }[],
  *     editsTotalCount: number,
- *     body: string | null,
+ *     body: string | null, issue_url?: string,
  *   }>,
- *   runsById: ReadonlyMap<number, { exists: boolean, status: string | null, conclusion: string | null }>,
+ *   prNumber: number, headSha: string,
+ *   runsById: ReadonlyMap<number, { exists: boolean, status: string | null, conclusion: string | null, head_sha?: string, pull_requests?: Array<{number:number}> }>,
  *   owners: readonly string[],
  *   mergedMs: number,
  * }} ctx
@@ -574,6 +578,13 @@ export function verifyReferencedEvidence(refs, ctx) {
           detail: `参照証跡コメント #issuecomment-${ref.commentId} に不合格・失効または公開前必須の未検証が含まれます`,
         };
       }
+      if (!matchesEvidenceComment(comment, ctx)) {
+        return {
+          ok: false,
+          reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+          detail: '参照コメントの PR・head SHA・公開前必須結果が一致しません',
+        };
+      }
       continue;
     }
 
@@ -585,7 +596,11 @@ export function verifyReferencedEvidence(refs, ctx) {
         detail: `参照 Actions run #${ref.runId} が存在しません`,
       };
     }
-    if (run.status !== 'completed' || run.conclusion !== 'success') {
+    if (
+      run.status !== 'completed' ||
+      run.conclusion !== 'success' ||
+      !matchesEvidenceRun(run, ctx)
+    ) {
       return {
         ok: false,
         reason: 'EVIDENCE_RUN_NOT_SUCCESS',
@@ -739,48 +754,17 @@ export function evaluateNormalPrRelease({
     return { ok: false, reason: parsedMemo.reason, intentionalSkip: false };
   }
   const { memo } = parsedMemo;
-  if (memo.decision.startsWith('公開保留')) {
-    return { ok: false, reason: 'PR_DECISION_HOLD', intentionalSkip: true };
-  }
-  if (memo.decision !== '公開可能') {
-    return {
-      ok: false,
-      reason: 'PR_DECISION_NOT_RELEASABLE',
-      intentionalSkip: false,
-    };
-  }
-  if (memo.holdEventId !== holdState.holdEventId) {
-    return {
-      ok: false,
-      reason: 'HOLD_EVENT_ID_MISMATCH',
-      intentionalSkip: false,
-    };
-  }
-  if (memo.baseSha !== pr.baseSha || memo.baseSha !== pr.firstParentSha) {
-    return {
-      ok: false,
-      reason: 'RECORDED_BASE_SHA_MISMATCH',
-      intentionalSkip: false,
-    };
-  }
-  if (memo.headSha !== pr.headSha) {
-    return {
-      ok: false,
-      reason: 'RECORDED_HEAD_SHA_MISMATCH',
-      intentionalSkip: false,
-    };
-  }
-  if (!isSha40(memo.lastDeployedSha)) {
-    return {
-      ok: false,
-      reason: 'RECORDED_LAST_DEPLOYED_SHA_INVALID',
-      intentionalSkip: false,
-    };
-  }
-
-  const contentCheck = validateCanonicalMemoContent(parsedMemo);
+  const contentCheck = evaluateMemoForRelease(parsedMemo, {
+    headSha: pr.headSha,
+    baseSha: pr.baseSha,
+    holdEventId: holdState.holdEventId,
+  });
   if (!contentCheck.ok) {
-    return { ok: false, reason: contentCheck.reason, intentionalSkip: false };
+    return {
+      ok: false,
+      reason: contentCheck.reason,
+      intentionalSkip: contentCheck.reason === 'PR_DECISION_HOLD',
+    };
   }
 
   const tsCheck = resolveExplicitDecisionTimestamp({
@@ -855,6 +839,8 @@ export function evaluateNormalPrRelease({
   }
 
   const evCheck = verifyReferencedEvidence(memo.evidenceRefs, {
+    headSha: pr.headSha,
+    prNumber: pr.number,
     commentsById: evidenceContext.commentsById,
     runsById: evidenceContext.runsById,
     owners,

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { fetchProductionReleaseDeployments } from '../post-deploy-remind.mjs';
+import {
+  fetchProductionReleaseDeployments,
+  fetchTrackingIssues,
+} from '../post-deploy-remind.mjs';
 import {
   classifyPostDeployObservation,
   collectActualDeploymentTargets,
@@ -130,13 +133,16 @@ describe('formatReminderMarker & parseReminderMarker', () => {
       deployEventId: 'deploy-run-100',
       sha: SHA_A,
     });
+    expect(parseReminderMarker(`prefix\n${marker}`)).toEqual({
+      deployEventId: 'deploy-run-100',
+      sha: SHA_A,
+    });
     for (const malformed of [
       null,
       undefined,
       '',
       '\nsecond-line',
       'plain text',
-      `prefix\n${marker}`,
       `prefix ${marker}`,
       `${marker} suffix`,
       '<!-- post-deploy-check:v2 {not-json -->',
@@ -157,6 +163,32 @@ describe('formatReminderMarker & parseReminderMarker', () => {
 });
 
 describe('collectActualDeploymentTargets', () => {
+  it('renders catch-up mode and warns about a different observed live SHA', () => {
+    const [target] = collectActualDeploymentTargets({
+      githubDeployments: [
+        {
+          id: 71,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'success',
+          latestDescription:
+            'v1 at=2026-12-19T02:00:00Z ver=cf-ver-71 dep=cf-dep-71',
+          payload: makePayload({ deployMode: 'catch-up' }),
+        },
+      ],
+    });
+    expect(target.deployMode).toBe('catch-up');
+    expect(renderReminderComment(target, { liveRunningSha: SHA_A })).toContain(
+      '| 通知時の判定 | 配信済み・未検証 |',
+    );
+    expect(renderReminderComment(target, { liveRunningSha: SHA_B })).toContain(
+      '警告（公開 SHA 不一致）',
+    );
+    expect(
+      renderReminderComment(target, { liveRunningSha: SHA_A }),
+    ).not.toContain('警告（公開 SHA 不一致）');
+  });
+
   it('returns empty list when no production-release deploy occurred', () => {
     expect(collectActualDeploymentTargets({ githubDeployments: [] })).toEqual(
       [],
@@ -1277,6 +1309,61 @@ describe('planPostDeployReminders & renderReminderComment', () => {
     ]).toEqual([`deploy-run-50:${SHA_C}`]);
   });
 
+  it('finds a tracking issue without its label on a later page', () => {
+    const unlabelled = {
+      number: 79,
+      title: TRACKING_ISSUE_TITLE,
+      body: `operator note ${TRACKING_ISSUE_MARKER}`,
+      user: { login: POST_DEPLOY_BOT_LOGIN },
+      labels: [],
+      state: 'open',
+    };
+    const unrelated = { ...unlabelled, number: 78, body: 'unrelated' };
+    const result = fetchTrackingIssues([POST_DEPLOY_BOT_LOGIN], (args) => {
+      const query = new URL(args[1], 'https://api.github.com').searchParams;
+      const page = query.get('page');
+      expect(query.get('state')).toBe('all');
+      return page === '1'
+        ? [unrelated]
+        : page === '2' && !query.has('labels')
+          ? [unlabelled]
+          : [];
+    });
+    expect(result).toEqual([unlabelled]);
+    const targets = collectActualDeploymentTargets({
+      githubDeployments: [
+        {
+          id: 71,
+          sha: SHA_A,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          latestState: 'success',
+          latestDescription:
+            'v1 at=2026-12-19T02:00:00Z ver=cf-ver-71 dep=cf-dep-71',
+          payload: makePayload(),
+        },
+      ],
+    });
+    expect(targets).toHaveLength(1);
+    expect(
+      planPostDeployReminders({
+        targets,
+        trackingIssueCandidates: result,
+        allTrackingIssueComments: [
+          {
+            user: { login: POST_DEPLOY_BOT_LOGIN },
+            body: `operator note\n${formatReminderMarker('deploy-run-1', SHA_A)}`,
+          },
+        ],
+      }),
+    ).toEqual([]);
+    expect(
+      planPostDeployReminders({
+        targets,
+        trackingIssueCandidates: result,
+      }),
+    ).toMatchObject([{ kind: 'comment-tracking-issue', issueNumber: 79 }]);
+  });
+
   it('filters tracking issue candidates strictly and plans empty/deduped/rendered edge cases accurately', () => {
     const validBotIssue = {
       number: 10,
@@ -1305,7 +1392,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
         },
         {
           number: 13,
-          title: 'wrong first line',
+          title: 'prefixed marker',
           body: `intro\n${TRACKING_ISSUE_MARKER}`,
           user: { login: POST_DEPLOY_BOT_LOGIN },
         },
@@ -1336,7 +1423,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
       ],
       ['', '  ', `  ${POST_DEPLOY_BOT_LOGIN}  `, '  rymetry  '],
     );
-    expect(filtered.map((issue) => issue.number)).toEqual([10, 11]);
+    expect(filtered.map((issue) => issue.number)).toEqual([10, 11, 13]);
 
     // Empty targets produces no actions even when multiple tracking issues exist
     expect(
@@ -1408,9 +1495,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
       expect(commentBody).toContain('2 件、うち Dependabot 1 件');
       expect(commentBody).toContain('\n- #91 human fix\n');
       expect(commentBody).toContain('\n- #92 bump vitest [Dependabot]\n');
-      expect(commentBody).toContain(
-        'https://e2e-zero-to-hero.rymetry.workers.dev/build-info.json',
-      );
+      expect(commentBody).toContain('/build-info.json（SITE_URL 未設定）');
     }
 
     // trackingIssueComments alone also deduplicates notifications
@@ -1428,7 +1513,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
     ).toEqual([]);
   });
 
-  it('review regression: never substitutes GitHub registration time when cfDeployedAt is invalid or missing (Finding 10)', () => {
+  it('never substitutes GitHub registration time when cfDeployedAt is invalid or missing', () => {
     const targets = collectActualDeploymentTargets({
       githubDeployments: [
         {
@@ -1468,7 +1553,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
     expect(targets[1].deployedAt).toBeNull();
   });
 
-  it('surfaces incomplete PR lookups (lookupFailedCount, truncatedCount, historyError) so partial lists are never mistaken for complete lists (Finding 10)', () => {
+  it('surfaces incomplete PR lookups (lookupFailedCount, truncatedCount, historyError) so partial lists are never mistaken for complete lists', () => {
     const target = {
       deployEventId: 'deploy-run-70',
       targetSha: SHA_B,
@@ -1543,7 +1628,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
     expect(completeComment).not.toContain('PR 一覧が不完全です');
   });
 
-  it('Round 1 regression (B-P2-9): keeps newest record when deduplicating byEventId in CREATED_AT DESC order and surfaces corrupt/missing cfDeployedAt anomalies', () => {
+  it('keeps newest record when deduplicating byEventId in CREATED_AT DESC order and surfaces corrupt/missing cfDeployedAt anomalies', () => {
     // 1) CREATED_AT DESC input (newest first): older later record MUST NOT overwrite newer earlier record
     const descDeduped = collectActualDeploymentTargets({
       githubDeployments: [
@@ -1808,7 +1893,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
     }
   });
 
-  it('Round 1 CLI regression (B-P2-15): fetchProductionReleaseDeployments throws when deployments or deployments.nodes is missing or not an array', () => {
+  it('fetchProductionReleaseDeployments throws when deployments or deployments.nodes is missing or not an array', () => {
     for (const [label, badResponse] of [
       ['null data', { data: null }],
       ['missing repository', { data: { repository: null } }],
@@ -1848,7 +1933,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
     ).toEqual([]);
   });
 
-  it('Re-review Supplement 1: carries initialLiveProbeStatus and surfaces initial post-rollback mismatch/unknown observation in Viewpoint 18 comment even when current live SHA matches', () => {
+  it('carries initialLiveProbeStatus and surfaces initial post-rollback mismatch/unknown observation in Viewpoint 18 comment even when current live SHA matches', () => {
     const targets = collectActualDeploymentTargets({
       githubDeployments: [
         {

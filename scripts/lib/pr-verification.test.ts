@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  auditPrDecision,
+  checkCurrentHead,
   deleteComment,
   fetchHoldIssueGraphql,
   fetchProductionDeploymentsGraphql,
@@ -18,6 +20,7 @@ import {
   DEFAULT_BOT_LOGIN,
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
+  deriveGuideDeploymentState,
   detectHoldIssueClosingKeywords,
   evaluateAutoDeployReadiness,
   evaluateHoldIssueState,
@@ -39,8 +42,6 @@ import {
   planVerificationGuide,
   type ReleaseContext,
   renderVerificationGuide,
-  selectLatestProductionDeployment,
-  selectLatestProductionDeploymentWithStatus,
   validateReferencedEvidenceComment,
   verifyEvidenceCommentBody,
 } from './pr-verification.mjs';
@@ -219,9 +220,25 @@ function makePrTemplateBody({
 `;
 }
 
+function boundEvidenceBody(body: string) {
+  return `| head SHA | ${HEAD_1} |\n| 公開前必須結果 | 合格 |\n\n${body}`;
+}
+const EVIDENCE_ISSUE_URL =
+  'https://api.github.com/repos/rymetry/e2e-zero-to-hero/issues/78';
+
+function latestGuideDeployment(
+  deployments: Parameters<typeof deriveGuideDeploymentState>[0],
+) {
+  return deriveGuideDeploymentState(deployments).lastDeployed;
+}
+
 function makePr(overrides: Partial<PullRequestMeta> = {}): PullRequestMeta {
   return {
     number: 76,
+    baseRef: 'main',
+    audit: { ok: true, reason: 'UNEDITED_CREATED_AT' },
+    requiredCheckPassed: true,
+    repoFullName: 'rymetry/e2e-zero-to-hero',
     baseSha: BASE_A,
     headSha: HEAD_1,
     mergeCandidateSha: MERGE_SHA,
@@ -1955,7 +1972,7 @@ describe('evaluateVerificationRecords', () => {
 });
 
 describe('analyzeImpact', () => {
-  it('maps PR #49 diff (02-locators.mdx + reference.astro) to Chapter 02, adjacent chapters, learning path, UI checks, and X-04 not-applicable with reason', () => {
+  it('maps diff (02-locators.mdx + reference.astro) to Chapter 02, adjacent chapters, learning path, UI checks, and X-04 not-applicable with reason', () => {
     const impact = analyzeImpact({
       prFiles: [
         { status: 'M', path: 'src/content/chapters/02-locators.mdx' },
@@ -1994,7 +2011,7 @@ describe('analyzeImpact', () => {
     expect(impact.unclassifiedPaths).toEqual([]);
   });
 
-  it('maps PR #52 diff (chapter 05 + solutions + reference page + tracking/docs-map.json) to Chapter 05, prev/next, X-05/X-06, X-07/X-08, and X-04 not-applicable', () => {
+  it('maps diff (chapter 05 + solutions + reference page + tracking/docs-map.json) to Chapter 05, prev/next, X-05/X-06, X-07/X-08, and X-04 not-applicable', () => {
     const impact = analyzeImpact({
       prFiles: [
         { status: 'M', path: 'src/content/chapters/05-app-and-browser.mdx' },
@@ -2030,7 +2047,7 @@ describe('analyzeImpact', () => {
     ]);
   });
 
-  it('maps PR #71 diff (src/lib/*) to X-04 required', () => {
+  it('maps diff (src/lib/*) to X-04 required', () => {
     const impact = analyzeImpact({
       prFiles: [
         { status: 'M', path: 'src/lib/chapter-ts-snippets.ts' },
@@ -2051,7 +2068,7 @@ describe('analyzeImpact', () => {
     });
   });
 
-  it('keeps PR #76 doc/skill diff concise: includes docs and skills checks, X-04 not-applicable, and NO X-05/X-06', () => {
+  it('keeps doc/skill diff concise: includes docs and skills checks, X-04 not-applicable, and NO X-05/X-06', () => {
     const impact = analyzeImpact({
       prFiles: [
         { status: 'M', path: '.agents/skills/pr-verification/SKILL.md' },
@@ -2951,7 +2968,12 @@ describe('planVerificationGuide', () => {
     const pr = makePr({ body: makeV3PrBody() });
     const evaluation = evaluateVerificationRecords({ pr, comments: [] });
     const input = { pr, comments: [], evaluation, impact: docImpact };
-    const livePr = { baseSha: BASE_A, headSha: HEAD_1, body: pr.body };
+    const livePr = {
+      baseRef: 'main',
+      baseSha: BASE_A,
+      headSha: HEAD_1,
+      body: pr.body,
+    };
 
     expect(planVerificationGuide({ ...input, livePr }).kind).toBe('create');
     expect(
@@ -2971,7 +2993,12 @@ describe('planVerificationGuide', () => {
     expect(
       planVerificationGuide({
         pr,
-        livePr: { baseSha: BASE_A, headSha: HEAD_1, body: null },
+        livePr: {
+          baseRef: 'main',
+          baseSha: BASE_A,
+          headSha: HEAD_1,
+          body: null,
+        },
         comments: [],
         evaluation,
         impact: docImpact,
@@ -3185,7 +3212,7 @@ describe('planVerificationGuide', () => {
       `> **確認不能（要確認）**: 差分ファイル一覧を完全に取得できなかったため、影響範囲と X-04 を自動確定できません。手元で \`git diff --name-status -M ${BASE_A}...${HEAD_1}\` を確認してください。`,
     );
     expect(missingGuideNoMsg).toContain(
-      'PR 本文の `### 差分検証メモ` を記入するか、PR コメントへ `### PR 差分検証記録` を投稿するとこの案内が更新されます',
+      'PR 本文の `### 差分検証メモ` を記入するとこの案内が更新されます',
     );
 
     const indeterminateWithMsg = analyzeImpact({
@@ -3228,7 +3255,7 @@ describe('planVerificationGuide', () => {
       `前回の有効な記録（\`${HEAD_1}\`）の後に追加コミットが入っています。`,
     );
     expect(staleHeadGuide).toContain(
-      `最新 \`head\`（\`${HEAD_2}\`）を追記してください`,
+      `最新 \`head\`（\`${HEAD_2}\`）へ更新してください`,
     );
 
     const staleBasePr = makePr({ baseSha: BASE_B, headSha: HEAD_1 });
@@ -3318,6 +3345,7 @@ describe('planVerificationGuide', () => {
       planVerificationGuide({
         pr: basePr,
         livePr: {
+          baseRef: 'main',
           baseSha: BASE_A.toUpperCase(),
           headSha: HEAD_1.toUpperCase(),
           body: basePr.body,
@@ -3359,6 +3387,7 @@ v3 の更新です。${extraBody ? `\n\n${extraBody}` : ''}
 | head SHA | ${headSha} |
 | 保留解除基準 | ${holdEventId} |
 | 影響範囲と選定理由 | ${impact} |
+| 公開前必須結果 | 合格 |
 | 確認結果・証跡リンク | ${result} |
 | 未検証の必須項目と理由 | ${unverified} |
 | 公開前判定 | ${decision} |
@@ -4550,7 +4579,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
   });
 
   it('selects latest production-release deploy-record-v2 SUCCESS deployment by real cfDeployedAt including baseline', () => {
-    const latest = selectLatestProductionDeployment([
+    const latestState = deriveGuideDeploymentState([
       // Newer createdAt, older cfDeployedAt -> loses to real cfDeployedAt
       {
         id: 50,
@@ -4569,7 +4598,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
       // Real latest cfDeployedAt (double-encoded JSON string payload)
       {
         id: 49,
-        sha: DEPLOYED_B.toUpperCase(),
+        sha: DEPLOYED_B,
         environment: DEPLOY_RECORD_ENVIRONMENT,
         latestState: 'SUCCESS',
         latestDescription: 'v1 at=2026-12-19T03:00:00Z ver=v2 dep=d2',
@@ -4577,6 +4606,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           JSON.stringify({
             schema: DEPLOY_RECORD_SCHEMA,
             deployEventId: 'deploy-run-49',
+            deployRequestId: 'req-49',
             deployMode: 'forward',
             targetSha: DEPLOYED_B,
           }),
@@ -4610,16 +4640,18 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
       },
     ]);
 
-    expect(latest).toEqual({
+    expect(latestState.ok).toBe(true);
+    expect(latestState.unresolved.map((dep) => dep.databaseId)).toEqual([51]);
+    expect(latestState.lastDeployed).toMatchObject({
       sha: DEPLOYED_B,
-      deployedAt: '2026-12-19T03:00:00Z',
+      cfDeployedAt: '2026-12-19T03:00:00Z',
       deployMode: 'forward',
-      deployEventId: 'deploy-run-49',
-      githubDeploymentId: 49,
+      deployRequestId: 'req-49',
+      databaseId: 49,
     });
 
     // Baseline alone still provides lastDeployedSha
-    const baselineOnly = selectLatestProductionDeployment([
+    const baselineOnly = latestGuideDeployment([
       {
         id: 1,
         sha: DEPLOYED_A,
@@ -4638,9 +4670,9 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
     expect(baselineOnly?.deployMode).toBe('baseline');
 
     // Empty / filtered deployments return null
-    expect(selectLatestProductionDeployment([])).toBeNull();
+    expect(latestGuideDeployment([])).toBeNull();
     expect(
-      selectLatestProductionDeployment([
+      latestGuideDeployment([
         {
           id: 10,
           sha: DEPLOYED_A,
@@ -4676,9 +4708,9 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
     for (const invalidDep of [
       {
         id: 0,
-        sha: `  ${DEPLOYED_A.toUpperCase()}  `,
+        sha: DEPLOYED_A,
         environment: DEPLOY_RECORD_ENVIRONMENT,
-        latestState: '  SUCCESS  ',
+        latestState: 'SUCCESS',
         payload: {
           schema: DEPLOY_RECORD_SCHEMA,
           targetSha: DEPLOYED_A,
@@ -4703,23 +4735,21 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
         },
       },
     ]) {
-      expect(selectLatestProductionDeployment([invalidDep])).toBeNull();
-      const statusRes = selectLatestProductionDeploymentWithStatus([
-        invalidDep,
-      ]);
+      expect(latestGuideDeployment([invalidDep])).toBeNull();
+      const statusRes = deriveGuideDeploymentState([invalidDep]);
       expect(statusRes.ok).toBe(false);
-      expect(statusRes.latest).toBeNull();
-      expect(statusRes.error).toContain('cfDeployedAt');
+      expect(statusRes.lastDeployed).toBeNull();
+      expect(statusRes.reason).toBe('MISSING_OR_INVALID_CF_DEPLOYED_AT');
     }
 
-    // Fallbacks for deployMode, deployRequestId, gh-deployment-id, non-integer id, and tie-break by githubDeploymentId
+    // Noncanonical SHA does not become a valid production record; ties use the database ID.
     expect(
-      selectLatestProductionDeployment([
+      latestGuideDeployment([
         {
           id: 0,
           sha: `  ${DEPLOYED_A.toUpperCase()}  `,
           environment: DEPLOY_RECORD_ENVIRONMENT,
-          latestState: '  SUCCESS  ',
+          latestState: 'SUCCESS',
           latestDescription: 'v1 at=2026-12-19T04:00:00Z ver=v0 dep=d0',
           payload: {
             schema: DEPLOY_RECORD_SCHEMA,
@@ -4731,16 +4761,10 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           createdAt: 'not-a-date',
         },
       ]),
-    ).toEqual({
-      sha: DEPLOYED_A,
-      deployedAt: '2026-12-19T04:00:00Z',
-      deployMode: 'forward',
-      deployEventId: 'req-77',
-      githubDeploymentId: null,
-    });
+    ).toBeNull();
 
     expect(
-      selectLatestProductionDeployment([
+      latestGuideDeployment([
         {
           id: 10,
           sha: DEPLOYED_A,
@@ -4784,17 +4808,16 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           },
         },
       ]),
-    ).toEqual({
+    ).toMatchObject({
       sha: DEPLOYED_B,
-      deployedAt: '2026-12-19T05:00:00Z',
-      deployMode: 'forward',
-      deployEventId: 'gh-deployment-25',
-      githubDeploymentId: 25,
+      cfDeployedAt: '2026-12-19T05:00:00Z',
+      deployMode: 'unknown',
+      databaseId: 25,
     });
 
-    // Non-integer id resolves to githubDeploymentId: null
+    // A successful record's database ID is retained by the shared state.
     expect(
-      selectLatestProductionDeployment([
+      latestGuideDeployment([
         {
           id: 1.5,
           sha: DEPLOYED_A,
@@ -4809,12 +4832,11 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
           },
         },
       ]),
-    ).toEqual({
+    ).toMatchObject({
       sha: DEPLOYED_A,
-      deployedAt: '2026-12-19T06:00:00Z',
-      deployMode: 'forward',
-      deployEventId: 'ev-float',
-      githubDeploymentId: null,
+      cfDeployedAt: '2026-12-19T06:00:00Z',
+      deployMode: 'unknown',
+      databaseId: 1.5,
     });
   });
 
@@ -4850,7 +4872,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
     }
   });
 
-  it('detects standalone owner comments with 公開保留/取消 only when PR body decision is 公開可能 and ignores structured record comments', () => {
+  it('detects owner hold comments including structured records when PR body decision is 公開可能', () => {
     const ownerHoldComment = makeComment({
       id: 801,
       user: { login: 'rymetry', type: 'User' },
@@ -4898,6 +4920,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
     ).toEqual([
       { id: 801, authorLogin: 'rymetry' },
       { id: 802, authorLogin: 'rymetry' },
+      { id: 804, authorLogin: 'rymetry' },
     ]);
 
     expect(
@@ -5058,6 +5081,7 @@ describe('v3 Hold Issue evaluation, deployment selection, closing keyword guard,
 
 describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy readiness preview', () => {
   const readyReleaseContext: ReleaseContext = {
+    repoFullName: 'rymetry/e2e-zero-to-hero',
     holdState: '公開可能',
     holdIssueNumber: 80,
     holdEventId: HOLD_EVENT_1,
@@ -5070,6 +5094,226 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     cumulativeDiffStatus: 'ok',
     releaseOwners: ['rymetry'],
   };
+
+  it('requires main, a complete live deployment state, successful CI and an audited decision for a positive guide', () => {
+    const pr = makePr({
+      user: { login: 'rymetry', type: 'User' },
+      body: makeV3PrBody(),
+    });
+    const evaluation = evaluateVerificationRecords({ pr, comments: [] });
+    const evaluate = (
+      overrides: Partial<PullRequestMeta>,
+      context = readyReleaseContext,
+    ) =>
+      evaluateAutoDeployReadiness({
+        pr: { ...pr, ...overrides },
+        evaluation,
+        releaseContext: context,
+      });
+    expect(evaluate({}).eligible).toBe(true);
+    expect(evaluate({ baseRef: 'feature' }).reasons).toEqual([
+      'main 向けの PR が自動配信対象です',
+    ]);
+    expect(
+      evaluate({}, { ...readyReleaseContext, unresolvedDeployment: true })
+        .reasons,
+    ).toEqual(['未確定の本番配信記録あり（UNRESOLVED_IN_FLIGHT_DEPLOYMENT）']);
+    expect(
+      evaluate({ audit: { ok: false, reason: 'UNTRUSTED_EDIT_HISTORY' } })
+        .reasons,
+    ).toEqual([
+      'PR 本文の編集履歴・判定時刻を確認できません（UNTRUSTED_EDIT_HISTORY）',
+    ]);
+    expect(evaluate({ requiredCheckPassed: false }).reasons).toEqual([
+      '最新 head の必須 CI 成功を確認できません（REQUIRED_CI_CHECK_NOT_PASSED）',
+    ]);
+  });
+
+  it('checks the decision timestamp and trusts only the latest successful mandatory check at the head', () => {
+    const repoFullName = 'rymetry/e2e-zero-to-hero';
+    const pr = makePr({
+      user: { login: 'rymetry', type: 'User' },
+      body: makeV3PrBody(),
+    });
+    const parsed = parseCanonicalPrMemo(pr.body, repoFullName);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const state = {
+      ...readyReleaseContext,
+      repoFullName,
+      holdReleasedAt: '2026-12-19T01:00:00Z',
+    };
+    const node = {
+      body: pr.body,
+      createdAt: '2026-12-19T01:20:00Z',
+      lastEditedAt: null,
+      baseRefOid: BASE_A,
+      headRefOid: HEAD_1,
+      author: { login: 'rymetry' },
+      editor: null,
+      userContentEdits: { totalCount: 0, nodes: [] },
+    };
+    const evaluate = (fields: Record<string, unknown>) =>
+      auditPrDecision(
+        pr,
+        parsed.memo,
+        state,
+        () => ({
+          data: { repository: { pullRequest: { ...node, ...fields } } },
+        }),
+        '2026-12-19T02:00:00Z',
+      );
+    expect(evaluate({}).ok).toBe(true);
+    expect(evaluate({ createdAt: state.holdReleasedAt })).toEqual({
+      ok: false,
+      reason: 'DECISION_BEFORE_HOLD_RELEASE',
+    });
+    expect(
+      evaluate({ userContentEdits: { totalCount: 1, nodes: [] } }),
+    ).toEqual({ ok: false, reason: 'UNPROVABLE_EDIT_HISTORY' });
+    const oldRevision = {
+      createdAt: '2026-12-19T00:55:00Z',
+      deletedAt: null,
+      editor: { login: 'rymetry' },
+      diff: makeV3PrBody({ decision: '公開保留' }),
+    };
+    const newRevision = {
+      createdAt: '2026-12-19T01:20:00Z',
+      deletedAt: null,
+      editor: { login: 'rymetry' },
+      diff: pr.body,
+    };
+    const edited = {
+      createdAt: '2026-12-19T00:50:00Z',
+      lastEditedAt: newRevision.createdAt,
+      editor: { login: 'rymetry' },
+      userContentEdits: { totalCount: 2, nodes: [newRevision, oldRevision] },
+    };
+    expect(evaluate(edited)).toEqual({
+      ok: true,
+      reason: 'EXPLICIT_DECISION_UPDATE',
+      decisionEstablishedAt: newRevision.createdAt,
+      decisionEstablishedMs: Date.parse(newRevision.createdAt),
+    });
+    expect(
+      evaluate({
+        ...edited,
+        userContentEdits: {
+          totalCount: 2,
+          nodes: [
+            newRevision,
+            { ...oldRevision, editor: { login: 'stranger' } },
+          ],
+        },
+      }),
+    ).toEqual({ ok: false, reason: 'UNTRUSTED_EDIT_HISTORY' });
+    const check = {
+      id: 3,
+      name: 'check',
+      app: { id: 15368 },
+      head_sha: HEAD_1,
+      status: 'completed',
+      conclusion: 'success',
+    };
+    expect(
+      checkCurrentHead(HEAD_1, repoFullName, () => ({ check_runs: [check] })),
+    ).toBe(true);
+    expect(
+      checkCurrentHead(HEAD_1, repoFullName, () => ({
+        check_runs: [check, { ...check, id: 4, conclusion: 'failure' }],
+      })),
+    ).toBe(false);
+    expect(
+      checkCurrentHead(HEAD_1, repoFullName, () => ({
+        check_runs: [{ ...check, head_sha: HEAD_2 }],
+      })),
+    ).toBe(false);
+  });
+
+  it('looks up all undeployed commits beyond twenty and keeps missing lookup errors explicit', () => {
+    const commits = Array.from({ length: 21 }, (_, i) => ({
+      sha: (i + 1).toString(16).padStart(40, '0'),
+    }));
+    const compare = {
+      status: 'ahead',
+      total_commits: commits.length,
+      commits,
+      files: [],
+    };
+    const fetch = (args: string[]) => {
+      if (args[1].includes('/compare/')) return compare;
+      const sha = args[1].split('/commits/')[1].split('/')[0];
+      if (args[1].endsWith('page=1'))
+        return [
+          {
+            number: Number.parseInt(sha, 16),
+            base: { ref: 'main' },
+            merged_at: '2026-12-19T01:00:00Z',
+          },
+        ];
+      return [];
+    };
+    const result = fetchUndeployedCumulativeBestEffort(
+      DEPLOYED_A,
+      BASE_A,
+      fetch,
+    );
+    expect(result.cumulativeDiffStatus).toBe('ok');
+    expect(result.undeployedPullRequests.map((p) => p.number)).toEqual(
+      Array.from({ length: 21 }, (_, i) => i + 1),
+    );
+    const failed = fetchUndeployedCumulativeBestEffort(
+      DEPLOYED_A,
+      BASE_A,
+      () => {
+        throw new Error('gh secret command');
+      },
+    );
+    expect(failed.cumulativeDiffStatus).toBe('error');
+    expect(failed.cumulativeDiffErrorMessage).not.toContain('secret command');
+  });
+
+  it('rejects foreign PR or head in both completed comment and run references', () => {
+    const repoFullName = 'rymetry/e2e-zero-to-hero';
+    const comment = {
+      id: 8,
+      user: { login: 'rymetry', type: 'User' },
+      body: boundEvidenceBody('合格'),
+      issue_url: EVIDENCE_ISSUE_URL,
+      created_at: '2026-04-10T01:00:00Z',
+      updated_at: '2026-04-10T01:00:00Z',
+    };
+    const run = {
+      id: 9,
+      status: 'completed',
+      conclusion: 'success',
+      head_sha: HEAD_1,
+      pull_requests: [{ number: 78 }],
+    };
+    const check = (changes: { headSha?: string; prNumber?: number } = {}) =>
+      verifyPrEvidenceReferences({
+        headSha: HEAD_1,
+        prNumber: 78,
+        evidenceRefs: [
+          { kind: 'comment', commentId: 8, repo: repoFullName },
+          { kind: 'run', runId: 9, repo: repoFullName },
+        ],
+        repoFullName,
+        releaseOwners: ['rymetry'],
+        prComments: [comment],
+        ghFn: () => run,
+        ...changes,
+      });
+    expect(check()).toEqual({ status: 'verified', reasons: [] });
+    for (const changes of [{ headSha: HEAD_2 }, { prNumber: 79 }]) {
+      expect(check(changes)).toEqual({
+        status: 'invalid',
+        reasons: [
+          '参照コメントの PR・head SHA・公開前必須結果が一致しません',
+          '参照 Actions run #9 が成功完了していません (completed/success)',
+        ],
+      });
+    }
+  });
 
   it('includes undeployedCumulativeFiles in analyzeImpact and triggers X-04 when cumulative diff touches scripts/lib/', () => {
     const impact = analyzeImpact({
@@ -5154,7 +5398,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       '公開保留管理 Issue `#80` への自動クローズキーワード（`Closes #80`）',
     );
     expect(guide).toContain(
-      'マージのみ（理由: PR 本文に公開保留管理 Issue への自動クローズキーワードあり）',
+      '自動配信対象（マージ後に本番配信ワークフローの対象になります）',
     );
     // Standalone owner comment attention notice
     expect(guide).toContain('単独コメントでは自動配信は取り消されません');
@@ -5176,6 +5420,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(snippetMatch).not.toBeNull();
     const filledFromSnippet = (snippetMatch?.[1] ?? '')
       .replace('<公開可能 / 公開保留>', '公開可能')
+      .replace('<合格 / 不合格 / 未検証>', '合格')
       .replace(
         '<変更箇所、影響する章・機能・経路と選定理由>',
         '`docs/release-checklist.md` の直接変更',
@@ -5469,7 +5714,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       expect.arrayContaining([expect.stringContaining('UNTRUSTED_PR_AUTHOR')]),
     );
 
-    // Case-insensitive prAuthor match against releaseOwners remains eligible; empty releaseOwners skips author check
+    // Case-insensitive owner match succeeds; absent owners cannot authorize deployment
     expect(
       evaluateAutoDeployReadiness({
         pr: okPr,
@@ -5485,7 +5730,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         releaseContext: { ...readyReleaseContext, releaseOwners: [] },
         prAuthor: 'external-contributor',
       }).eligible,
-    ).toBe(true);
+    ).toBe(false);
 
     // planVerificationGuide propagates prAuthor into readiness display
     const untrustedPlan = planVerificationGuide({
@@ -5505,19 +5750,18 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       expect(untrustedPlan.body).toContain('UNTRUSTED_PR_AUTHOR');
     }
 
-    // Defensive check for hasFailedResult on a pr-template record
+    // A failed result in the canonical memo is rejected
     expect(
       evaluateAutoDeployReadiness({
-        pr: okPr,
-        evaluation: {
-          ...okEval,
-          validRecords: [{ ...okEval.validRecords[0], hasFailedResult: true }],
-        },
+        pr: { ...okPr, body: makeV3PrBody({ result: 'pnpm test 不合格' }) },
+        evaluation: okEval,
         releaseContext: readyReleaseContext,
       }).reasons,
-    ).toEqual(['不合格の検証結果が含まれている']);
+    ).toEqual([
+      '合格の確認結果・証跡が記入されていない、または失敗・失効・未完了の記述が含まれている',
+    ]);
 
-    // Unverified-only PR body without concrete evidence AND unfilled decision -> multiple reasons joined with ' / '
+    // Report the authoritative gate's first rejection for multiple invalid fields
     const noEvidenceNoDecisionPr = makePr({
       user: { login: 'rymetry', type: 'User' },
       body: makeV3PrBody({
@@ -5536,13 +5780,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     });
     expect(noEvidenceRes).toEqual({
       eligible: false,
-      reasons: [
-        '合格の確認結果・証跡が記入されていない',
-        '未検証の公開前必須項目が残っている',
-        'PR 本文の公開前判定が未記入',
-      ],
-      label:
-        'マージのみ（理由: 合格の確認結果・証跡が記入されていない / 未検証の公開前必須項目が残っている / PR 本文の公開前判定が未記入）',
+      reasons: ['PR 本文の公開前判定が未記入'],
+      label: 'マージのみ（理由: PR 本文の公開前判定が未記入）',
     });
 
     // Zero valid records -> exact message without comment-only parenthetical
@@ -5665,10 +5904,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       }),
     ).toMatchObject({
       eligible: false,
-      reasons: [
-        '影響範囲と選定理由が記入されていない',
-        '未検証の必須項目と理由が未記入',
-      ],
+      reasons: ['影響範囲と選定理由が記入されていない'],
     });
 
     // Individual 40-char SHA match/length clauses (mismatched base only, mismatched head only, short base only, short head only)
@@ -5930,8 +6166,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(guidePrsOnly).not.toContain('未配信コミット（');
   });
 
-  it('review regression: never falls back to GitHub registration timestamp when cfDeployedAt is invalid (Finding 10)', () => {
-    const selected = selectLatestProductionDeployment([
+  it('never falls back to GitHub registration timestamp when cfDeployedAt is invalid', () => {
+    const selected = latestGuideDeployment([
       {
         id: 101,
         sha: 'a'.repeat(40),
@@ -5966,7 +6202,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(selected).toBeNull();
   });
 
-  it('review regression: consolidates duplicate bot guide comments instead of returning noop (Finding 11a)', () => {
+  it('consolidates duplicate bot guide comments instead of returning noop', () => {
     const pr = makePr({
       number: 78,
       baseSha: 'a'.repeat(40),
@@ -6048,7 +6284,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     });
   });
 
-  it('maintains cross-module parity between evaluateAutoDeployReadiness and deploy-gate evaluateNormalPrRelease (Findings 2 & 8)', () => {
+  it('maintains cross-module parity between evaluateAutoDeployReadiness and deploy-gate evaluateNormalPrRelease', () => {
     const repoFullName = 'rymetry/e2e-zero-to-hero';
     const owners = ['rymetry'];
 
@@ -6108,7 +6344,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         latestDescription: 'v1 at=2026-12-19T00:30:00Z ver=cf-v1 dep=cf-d1',
       },
     ]);
-    const liveStateGuide = selectLatestProductionDeploymentWithStatus([
+    const liveStateGuide = deriveGuideDeploymentState([
       {
         id: 10,
         environment: DEPLOY_RECORD_ENVIRONMENT,
@@ -6120,8 +6356,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     ]);
     expect(liveStateGate.ok).toBe(true);
     expect(liveStateGuide.ok).toBe(true);
-    expect(liveStateGuide.latest?.sha).toBe(liveStateGate.lastDeployed?.sha);
-    expect(liveStateGuide.latest?.deployedAt).toBe(
+    expect(liveStateGuide.lastDeployed?.sha).toBe(
+      liveStateGate.lastDeployed?.sha,
+    );
+    expect(liveStateGuide.lastDeployed?.cfDeployedAt).toBe(
       liveStateGate.lastDeployed?.cfDeployedAt,
     );
 
@@ -6136,7 +6374,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         latestDescription: 'v1 at=not-a-timestamp ver=cf-v2 dep=cf-d2',
       },
     ]);
-    const corruptGuide = selectLatestProductionDeploymentWithStatus([
+    const corruptGuide = deriveGuideDeploymentState([
       {
         id: 11,
         environment: DEPLOY_RECORD_ENVIRONMENT,
@@ -6150,7 +6388,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     ]);
     expect(corruptGate.ok).toBe(false);
     expect(corruptGuide.ok).toBe(false);
-    expect(corruptGuide.latest).toBeNull();
+    expect(corruptGuide.lastDeployed).toBeNull();
 
     const evidenceContext = {
       commentsById: new Map([
@@ -6164,12 +6402,22 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
             lastEditedAt: null,
             edits: [],
             editsTotalCount: 0,
-            body: 'pnpm check・pnpm test・pnpm build 合格',
+            body: boundEvidenceBody('pnpm check・pnpm test・pnpm build 合格'),
+            issue_url: EVIDENCE_ISSUE_URL,
           },
         ],
       ]),
       runsById: new Map([
-        [123456, { exists: true, status: 'completed', conclusion: 'success' }],
+        [
+          123456,
+          {
+            exists: true,
+            status: 'completed',
+            conclusion: 'success',
+            head_sha: HEAD_1,
+            pull_requests: [{ number: 78 }],
+          },
+        ],
       ]),
     };
 
@@ -6183,8 +6431,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       holdState: holdStateGuide.holdState,
       holdIssueNumber: 80,
       holdEventId: holdStateGuide.holdEventId,
-      lastDeployedSha: liveStateGuide.latest?.sha ?? null,
-      lastDeployedAt: liveStateGuide.latest?.deployedAt ?? null,
+      lastDeployedSha: liveStateGuide.lastDeployed?.sha ?? null,
+      lastDeployedAt: liveStateGuide.lastDeployed?.cfDeployedAt ?? null,
       releaseOwners: owners,
       repoFullName,
     };
@@ -6351,7 +6599,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     }
   });
 
-  it('Round 1 regressions: deployment SHA/targetSha validation (B-P2-14), deterministic guide comment sort (B-P2-10), and cumulativeDiffStatus indeterminate propagation (B-P2-15)', () => {
+  it('deployment SHA/targetSha validation, deterministic guide comment sort, and cumulativeDiffStatus indeterminate propagation', () => {
     // 1) B-P2-14: Invalid SHA or mismatched/invalid payload.targetSha on SUCCESS record fails closed
     const validDep = {
       id: 201,
@@ -6362,19 +6610,32 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       payload: {
         schema: DEPLOY_RECORD_SCHEMA,
         deployMode: 'forward',
-        targetSha: DEPLOYED_A.toUpperCase(),
+        targetSha: DEPLOYED_A,
       },
     };
-    expect(selectLatestProductionDeploymentWithStatus([validDep])).toEqual({
+    expect(deriveGuideDeploymentState([validDep])).toMatchObject({
       ok: true,
-      latest: {
+      lastDeployed: {
         sha: DEPLOYED_A,
-        deployedAt: '2026-12-19T01:00:00Z',
+        cfDeployedAt: '2026-12-19T01:00:00Z',
         deployMode: 'forward',
-        deployEventId: 'gh-deployment-201',
-        githubDeploymentId: 201,
+        databaseId: 201,
       },
-      error: null,
+      reason: 'OK',
+      unresolved: [],
+    });
+    expect(
+      deriveGuideDeploymentState([
+        {
+          ...validDep,
+          sha: HEAD_1,
+          payload: { ...validDep.payload, targetSha: HEAD_1.toUpperCase() },
+        },
+      ]),
+    ).toMatchObject({
+      ok: false,
+      reason: 'INVALID_SUCCESS_DEPLOYMENT_SHA',
+      lastDeployed: null,
     });
 
     for (const [label, badDep] of [
@@ -6435,13 +6696,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         },
       ],
     ] as const) {
-      const res = selectLatestProductionDeploymentWithStatus([
-        validDep,
-        badDep,
-      ]);
+      const res = deriveGuideDeploymentState([validDep, badDep]);
       expect(res.ok, label).toBe(false);
-      expect(res.latest, label).toBeNull();
-      expect(res.error, label).toContain('INVALID_SUCCESS_DEPLOYMENT_SHA');
+      expect(res.lastDeployed, label).toBeNull();
+      expect(res.reason, label).toContain('INVALID_SUCCESS_DEPLOYMENT_SHA');
     }
 
     // 2) B-P2-10: findBotGuideComments sorts deterministically by numeric id ascending
@@ -6564,7 +6822,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(defensiveGuide).not.toContain('null...');
   });
 
-  it('Round 1 CLI regressions (B-P2-10, B-P2-15): idempotent 404 deleteComment, strict GraphQL deployments.nodes check, and behind/diverged cumulative compare classification', () => {
+  it('idempotent 404 deleteComment, strict GraphQL deployments.nodes check, and behind/diverged cumulative compare classification', () => {
     // 1) deleteComment treats HTTP 404 as idempotent success, returns true on delete, rethrows non-404
     const deletedCalls: string[][] = [];
     expect(
@@ -6660,7 +6918,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(divergedRes.cumulativeDiffErrorMessage).toContain('diverged');
   });
 
-  it('fails closed with UNTRUSTED_PR_AUTHOR when prAuthor is empty, null, or missing under non-empty releaseOwners while preserving empty releaseOwners skip', () => {
+  it('fails closed with UNTRUSTED_PR_AUTHOR when prAuthor is empty, null, or missing under non-empty releaseOwners and when releaseOwners is empty', () => {
     const validBody = makeV3PrBody();
     const basePr = makePr({
       user: { login: 'rymetry', type: 'User' },
@@ -6698,6 +6956,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         'omitted prAuthor with missing pr.user',
         {
           pr: {
+            baseRef: 'main',
             baseSha: BASE_A,
             headSha: HEAD_1,
             body: validBody,
@@ -6726,8 +6985,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         releaseContext: { ...readyReleaseContext, releaseOwners: [] },
         prAuthor: emptyAuthor,
       });
-      expect(skippedRes.eligible, String(emptyAuthor)).toBe(true);
-      expect(skippedRes.reasons, String(emptyAuthor)).toEqual([]);
+      expect(skippedRes.eligible, String(emptyAuthor)).toBe(false);
+      expect(skippedRes.reasons, String(emptyAuthor)).toEqual([
+        'PR 作成者が RELEASE_OWNERS に含まれないため自動配信対象外（UNTRUSTED_PR_AUTHOR）',
+      ]);
     }
 
     // Non-Dependabot Bot PR reports bot reason without duplicate UNTRUSTED_PR_AUTHOR
@@ -6818,16 +7079,13 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         },
       ],
     ] as const) {
-      const statusRes = selectLatestProductionDeploymentWithStatus([
-        validDep,
-        badDep,
-      ]);
+      const statusRes = deriveGuideDeploymentState([validDep, badDep]);
       expect(statusRes.ok, label).toBe(false);
-      expect(statusRes.latest, label).toBeNull();
-      expect(statusRes.error, label).toContain(
+      expect(statusRes.lastDeployed, label).toBeNull();
+      expect(statusRes.reason, label).toContain(
         'INVALID_SUCCESS_DEPLOYMENT_SHA',
       );
-      expect(selectLatestProductionDeployment([badDep]), label).toBeNull();
+      expect(latestGuideDeployment([badDep]), label).toBeNull();
     }
 
     // Cross-module parity with deploy-gate deriveLiveDeploymentState on omitted targetSha
@@ -6847,8 +7105,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(gateRes.ok).toBe(false);
     expect(gateRes.reason).toBe('INVALID_SUCCESS_DEPLOYMENT_SHA');
 
-    // Non-SUCCESS deployment without targetSha does not block valid SUCCESS selection
-    const withInProgress = selectLatestProductionDeploymentWithStatus([
+    // In-progress record retains last known deployed SHA but marks unresolved state.
+    const withInProgress = deriveGuideDeploymentState([
       validDep,
       {
         id: 306,
@@ -6862,7 +7120,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       },
     ]);
     expect(withInProgress.ok).toBe(true);
-    expect(withInProgress.latest?.sha).toBe(DEPLOYED_A);
+    expect(withInProgress.lastDeployed?.sha).toBe(DEPLOYED_A);
+    expect(withInProgress.unresolved.map((dep) => dep.databaseId)).toEqual([
+      306,
+    ]);
   });
 
   it('hardens deleteComment HTTP 404 detection against wrapped non-404 errors mentioning 404', () => {
@@ -7116,7 +7377,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     ).toThrow('GraphQL hold fetch failed');
   });
 
-  it('P1-1: unifies placeholder, failure, and unverified classification across evaluateVerificationRecords, evaluateAutoDeployReadiness, and evaluateNormalPrRelease', () => {
+  it('unifies placeholder, failure, and unverified classification across evaluateVerificationRecords, evaluateAutoDeployReadiness, and evaluateNormalPrRelease', () => {
     const repoFullName = 'rymetry/e2e-zero-to-hero';
     const owners = ['rymetry'];
 
@@ -7415,14 +7676,12 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(decisionOnlyReadiness.reasons).toContain(
       '影響範囲と選定理由が記入されていない',
     );
-    expect(decisionOnlyReadiness.reasons).toContain(
-      '合格の確認結果・証跡が記入されていない',
-    );
     expect(decisionOnlyGate.ok).toBe(false);
     expect(decisionOnlyGate.reason).toBe('IMPACT_SUMMARY_MISSING');
 
     // Filling all placeholders with valid local prose makes BOTH guide readiness and deploy-gate pass
     const completedSnippetBody = decisionOnlyBody
+      .replace('<合格 / 不合格 / 未検証>', '合格')
       .replace(
         '<変更箇所、影響する章・機能・経路と選定理由>',
         '`docs/release-checklist.md` の直接変更',
@@ -7455,13 +7714,15 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(completedGate.reason).toBe('ELIGIBLE');
   });
 
-  it('P2-5 (Part A): verifies referenced same-repo comments and Actions runs in verifyPrEvidenceReferences and gates evaluateAutoDeployReadiness', () => {
+  it('verifies referenced same-repo comments and Actions runs in verifyPrEvidenceReferences and gates evaluateAutoDeployReadiness', () => {
     const repoFullName = 'rymetry/e2e-zero-to-hero';
 
     // 1) Zero refs -> status: 'none' with zero API calls
     const zeroCalls: string[][] = [];
     expect(
       verifyPrEvidenceReferences({
+        prNumber: 78,
+        headSha: HEAD_1,
         evidenceRefs: [],
         prComments: [],
         repoFullName,
@@ -7478,6 +7739,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     const samePrCalls: string[][] = [];
     expect(
       verifyPrEvidenceReferences({
+        prNumber: 78,
+        headSha: HEAD_1,
         evidenceRefs: [
           { kind: 'comment', commentId: 7001, repo: repoFullName },
         ],
@@ -7485,7 +7748,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
           {
             id: 7001,
             user: { login: 'Rymetry', type: 'User' },
-            body: 'pnpm check・pnpm test・pnpm build 合格',
+            body: boundEvidenceBody('pnpm check・pnpm test・pnpm build 合格'),
+            issue_url: EVIDENCE_ISSUE_URL,
             created_at: '2026-04-10T01:00:00Z',
             updated_at: '2026-04-10T01:00:00Z',
           },
@@ -7502,12 +7766,15 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // 3) Same-PR comment with untrusted author -> invalid (EVIDENCE_COMMENT_UNTRUSTED_AUTHOR)
     const untrustedCommentRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'comment', commentId: 7002, repo: repoFullName }],
       prComments: [
         {
           id: 7002,
           user: { login: 'stranger', type: 'User' },
-          body: 'pnpm check 合格',
+          body: boundEvidenceBody('pnpm check 合格'),
+          issue_url: EVIDENCE_ISSUE_URL,
         },
       ],
       repoFullName,
@@ -7523,6 +7790,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // 4) Same-PR comment with empty HTML comment and empty code fence -> invalid (EVIDENCE_COMMENT_EMPTY)
     const emptyCommentRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'comment', commentId: 7003, repo: repoFullName }],
       prComments: [
         {
@@ -7546,6 +7815,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // 5) Same-PR comment with failed/unverified body -> invalid (EVIDENCE_COMMENT_FAILED_OR_INVALIDATED)
     const failedCommentRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'comment', commentId: 7004, repo: repoFullName }],
       prComments: [
         {
@@ -7568,6 +7839,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     // 6) Cross-issue comment (not in prComments) -> fetches via issues/comments API
     const fetchedApiPaths: string[] = [];
     const crossCommentRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'comment', commentId: 8001, repo: repoFullName }],
       prComments: [],
       repoFullName,
@@ -7577,7 +7850,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         return {
           id: 8001,
           user: { login: 'rymetry', type: 'User' },
-          body: 'pnpm check・pnpm test・pnpm build 合格',
+          body: boundEvidenceBody('pnpm check・pnpm test・pnpm build 合格'),
+          issue_url: EVIDENCE_ISSUE_URL,
           created_at: '2026-04-10T01:00:00Z',
           updated_at: '2026-04-10T01:00:00Z',
         };
@@ -7594,6 +7868,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       stderr: 'gh: Not Found (HTTP 404)',
     });
     const missingCommentRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'comment', commentId: 8002, repo: repoFullName }],
       prComments: [],
       repoFullName,
@@ -7613,6 +7889,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       stderr: 'gh: Internal Server Error (HTTP 500)',
     });
     const errorCommentRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'comment', commentId: 8003, repo: repoFullName }],
       prComments: [],
       repoFullName,
@@ -7629,13 +7907,21 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     // 9) Actions run completed + success -> verified
     const runApiPaths: string[] = [];
     const okRunRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'run', runId: 9001, repo: repoFullName }],
       prComments: [],
       repoFullName,
       releaseOwners: ['rymetry'],
       ghFn: (args) => {
         runApiPaths.push(args.join(' '));
-        return { id: 9001, status: 'completed', conclusion: 'success' };
+        return {
+          id: 9001,
+          status: 'completed',
+          conclusion: 'success',
+          head_sha: HEAD_1,
+          pull_requests: [{ number: 78 }],
+        };
       },
     });
     expect(okRunRes).toEqual({ status: 'verified', reasons: [] });
@@ -7645,6 +7931,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // 10) Actions run missing (HTTP 404) -> invalid (EVIDENCE_RUN_MISSING)
     const missingRunRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'run', runId: 9002, repo: repoFullName }],
       prComments: [],
       repoFullName,
@@ -7660,6 +7948,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // 11) Actions run failed or in_progress -> invalid with status/conclusion
     const failedRunRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [
         { kind: 'run', runId: 9003, repo: repoFullName },
         { kind: 'run', runId: 9004, repo: repoFullName },
@@ -7685,6 +7975,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       stderr: 'gh: Resource not accessible by integration (HTTP 403)',
     });
     const unverifiedRunRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'run', runId: 9005, repo: repoFullName }],
       prComments: [],
       repoFullName,
@@ -7700,6 +7992,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // 13) Mixed invalid + unverified -> status: 'invalid' with all reasons
     const mixedRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [
         { kind: 'comment', commentId: 8002, repo: repoFullName },
         { kind: 'run', runId: 9005, repo: repoFullName },
@@ -7843,7 +8137,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     }
   });
 
-  it('P2-5 (Part B): distinguishes genuine Dependabot PRs from other bots and renders accurate Dependabot guidance without demanding normal-PR memo', () => {
+  it('distinguishes genuine Dependabot PRs from other bots and renders accurate Dependabot guidance without demanding normal-PR memo', () => {
     // 1) isDependabotPr strictly requires type === 'Bot' and dependabot[bot] / dependabot login
     expect(
       isDependabotPr({ user: { login: 'dependabot[bot]', type: 'Bot' } }),
@@ -8126,14 +8420,14 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       expect(resultEval.recordValid, `result:${token}`).toBe(false);
       expect(resultReadiness.eligible, `result:${token}`).toBe(false);
       expect(resultReadiness.reasons, `result:${token}`).toContain(
-        '合格の確認結果・証跡が記入されていない',
+        '合格の確認結果・証跡が記入されていない、または失敗・失効・未完了の記述が含まれている',
       );
       expect(resultGate.ok, `result:${token}`).toBe(false);
       expect(resultGate.reason, `result:${token}`).toBe(
         'EVIDENCE_INVALID_OR_FAILED',
       );
 
-      // Even when BOTH impact and result are none/empty, evaluateAutoDeployReadiness reports BOTH missing fields
+      // The first rejection is the missing impact summary when both fields are empty
       const bothBody = makeV3PrBody({ impact: token, result: token });
       const bothPr = makePr({
         number: 78,
@@ -8150,7 +8444,6 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       expect(bothReadiness.eligible, `both:${token}`).toBe(false);
       expect(bothReadiness.reasons, `both:${token}`).toEqual([
         '影響範囲と選定理由が記入されていない',
-        '合格の確認結果・証跡が記入されていない',
       ]);
     }
   });
@@ -8240,13 +8533,13 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         label: 'pnpm test 失敗',
         body: makeV3PrBody({ result: 'pnpm test 失敗' }),
         expectedReadinessReason:
-          '確認結果・証跡に失敗・失効または未完了の記述が含まれている',
+          '合格の確認結果・証跡が記入されていない、または失敗・失効・未完了の記述が含まれている',
       },
       {
         label: 'pnpm check 合格 | pnpm test 失敗 (unescaped pipe)',
         body: makeV3PrBody({ result: 'pnpm check 合格 | pnpm test 失敗' }),
         expectedReadinessReason:
-          '確認結果・証跡に失敗・失効または未完了の記述が含まれている',
+          '合格の確認結果・証跡が記入されていない、または失敗・失効・未完了の記述が含まれている',
       },
       {
         label: 'pnpm test 失敗 with placeholder and unverified reason',
@@ -8254,7 +8547,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
           result: 'pnpm test 失敗（<EV-xxxx>）',
           unverified: 'X-11: 実機未実施',
         }),
-        expectedReadinessReason: '合格の確認結果・証跡が記入されていない',
+        expectedReadinessReason:
+          '合格の確認結果・証跡が記入されていない、または失敗・失効・未完了の記述が含まれている',
       },
       {
         label: 'TBD with unverified reason',
@@ -8262,7 +8556,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
           result: 'TBD',
           unverified: 'X-11: 実機未実施',
         }),
-        expectedReadinessReason: '合格の確認結果・証跡が記入されていない',
+        expectedReadinessReason:
+          '合格の確認結果・証跡が記入されていない、または失敗・失効・未完了の記述が含まれている',
       },
     ];
     expect(failureCases.length).toBeGreaterThan(0);
@@ -8417,12 +8712,15 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // verifyPrEvidenceReferences with releaseOwners: [] MUST return status: 'unverified' (never 'verified')
     const samePrEmptyOwnersRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'comment', commentId: 7101, repo: repoFullName }],
       prComments: [
         {
           id: 7101,
           user: { login: 'rymetry', type: 'User' },
-          body: 'pnpm check・pnpm test・pnpm build 合格',
+          body: boundEvidenceBody('pnpm check・pnpm test・pnpm build 合格'),
+          issue_url: EVIDENCE_ISSUE_URL,
         },
       ],
       repoFullName,
@@ -8438,6 +8736,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // Cross-issue fetched comments (2 refs) with releaseOwners: [] return deduplicated 'unverified' reason
     const fetchedEmptyOwnersRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [
         { kind: 'comment', commentId: 7103, repo: repoFullName },
         { kind: 'comment', commentId: 7104, repo: repoFullName },
@@ -8448,7 +8748,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       ghFn: (args) => ({
         id: args[1].endsWith('/7103') ? 7103 : 7104,
         user: { login: 'rymetry', type: 'User' },
-        body: 'pnpm check 合格',
+        body: boundEvidenceBody('pnpm check 合格'),
+        issue_url: EVIDENCE_ISSUE_URL,
       }),
     });
     expect(fetchedEmptyOwnersRes).toEqual({
@@ -8478,9 +8779,11 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       evidenceVerification: samePrEmptyOwnersRes,
     });
     expect(readiness.eligible).toBe(false);
-    expect(readiness.reasons).toEqual([expectedReason]);
-    expect(readiness.label).not.toContain('自動配信対象');
-    expect(readiness.label).toContain('確認待ち');
+    expect(readiness.reasons).toEqual([
+      'PR 作成者が RELEASE_OWNERS に含まれないため自動配信対象外（UNTRUSTED_PR_AUTHOR）',
+      expectedReason,
+    ]);
+    expect(readiness.label).toContain('マージのみ');
   });
 
   it('rejects cross-repo references in verifyPrEvidenceReferences with ZERO ghFn calls', () => {
@@ -8489,6 +8792,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     // 1) Cross-repo comment and run refs (even if prComments has a colliding commentId) -> invalid with ZERO ghFn calls
     const ghCalls: string[][] = [];
     const crossRepoRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [
         { kind: 'comment', commentId: 7201, repo: 'evil/repo' },
         { kind: 'run', runId: 9201, repo: 'evil/repo' },
@@ -8497,7 +8802,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         {
           id: 7201,
           user: { login: 'rymetry', type: 'User' },
-          body: 'pnpm check 合格',
+          body: boundEvidenceBody('pnpm check 合格'),
+          issue_url: EVIDENCE_ISSUE_URL,
           created_at: '2026-04-10T01:00:00Z',
           updated_at: '2026-04-10T01:00:00Z',
         },
@@ -8521,6 +8827,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     // 2) Missing/blank/non-string ref.repo or missing repoFullName also fail closed with ZERO ghFn calls
     const emptyRepoCalls: string[][] = [];
     const emptyRefRepoRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [
         { kind: 'run', runId: 9202, repo: '' },
         {
@@ -8545,6 +8853,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(emptyRepoCalls).toHaveLength(0);
 
     const missingTargetRepoRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'run', runId: 9203, repo: repoFullName }],
       prComments: [],
       repoFullName: null,
@@ -8563,6 +8873,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     // 3) Paired positive case: case-insensitive same-repo match succeeds
     const sameRepoCaseCalls: string[][] = [];
     const sameRepoCaseRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [
         {
           kind: 'comment',
@@ -8579,7 +8891,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         {
           id: 7201,
           user: { login: 'rymetry', type: 'User' },
-          body: 'pnpm check 合格',
+          body: boundEvidenceBody('pnpm check 合格'),
+          issue_url: EVIDENCE_ISSUE_URL,
           created_at: '2026-04-10T01:00:00Z',
           updated_at: '2026-04-10T01:00:00Z',
         },
@@ -8588,7 +8901,13 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       releaseOwners: ['rymetry'],
       ghFn: (args) => {
         sameRepoCaseCalls.push(args);
-        return { id: 9204, status: 'completed', conclusion: 'success' };
+        return {
+          id: 9204,
+          status: 'completed',
+          conclusion: 'success',
+          head_sha: HEAD_1,
+          pull_requests: [{ number: 78 }],
+        };
       },
     });
     expect(sameRepoCaseRes).toEqual({ status: 'verified', reasons: [] });
@@ -8614,6 +8933,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         `| head SHA | \`${headSha}\` |`,
         '| 保留解除基準 | `CE_1` |',
         '| 影響範囲と選定理由 | `scripts/lib/deploy-gate.mjs` を変更 |',
+        '| 公開前必須結果 | 合格 |',
         '| 確認結果・証跡リンク | pnpm check / pnpm test 合格 |',
         `| 未検証の必須項目と理由 | ${unverifiedVal} |`,
         '| 公開前判定 | 公開可能 |',
@@ -8639,7 +8959,10 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     const runAllThree = (unverifiedVal: string) => {
       const body = makePrBody(unverifiedVal);
       const pr = {
+        audit: { ok: true, reason: 'UNEDITED_CREATED_AT' },
+        requiredCheckPassed: true,
         number: 78,
+        baseRef: 'main',
         baseSha,
         headSha,
         body,
@@ -8732,7 +9055,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     }
   });
 
-  it('P2-4: treats edited or timestamp-missing referenced comments as unverified in verifyPrEvidenceReferences and planVerificationGuide while keeping invalid comments invalid', () => {
+  it('treats edited or timestamp-missing referenced comments as unverified in verifyPrEvidenceReferences and planVerificationGuide while keeping invalid comments invalid', () => {
     const repoFullName = 'rymetry/e2e-zero-to-hero';
     const baseImpact = analyzeImpact({
       prFiles: [{ status: 'M', path: 'docs/release-checklist.md' }],
@@ -8757,6 +9080,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // (a) Edited owner comment (updated_at > created_at) -> unverified, guide renders 配信ゲート確認待ち (NOT 自動配信対象)
     const editedSamePrRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [
         { kind: 'comment', commentId: 7301, repo: repoFullName },
         { kind: 'comment', commentId: 7301, repo: repoFullName },
@@ -8765,7 +9090,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         {
           id: 7301,
           user: { login: 'rymetry', type: 'User' },
-          body: 'pnpm check 合格',
+          body: boundEvidenceBody('pnpm check 合格'),
+          issue_url: EVIDENCE_ISSUE_URL,
           created_at: '2026-04-10T01:00:00Z',
           updated_at: '2026-04-10T01:05:00Z',
         },
@@ -8785,6 +9111,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // Cross-issue fetched edited comment and updated_at < created_at skew also become unverified
     const editedFetchedRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [
         { kind: 'comment', commentId: 7302, repo: repoFullName },
         { kind: 'comment', commentId: 7303, repo: repoFullName },
@@ -8797,14 +9125,16 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
           ? {
               id: 7302,
               user: { login: 'rymetry', type: 'User' },
-              body: 'pnpm check 合格',
+              body: boundEvidenceBody('pnpm check 合格'),
+              issue_url: EVIDENCE_ISSUE_URL,
               created_at: '2026-04-10T01:00:00Z',
               updated_at: '2026-04-10T01:00:01Z',
             }
           : {
               id: 7303,
               user: { login: 'rymetry', type: 'User' },
-              body: 'pnpm check 合格',
+              body: boundEvidenceBody('pnpm check 合格'),
+              issue_url: EVIDENCE_ISSUE_URL,
               created_at: '2026-04-10T01:05:00Z',
               updated_at: '2026-04-10T01:00:00Z',
             },
@@ -8889,6 +9219,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     for (const tc of missingOrInvalidTimestampCases) {
       const res = verifyPrEvidenceReferences({
+        prNumber: 78,
+        headSha: HEAD_1,
         evidenceRefs: [
           { kind: 'comment', commentId: tc.commentId, repo: repoFullName },
           { kind: 'comment', commentId: tc.commentId, repo: repoFullName },
@@ -8897,7 +9229,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
           {
             id: tc.commentId,
             user: { login: 'rymetry', type: 'User' },
-            body: 'pnpm check 合格',
+            body: boundEvidenceBody('pnpm check 合格'),
+            issue_url: EVIDENCE_ISSUE_URL,
             ...(tc.created_at !== undefined
               ? { created_at: tc.created_at }
               : {}),
@@ -8922,6 +9255,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // (c) Edited comment with failing body (X-04 不合格) or untrusted author -> STILL invalid (NOT unverified)
     const editedFailedRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'comment', commentId: 7321, repo: repoFullName }],
       prComments: [
         {
@@ -8946,12 +9281,15 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     });
 
     const editedUntrustedRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [{ kind: 'comment', commentId: 7322, repo: repoFullName }],
       prComments: [
         {
           id: 7322,
           user: { login: 'stranger', type: 'User' },
-          body: 'pnpm check 合格',
+          body: boundEvidenceBody('pnpm check 合格'),
+          issue_url: EVIDENCE_ISSUE_URL,
           created_at: '2026-04-10T01:00:00Z',
           updated_at: '2026-04-10T02:00:00Z',
         },
@@ -8971,6 +9309,8 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
 
     // (d) Unedited owner comment (created_at === updated_at, including equivalent TZ offset) -> verified & 自動配信対象
     const uneditedRes = verifyPrEvidenceReferences({
+      prNumber: 78,
+      headSha: HEAD_1,
       evidenceRefs: [
         { kind: 'comment', commentId: 7331, repo: repoFullName },
         { kind: 'comment', commentId: 7332, repo: repoFullName },
@@ -8979,14 +9319,16 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
         {
           id: 7331,
           user: { login: 'rymetry', type: 'User' },
-          body: 'pnpm check 合格',
+          body: boundEvidenceBody('pnpm check 合格'),
+          issue_url: EVIDENCE_ISSUE_URL,
           created_at: '2026-04-10T01:00:00Z',
           updated_at: '2026-04-10T01:00:00Z',
         },
         {
           id: 7332,
           user: { login: 'rymetry', type: 'User' },
-          body: 'pnpm test 合格',
+          body: boundEvidenceBody('pnpm test 合格'),
+          issue_url: EVIDENCE_ISSUE_URL,
           created_at: '2026-04-10T01:00:00Z',
           updated_at: '2026-04-10T10:00:00+09:00',
         },
@@ -9019,16 +9361,19 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     );
   });
 
-  it('P1-2: inspects fenced logs inside referenced evidence comments while keeping parseCanonicalPrMemo ignoring fenced memo examples', () => {
+  it('inspects fenced logs inside referenced evidence comments while keeping parseCanonicalPrMemo ignoring fenced memo examples', () => {
     const repoFullName = 'rymetry/e2e-zero-to-hero';
     const checkCommentBody = (commentId: number, body: string) =>
       verifyPrEvidenceReferences({
+        prNumber: 78,
+        headSha: HEAD_1,
         evidenceRefs: [{ kind: 'comment', commentId, repo: repoFullName }],
         prComments: [
           {
             id: commentId,
             user: { login: 'rymetry', type: 'User' },
             body,
+            issue_url: EVIDENCE_ISSUE_URL,
             created_at: '2026-04-10T01:00:00Z',
             updated_at: '2026-04-10T01:00:00Z',
           },
@@ -9090,10 +9435,12 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       ok: true,
       reason: 'OK',
     });
-    expect(checkCommentBody(7405, passingFenceBody)).toEqual({
-      status: 'verified',
-      reasons: [],
-    });
+    expect(checkCommentBody(7405, boundEvidenceBody(passingFenceBody))).toEqual(
+      {
+        status: 'verified',
+        reasons: [],
+      },
+    );
 
     // 5) Filled official verification matrix (matching docs/curriculum-verification-matrix.md lines 415-426) -> verified
     const filledOfficialMatrixBody = [
@@ -9134,7 +9481,9 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       ok: true,
       reason: 'OK',
     });
-    expect(checkCommentBody(7406, filledOfficialMatrixBody)).toEqual({
+    expect(
+      checkCommentBody(7406, boundEvidenceBody(filledOfficialMatrixBody)),
+    ).toEqual({
       status: 'verified',
       reasons: [],
     });
@@ -9181,7 +9530,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     expect(parsedRealMemo.memo.evidenceCell).toBe('pnpm check 合格');
   });
 
-  it('P1-1: maintains 3-evaluator parity across evaluateVerificationRecords, planVerificationGuide, and evaluateNormalPrRelease for labeled failure counts and valid zero-failure summaries', () => {
+  it('maintains 3-evaluator parity across evaluateVerificationRecords, planVerificationGuide, and evaluateNormalPrRelease for labeled failure counts and valid zero-failure summaries', () => {
     const repoFullName = 'rymetry/e2e-zero-to-hero';
     const owners = ['rymetry'];
     const baseImpact = analyzeImpact({
@@ -9395,7 +9744,7 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     }
   });
 
-  it('Re-review 24b6355 P2-4: shows 配信ゲート確認待ち (never 自動配信対象) with re-check guidance when cumulativeDiffStatus is behind, diverged, truncated, or error', () => {
+  it('shows 配信ゲート確認待ち (never 自動配信対象) with re-check guidance when cumulativeDiffStatus is behind, diverged, truncated, or error', () => {
     const body = [
       '### 差分検証メモ',
       '',
@@ -9406,12 +9755,15 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
       `| head SHA | \`${HEAD_1}\` |`,
       `| 保留解除基準 | \`${HOLD_EVENT_1}\` |`,
       '| 影響範囲と選定理由 | scripts/ |',
+      '| 公開前必須結果 | 合格 |',
       '| 確認結果・証跡リンク | pnpm check 合格 |',
       '| 未検証の必須項目と理由 | なし（公開時必須の観点 18・X-14 はデプロイ後に確認） |',
       '| 公開前判定 | 公開可能 |',
     ].join('\n');
     const pr = {
       number: 78,
+      audit: { ok: true, reason: 'UNEDITED_CREATED_AT' },
+      requiredCheckPassed: true,
       baseRef: 'main',
       baseSha: BASE_A,
       headSha: HEAD_1,

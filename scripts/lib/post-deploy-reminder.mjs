@@ -10,7 +10,7 @@ import {
 export { DEPLOY_RECORD_ENVIRONMENT, DEPLOY_RECORD_SCHEMA };
 
 /**
- * @typedef {'forward' | 'early-deploy' | 'rollback'} DeployMode
+ * @typedef {'forward' | 'catch-up' | 'early-deploy' | 'rollback'} DeployMode
  * @typedef {'success' | 'failure' | 'aborted' | 'in_progress' | 'missing' | 'unknown'} DeployStatus
  * @typedef {'公開可能' | '公開保留'} PreReleaseDecision
  * @typedef {'公開可能' | '公開保留' | '未確認'} ReminderPreReleaseDecision
@@ -189,11 +189,6 @@ const LIVE_MATCH_PENDING_CLASSIFICATIONS = {
   },
 };
 
-/** @param {string | null | undefined} text */
-function firstLine(text) {
-  return text?.split(/\r?\n/, 1)[0];
-}
-
 /** @param {unknown} value */
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -247,7 +242,8 @@ export function parseDeployStatusDescription(description) {
  * @returns {DeployMode}
  */
 function normalizeDeployMode(raw) {
-  if (raw === 'early-deploy' || raw === 'rollback') return raw;
+  if (raw === 'catch-up' || raw === 'early-deploy' || raw === 'rollback')
+    return raw;
   return 'forward';
 }
 
@@ -273,10 +269,13 @@ export function formatReminderMarker(deployEventId, sha) {
  * @returns {{ deployEventId: string, sha: string } | null}
  */
 export function parseReminderMarker(text) {
-  const line = firstLine(text);
-  if (!line) return null;
-  const match = REMINDER_MARKER_V2_LINE.exec(line);
-  if (!match) return null;
+  const lines = text?.split(/\r?\n/) ?? [];
+  const markers = lines.flatMap((line) => {
+    const match = REMINDER_MARKER_V2_LINE.exec(line);
+    return match ? [match] : [];
+  });
+  if (markers.length !== 1) return null;
+  const [match] = markers;
   try {
     const parsed = JSON.parse(match[1]);
     if (!isPlainObject(parsed)) return null;
@@ -493,7 +492,7 @@ export function findTrackingIssueCandidates(
   return issues.filter(
     (issue) =>
       !issue.pull_request &&
-      firstLine(issue.body) === TRACKING_ISSUE_MARKER &&
+      issue.body?.includes(TRACKING_ISSUE_MARKER) &&
       typeof issue.user?.login === 'string' &&
       allowed.has(issue.user.login.trim().toLowerCase()),
   );
@@ -623,9 +622,9 @@ export function classifyPostDeployObservation(observation) {
  */
 export function renderReminderComment(target, extra = {}) {
   const marker = formatReminderMarker(target.deployEventId, target.targetSha);
-  const siteUrl =
-    extra.siteUrl || 'https://e2e-zero-to-hero.rymetry.workers.dev';
-  const buildInfoUrl = `${siteUrl.replace(/\/$/, '')}/build-info.json`;
+  const buildInfoUrl = extra.siteUrl
+    ? `${extra.siteUrl.replace(/\/$/, '')}/build-info.json`
+    : '/build-info.json（SITE_URL 未設定）';
   const pullRequests = extra.includedPullRequests ?? [];
   const lookupFailedCount =
     typeof extra.lookupFailedCount === 'number' && extra.lookupFailedCount > 0
@@ -646,6 +645,13 @@ export function renderReminderComment(target, extra = {}) {
     (pr) => pr.authorLogin === 'dependabot[bot]',
   ).length;
   const deployLabel = DEPLOY_STATUS_LABELS[target.deployStatus];
+  const observation = classifyPostDeployObservation({
+    targetSha: target.targetSha,
+    preReleaseDecision: target.preReleaseDecision,
+    deployStatus: target.deployStatus,
+    liveRunningSha: extra.liveRunningSha ?? null,
+    viewpoint18Result: 'not_started',
+  });
 
   const tableRows = [
     '| 項目 | 値 |',
@@ -666,6 +672,7 @@ export function renderReminderComment(target, extra = {}) {
   tableRows.push(
     `| 配信時の公開前判定 | \`${target.preReleaseDecision}\` |`,
     `| 配信ステータス | ${deployLabel} |`,
+    `| 通知時の判定 | ${observation.postDeployStatus} |`,
     `| Cloudflare 配信日時 | ${target.deployedAt ? `\`${target.deployedAt}\`` : '未記録'} |`,
     `| Cloudflare Version / Deployment ID | \`${target.cloudflareVersionId ?? '未記録'}\` / \`${target.cloudflareDeploymentId ?? '未記録'}\` |`,
     `| GitHub Deployment ID | ${target.githubDeploymentId !== null ? `\`#${target.githubDeploymentId}\`` : '未記録'} |`,
@@ -704,6 +711,13 @@ export function renderReminderComment(target, extra = {}) {
     lines.push(
       '',
       '> **注意（配信直後の公開 SHA 未取得）**: 配信（切り戻し）直後の公開 URL `/build-info.json` 観測に失敗しました（`probe=unknown`）。現在の観測で一致していても、切り戻し後の公開サイト反映状況と稼働 SHA を観点 18 で必ず確認してください。',
+    );
+  }
+
+  if (extra.liveRunningSha && extra.liveRunningSha !== target.targetSha) {
+    lines.push(
+      '',
+      '> **警告（公開 SHA 不一致）**: 観測した公開 URL の稼働 SHA がこの配信の対象 SHA と一致していません。後続配信がある場合も、最新の実配信記録と現在の稼働 SHA を照合し、対象版の観点 18 の確認結果を区別して記録してください。',
     );
   }
 

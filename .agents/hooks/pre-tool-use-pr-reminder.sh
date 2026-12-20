@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# gh pr create 実行前に差分検証メモの記入を案内する軽量 hook（非ブロック、常に exit 0）。
-# 対象構文: 単一・連結コマンド、env/command ラッパー、引用符・ヒアドキュメント・コメント、単純な then/do/else/! 前置。
+# gh pr create / new 実行前に差分検証メモの記入を案内する軽量 hook（非ブロック、常に exit 0）。
+# 対象構文: 単一・連結コマンド、env/command ラッパー、引用符・ヒアドキュメント・コメント、単純な if/then/do/else/! 前置、$(...) のコマンド置換。
 # 対象外: elif/case/eval/シェル関数・エイリアスなどの複雑な制御構文（GitHub Actions の pr-verification.yml で担保）。
 set -uo pipefail
 
@@ -10,7 +10,7 @@ IFS= read -r -d '' input || true
 [ "${#input}" -gt 65536 ] && exit 0
 
 case "$input" in
-  *gh*pr*create*) ;;
+  *gh*pr*create*|*gh*pr*new*) ;;
   *) exit 0 ;;
 esac
 
@@ -39,8 +39,26 @@ matched="$(jq -r '
   def start_heredoc_if_queued:
     if (.hd_queue | length) > 0 then .in_hd = true | .hd_line = "" else . end;
 
+  def command_frame:
+    {
+      cur: [], tok: "", has: false,
+      q: "none", esc: false, comment: false, dollar: false,
+      redir: "none", hd_strip: false,
+      hd_queue: [], in_hd: false, hd_line: "", group_depth: 0
+    };
+
+  def begin_substitution:
+    .tok += "()" | .has = true
+    | .frames += [del(.cmds, .frames)]
+    | {cmds, frames} + command_frame;
+
+  def end_substitution:
+    flush_cmd
+    | .frames[-1] + {cmds, frames: .frames[:-1]};
+
   def consume_unquoted($ch):
     if $ch == "\\" then .esc = true
+    elif $ch == "$" then .tok += $ch | .has = true | .dollar = true
     elif $ch == "\u0027" then .q = "single" | .has = true
     elif $ch == "\"" then .q = "double" | .has = true
     elif ($ch == "#" and (.has | not)) then
@@ -55,7 +73,13 @@ matched="$(jq -r '
       flush_word
     elif $ch == "\n" then
       flush_cmd | start_heredoc_if_queued
-    elif ($ch == ";" or $ch == "&" or $ch == "|" or $ch == "(" or $ch == ")" or $ch == "`") then
+    elif $ch == "(" then
+      flush_cmd | .group_depth += 1
+    elif $ch == ")" then
+      if (.frames | length) > 0 and .group_depth == 0 then end_substitution
+      else flush_cmd | .group_depth = ([.group_depth - 1, 0] | max)
+      end
+    elif ($ch == ";" or $ch == "&" or $ch == "|" or $ch == "`") then
       flush_cmd
     else
       .tok += $ch | .has = true
@@ -66,13 +90,9 @@ matched="$(jq -r '
       [[flatten[] | tostring]]
     elif type == "string" then
       reduce (split("")[]) as $ch (
-        {
-          cmds: [], cur: [], tok: "", has: false,
-          q: "none", esc: false, comment: false,
-          redir: "none", hd_strip: false,
-          hd_queue: [], in_hd: false, hd_line: ""
-        };
-        if .in_hd then
+        ({cmds: [], frames: []} + command_frame);
+        .dollar as $after_dollar | .dollar = false
+        | if .in_hd then
           if $ch == "\n" then
             (.hd_queue[0]) as $hd
             | (.hd_line | sub("\r$"; "") | if $hd.strip then sub("^\t+"; "") else . end) as $line
@@ -102,9 +122,12 @@ matched="$(jq -r '
           if $ch == "\u0027" then .q = "none"
           else .tok += $ch | .has = true
           end
+        elif $after_dollar and $ch == "(" then
+          begin_substitution
         elif .q == "double" then
           if $ch == "\"" then .q = "none"
           elif $ch == "\\" then .esc = true
+          elif $ch == "$" then .tok += $ch | .has = true | .dollar = true
           else .tok += $ch | .has = true
           end
         elif .redir == "lt1" then
@@ -161,7 +184,7 @@ matched="$(jq -r '
       elif . == "start" then
         if ($w | is_gh_cmd) then "gh"
         elif ($w | is_env_assign) then "start"
-        elif ($w == "then" or $w == "do" or $w == "else" or $w == "!") then "start"
+        elif ($w == "if" or $w == "then" or $w == "do" or $w == "else" or $w == "!") then "start"
         elif $w == "command" then "cmd_wrapper"
         elif ($w | is_env_cmd) then "env_wrapper"
         else "reject"
@@ -200,7 +223,7 @@ matched="$(jq -r '
         end
       elif . == "gh_opt_val" then "gh"
       elif . == "pr" then
-        if $w == "create" then "create_args"
+        if $w == "create" or $w == "new" then "create_args"
         elif ($w == "-R" or $w == "--repo" or $w == "--hostname") then "pr_opt_val"
         elif (($w | is_help_flag) or $w == "help") then "reject"
         elif ($w | startswith("-")) then "pr"
@@ -223,7 +246,8 @@ matched="$(jq -r '
 ' <<<"$input" 2>/dev/null)" || exit 0
 
 if [ "$matched" = true ]; then
-  printf '%s\n' '{"systemMessage":"PR 本文の「### 差分検証メモ」に検証結果と公開前判定を記入してください。長い証跡はコメントに置き、本文から #issuecomment-<id> で参照できます。記入済みなら追加投稿は不要です。"}'
+  jq -cn --arg message 'PR 本文の「### 差分検証メモ」に検証結果と公開前判定を記入してください。長い証跡はコメントに置き、本文から #issuecomment-<id> で参照できます。記入済みなら追加投稿は不要です。' \
+    '{systemMessage: $message, hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $message}}'
 fi
 
 exit 0

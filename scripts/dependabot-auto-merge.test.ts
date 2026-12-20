@@ -165,6 +165,34 @@ describe('checkLivePausedStatus', () => {
     expect(called).toBe(false);
   });
 
+  it.each(['TRUE', 'True', '1', 'yes', 'on', 'tru'])(
+    'pauses when the variable is %s in either source',
+    (value) => {
+      const ghJson = (args: string[]) => {
+        if (args[1]?.includes('/workflows/')) return { state: 'active' };
+        return { value };
+      };
+      expect(
+        checkLivePausedStatus({ repo: REPO, envPaused: value, ghJson }),
+      ).toMatchObject({ paused: true, reason: 'ENV_PAUSED' });
+      expect(checkLivePausedStatus({ repo: REPO, ghJson })).toMatchObject({
+        paused: true,
+        reason: 'LIVE_VAR_PAUSED',
+      });
+    },
+  );
+
+  it.each(['', '  ', 'false', 'False', ' FALSE '])(
+    'permits auto-merge with an inactive pause value %j',
+    (value) => {
+      const ghJson = (args: string[]) =>
+        args[1]?.includes('/workflows/') ? { state: 'active' } : { value };
+      expect(
+        checkLivePausedStatus({ repo: REPO, envPaused: value, ghJson }),
+      ).toMatchObject({ paused: false, reason: 'ACTIVE' });
+    },
+  );
+
   it('returns WORKFLOW_DISABLED when workflow state is not active', () => {
     const res = checkLivePausedStatus({
       repo: REPO,
@@ -802,6 +830,112 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
     expect(activeNonExactBot.disabledStaleAutoMerge).toBe(false);
 
     expect(calls).toEqual([]);
+  });
+
+  it.each([
+    [{ __typename: 'Bot', login: 'dependabot' }, true, false],
+    [{ __typename: 'User', login: 'operator' }, false, false],
+    [{ __typename: 'Bot', login: 'dependabot' }, false, true],
+  ] as const)(
+    'cleans up an existing reservation after evaluation fails for %j (disable=%s, dryRun=%s)',
+    (author, shouldDisable, dryRun) => {
+      const effects: string[] = [];
+      const evaluationError = new Error('commits API unavailable');
+      let reservation: object | null = { mergeMethod: 'SQUASH' };
+      expect(() =>
+        runDependabotAutoMerge({
+          argv: dryRun ? ['--dry-run'] : [],
+          env: { GH_REPO: REPO, PR_NUMBER: '101' },
+          fetchLiveDependabotPrContext: () => {
+            throw evaluationError;
+          },
+          ghJson: (args) => {
+            const query = args.join(' ');
+            if (args[1]?.includes('/workflows/')) return { state: 'active' };
+            if (args[1]?.includes('/variables/'))
+              throw makeHttpError(404, 'Not Found');
+            if (query.includes('ReadDependabotPrLightweightMeta')) {
+              return {
+                data: {
+                  repository: {
+                    pullRequest: {
+                      id: PR_NODE_ID,
+                      number: 101,
+                      state: 'OPEN',
+                      merged: false,
+                      headRefOid: HEAD_SHA,
+                      author,
+                      autoMergeRequest: reservation,
+                    },
+                  },
+                },
+              };
+            }
+            if (query.includes('disablePullRequestAutoMerge')) {
+              effects.push('disable');
+              reservation = null;
+              return {};
+            }
+            if (query.includes('ReadDependabotAutoMergeState')) {
+              effects.push('read-back');
+              return {
+                data: {
+                  repository: {
+                    pullRequest: {
+                      id: PR_NODE_ID,
+                      autoMergeRequest: reservation,
+                    },
+                  },
+                },
+              };
+            }
+            throw new Error(`Unexpected ghJson: ${query}`);
+          },
+          ghSend: () => {
+            effects.push('write');
+            return {};
+          },
+          appendStepSummary: () => {},
+          log: () => {},
+        }),
+      ).toThrow(evaluationError);
+      expect(effects).toEqual(shouldDisable ? ['disable', 'read-back'] : []);
+      expect(reservation).toEqual(
+        shouldDisable ? null : { mergeMethod: 'SQUASH' },
+      );
+    },
+  );
+
+  it('reports both the evaluation failure and the inability to check for a reservation', () => {
+    const writes: string[] = [];
+    expect(() =>
+      runDependabotAutoMerge({
+        argv: [],
+        env: { GH_REPO: REPO, PR_NUMBER: '101' },
+        fetchLiveDependabotPrContext: () => {
+          throw new Error('commits API unavailable');
+        },
+        ghJson: (args) => {
+          if (args[1]?.includes('/workflows/')) return { state: 'active' };
+          if (args[1]?.includes('/variables/'))
+            throw makeHttpError(404, 'Not Found');
+          if (args.join(' ').includes('ReadDependabotPrLightweightMeta')) {
+            throw new Error('GraphQL unavailable');
+          }
+          writes.push(args.join(' '));
+          return {};
+        },
+        ghSend: () => {
+          writes.push('write');
+          return {};
+        },
+        appendStepSummary: () => {},
+        log: () => {},
+      }),
+    ).toThrow(
+      'PR #101 の評価に失敗し、自動マージ予約の解除も確認できませんでした: Error: commits API unavailable / Error: GraphQL unavailable',
+    );
+    expect(writes).toEqual([]);
   });
 
   it('disables existing autoMerge reservation and verifies read-back null when PR changes to MAJOR_NPM_UPDATE', () => {

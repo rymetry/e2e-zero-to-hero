@@ -55,8 +55,16 @@ describe('release evidence contract', () => {
       '未実施',
       '実施予定',
       'ローカル Found 3 errors',
-    ])
+    ]) {
       expect(check(memo(text)), text).toBe(false);
+      expect(verifyEvidenceCommentBody(`${evidence()}\n${text}`).ok, text).toBe(
+        false,
+      );
+    }
+    for (const text of ['未検証項目: なし', '失敗したテストはありません。']) {
+      expect(verifyEvidenceCommentBody(text).ok, text).toBe(true);
+      expect(check(memo(text)), text).toBe(true);
+    }
   });
   it.each([
     '| 公開前判定 | 公開保留',
@@ -64,7 +72,7 @@ describe('release evidence contract', () => {
     '| 公開\u200b前判定 | 公開保留 |',
     '| 公開前必須結果 | 不合格',
   ])('rejects ambiguous rows %s', (row) => {
-    expect(check(memo('ローカル') + '\n' + row)).toBe(false);
+    expect(check(`${memo('ローカル')}\n${row}`)).toBe(false);
   });
   it('checks PR and revision on both delivery and preview', () => {
     const commentRefs = [{ kind: 'comment' as const, commentId: 12, repo }];
@@ -76,7 +84,7 @@ describe('release evidence contract', () => {
       [evidence('不合格'), 81, false],
       [evidence('合格', 'b'.repeat(40)), 81, false],
       ['Found 3 errors', 81, false],
-      [evidence() + '\n| 公開前必須結果 | 不合格 |', 81, false],
+      [`${evidence()}\n| 公開前必須結果 | 不合格 |`, 81, false],
     ] as const) {
       const comment = {
         exists: true,
@@ -85,6 +93,8 @@ describe('release evidence contract', () => {
         author: 'owner',
         user: { login: 'owner' },
         editor: null,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
         createdAt: '2026-12-01T00:00:00Z',
         edits: [],
         lastEditedAt: null,

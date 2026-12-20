@@ -91,7 +91,6 @@ import {
 export const BUNDLE_VERSION = 1;
 export const DEPENDABOT_LOGIN = 'dependabot[bot]';
 export const ALLOWED_SKILLS = allowedSkillsForPackages();
-export const ALLOWED_SYMLINKS = allowedSymlinksForPackages();
 export const ALLOWED_FILE_MODE = '100644';
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
@@ -169,7 +168,9 @@ export function isSafeRelativePosixPath(path) {
       segment.length === 0 ||
       segment === '.' ||
       segment === '..' ||
-      segment === '.git'
+      ['.git', '.gitignore', '.gitattributes', '.gitmodules'].includes(
+        segment.toLowerCase(),
+      )
     ) {
       return false;
     }

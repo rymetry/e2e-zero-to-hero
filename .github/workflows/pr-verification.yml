@@ -5,6 +5,12 @@ on:
     types: [opened, reopened, synchronize, edited]
   issue_comment:
     types: [created, edited, deleted]
+  issues:
+    types: [closed, reopened]
+  workflow_run:
+    workflows: [CI, Deploy Production, Deploy Production (Manual Operations)]
+    types: [completed]
+  deployment_status:
   push:
     branches: [main]
   schedule:
@@ -18,6 +24,11 @@ on:
         default: ''
 
 permissions: {}
+
+concurrency:
+  group: pr-verification
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   check-pr:
@@ -35,9 +46,6 @@ jobs:
       issues: read
       deployments: read
       actions: read
-    concurrency:
-      group: pr-verification-pr-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
-      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -47,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -60,6 +69,11 @@ jobs:
     if: >-
       github.event_name == 'push' ||
       github.event_name == 'schedule' ||
+      (github.event_name == 'issues' &&
+      format('{0}', github.event.issue.number) == vars.RELEASE_HOLD_ISSUE_NUMBER) ||
+      (github.event_name == 'deployment_status' &&
+      github.event.deployment.environment == 'production-release') ||
+      github.event_name == 'workflow_run' ||
       (github.event_name == 'workflow_dispatch' && inputs.pr_number == '')
     runs-on: ubuntu-latest
     permissions:
@@ -68,9 +82,6 @@ jobs:
       issues: read
       deployments: read
       actions: read
-    concurrency:
-      group: pr-verification-all
-      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -79,6 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

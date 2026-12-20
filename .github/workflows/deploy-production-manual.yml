@@ -38,8 +38,13 @@ on:
         type: string
         required: false
         default: ''
+      legacy_baseline_build_id:
+        description: '旧版の build-info.json 未提供時のみ、移行時に SHA と実配信を照合した Workers Builds ID'
+        type: string
+        required: false
+        default: ''
       reason:
-        description: '実行理由（catch-up / early-deploy / rollback / 手動 reconcile で必須）'
+        description: '実行理由（catch-up / early-deploy / rollback / 手動 reconcile / 旧版 seed-baseline で必須）'
         type: string
         required: false
         default: ''
@@ -73,6 +78,7 @@ jobs:
       deploy_mode: ${{ steps.gate.outputs.deploy_mode }}
       deploy_request_id: ${{ steps.gate.outputs.deploy_request_id }}
       base_deployed_sha: ${{ steps.gate.outputs.base_deployed_sha }}
+      base_deployment_id: ${{ steps.gate.outputs.base_deployment_id }}
       hold_event_id: ${{ steps.gate.outputs.hold_event_id }}
       pre_release_decision: ${{ steps.gate.outputs.pre_release_decision }}
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
@@ -235,6 +241,7 @@ jobs:
           DEPLOY_MODE: ${{ needs.verify-and-build.outputs.deploy_mode || inputs.mode }}
           DEPLOY_REQUEST_ID: ${{ needs.verify-and-build.outputs.deploy_request_id }}
           BASE_DEPLOYED_SHA: ${{ needs.verify-and-build.outputs.base_deployed_sha }}
+          BASE_DEPLOYMENT_ID: ${{ needs.verify-and-build.outputs.base_deployment_id }}
           EXPECTED_HOLD_EVENT_ID: ${{ needs.verify-and-build.outputs.hold_event_id }}
           EXPECTED_MANIFEST_SHA256: ${{ needs.verify-and-build.outputs.manifest_sha256 }}
           PRE_RELEASE_DECISION: ${{ needs.verify-and-build.outputs.pre_release_decision }}
@@ -242,6 +249,7 @@ jobs:
           CF_DEPLOYED_AT: ${{ inputs.cf_deployed_at }}
           CF_VERSION_ID: ${{ inputs.cf_version_id }}
           CF_DEPLOYMENT_ID: ${{ inputs.cf_deployment_id }}
+          LEGACY_BASELINE_BUILD_ID: ${{ inputs.legacy_baseline_build_id }}
           DEPLOY_REASON: ${{ inputs.reason }}
           CONFIRM_NOT_DEPLOYED_ON_CLOUDFLARE: ${{ inputs.confirm_not_deployed_on_cloudflare }}
           TARGET_DEPLOYMENT_ID: ${{ inputs.target_deployment_id }}

@@ -378,8 +378,20 @@ function hasUnnegatedUnconfirmedToken(text) {
  * @param {unknown} text
  * @returns {boolean}
  */
+function hasCommandFailure(text) {
+  return /未実行|未実施|実施予定|\b[1-9]\d*\s+errors?\b|(?:リンク切れ|エラー)\s*[1-9]\d*\s*件/i.test(
+    text.normalize('NFKC'),
+  );
+}
+
+function isEmptyReport(text) {
+  return /^(?:未検証(?:項目)?\s*[:：]\s*なし|失敗したテストはありません)。?$/.test(
+    text.trim(),
+  );
+}
+
 function hasHardFailureOrInvalid(text) {
-  if (typeof text !== 'string') return false;
+  if (typeof text !== 'string' || isEmptyReport(text)) return false;
   if (
     UNCONDITIONAL_HARD_FAILURE_PATTERN.test(text) ||
     UPPERCASE_PENDING_TOKEN_PATTERN.test(text)
@@ -397,11 +409,12 @@ function hasHardFailureOrInvalid(text) {
  * @returns {boolean}
  */
 export function hasEvidenceFailureSignal(text) {
-  if (typeof text !== 'string') return false;
+  if (typeof text !== 'string' || isEmptyReport(text)) return false;
   if (
     UNCONDITIONAL_HARD_FAILURE_PATTERN.test(text) ||
     UPPERCASE_PENDING_TOKEN_PATTERN.test(text) ||
-    /未検証/.test(text)
+    /未検証|公開保留/.test(text) ||
+    hasCommandFailure(text)
   ) {
     return true;
   }
@@ -1238,6 +1251,7 @@ export function classifyUnverifiedItems(rawCell) {
  *         headSha: string,
  *         holdEventId: string,
  *         impactSummary: string,
+ *         requiredResult: string,
  *         evidenceCell: string,
  *         unverifiedCell: string,
  *         decision: string,
@@ -1277,6 +1291,19 @@ export function parseCanonicalPrMemo(body, repoFullName) {
   const rows = new Map();
   for (const rawLine of sectionLines) {
     const trimmed = rawLine.trim();
+    if (trimmed.startsWith('|')) {
+      const key = trimmed.split('|', 2)[1].trim();
+      if (
+        /^(?:前回配信 SHA|base SHA|head SHA|保留解除基準|影響範囲と選定理由|公開前必須結果|確認結果・証跡リンク|未検証の必須項目と理由|公開前判定)$/.test(
+          normalizeMemoKey(key),
+        ) &&
+        (key !== normalizeMemoKey(key) ||
+          !trimmed.endsWith('|') ||
+          isEscapedAt(trimmed, trimmed.length - 1))
+      ) {
+        return { ok: false, reason: 'DUPLICATE_MEMO_ROW' };
+      }
+    }
     if (
       !trimmed.startsWith('|') ||
       !trimmed.endsWith('|') ||
@@ -1376,6 +1403,7 @@ export function parseCanonicalPrMemo(body, repoFullName) {
       headSha,
       holdEventId,
       impactSummary,
+      requiredResult: unwrapCodeToken(rows.get('公開前必須結果') ?? ''),
       evidenceCell,
       unverifiedCell,
       decision,
@@ -1409,7 +1437,77 @@ export function validateCanonicalMemoContent(parsed) {
   if (!unverifiedCheck.ok) {
     return { ok: false, reason: unverifiedCheck.reason };
   }
+  if (parsed.memo.requiredResult !== '合格') {
+    return { ok: false, reason: 'REQUIRED_RESULT_NOT_PASSED' };
+  }
   return { ok: true, reason: 'OK' };
+}
+
+function normalizeMemoKey(key) {
+  return key.replace(/[\p{Cf}*_~\x60]/gu, '').trim();
+}
+
+// 詳細ログが公開判定そのものに変わらないよう、判定とリビジョンは独立した行で読む。
+export function matchesEvidenceComment(comment, target) {
+  if (
+    !isSha40(target.headSha) ||
+    !Number.isSafeInteger(target.prNumber) ||
+    typeof comment.issue_url !== 'string' ||
+    !comment.issue_url.endsWith(`/issues/${target.prNumber}`)
+  )
+    return false;
+  const rows = new Map();
+  for (const line of stripVisibleMarkdownIgnoredRegions(
+    comment.body ?? '',
+  ).split(/\r?\n/)) {
+    const raw = line.trim();
+    if (!raw.startsWith('|')) continue;
+    const cells = splitMarkdownTableCells(raw);
+    const key = normalizeMemoKey(cells[0] ?? '');
+    if (key !== 'head SHA' && key !== '公開前必須結果' && key !== '公開前判定')
+      continue;
+    if (
+      rows.has(key) ||
+      cells[0] !== key ||
+      !raw.endsWith('|') ||
+      cells.length !== 2
+    )
+      return false;
+    rows.set(key, cells[1].replace(/^\x60([^\x60]+)\x60$/, '$1'));
+  }
+  return (
+    rows.get('head SHA') === target.headSha &&
+    rows.get('公開前必須結果') === '合格' &&
+    (!rows.has('公開前判定') || rows.get('公開前判定') === '公開可能')
+  );
+}
+
+export function matchesEvidenceRun(run, target) {
+  return (
+    Number.isSafeInteger(target.prNumber) &&
+    isSha40(target.headSha) &&
+    run.head_sha === target.headSha &&
+    Array.isArray(run.pull_requests) &&
+    run.pull_requests.some((pr) => pr?.number === target.prNumber)
+  );
+}
+
+export function evaluateMemoForRelease(parsed, expected) {
+  if (!parsed.ok) return parsed;
+  const { memo } = parsed;
+  if (memo.decision.startsWith('公開保留'))
+    return { ok: false, reason: 'PR_DECISION_HOLD' };
+  if (memo.decision !== '公開可能')
+    return { ok: false, reason: 'PR_DECISION_NOT_RELEASABLE' };
+  if (memo.holdEventId !== expected.holdEventId)
+    return { ok: false, reason: 'HOLD_EVENT_ID_MISMATCH' };
+  if (memo.baseSha !== expected.baseSha)
+    return { ok: false, reason: 'RECORDED_BASE_SHA_MISMATCH' };
+  if (memo.headSha !== expected.headSha)
+    return { ok: false, reason: 'RECORDED_HEAD_SHA_MISMATCH' };
+  if (!isSha40(memo.lastDeployedSha))
+    return { ok: false, reason: 'RECORDED_LAST_DEPLOYED_SHA_INVALID' };
+  return validateCanonicalMemoContent(parsed);
 }
 
 /**
@@ -1529,7 +1627,7 @@ function isAllowedUnverifiedTableRow(cells, activeTableHeaders) {
       extraCell.length > 0 &&
       (hasHardFailureOrInvalid(extraCell) ||
         /公開保留|未検証/.test(extraCell) ||
-        hasUnnegatedJapaneseToken(extraCell, /未確認/g))
+        hasUnnegatedUnconfirmedToken(extraCell))
     ) {
       return false;
     }
@@ -1694,6 +1792,17 @@ export function verifyEvidenceCommentBody(commentBody) {
         continue;
       }
 
+      // 確認項目名と実行結果を混ぜない。配信後の状態は公開前必須結果の判定対象外。
+      if (
+        /^X-\d+$/.test(firstCell) &&
+        cells.length >= 4 &&
+        /^(?:必須|推奨|条件付き必須)$/.test(cells[2])
+      ) {
+        cells[1] = '';
+      }
+      if (firstCell === '公開前判定と配信後確認' && cells.length === 2) {
+        cells[1] = cells[1].replaceAll('配信済み・未検証', '');
+      }
       if (cells.some((c) => hasHardFailureOrInvalid(c))) {
         return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
       }
@@ -1716,7 +1825,15 @@ export function verifyEvidenceCommentBody(commentBody) {
       continue;
     }
 
-    if (isPlaceholderText(trimmed) || hasHardFailureOrInvalid(trimmed)) {
+    if (isEmptyReport(trimmed)) {
+      hasVisibleContent = true;
+      continue;
+    }
+    if (
+      isPlaceholderText(trimmed) ||
+      hasHardFailureOrInvalid(trimmed) ||
+      (!inUnverifiedSection && hasCommandFailure(trimmed))
+    ) {
       return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
     }
 

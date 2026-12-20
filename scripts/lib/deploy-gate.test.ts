@@ -79,6 +79,10 @@ function isAncestorInChain(anc: string, desc: string): boolean | null {
   return ai <= di;
 }
 
+function proofBody(detail: string) {
+  return `| head SHA | ${SHA_B_HEAD} |\n| 公開前必須結果 | 合格 |\n${detail}`;
+}
+
 function makePrBody({
   desc = 'Update docs',
   lastDep = SHA_A,
@@ -86,7 +90,9 @@ function makePrBody({
   head = SHA_B_HEAD,
   holdEventId = 'CE_RELEASE_2',
   impact = '運用スクリプトのみ',
-  evidence = 'CI pass ([run](https://github.com/rymetry/e2e-zero-to-hero/actions/runs/9001))',
+  evidence = head !== SHA_B_HEAD
+    ? 'pnpm check 合格'
+    : 'CI pass ([run](https://github.com/rymetry/e2e-zero-to-hero/actions/runs/9001))',
   unverified = 'なし',
   decision = '公開可能',
 }: Partial<{
@@ -114,6 +120,7 @@ function makePrBody({
     `| head SHA | \`${head}\` |`,
     `| 保留解除基準 | \`${holdEventId}\` |`,
     `| 影響範囲と選定理由 | ${impact} |`,
+    '| 公開前必須結果 | 合格 |',
     `| 確認結果・証跡リンク | ${evidence} |`,
     `| 未検証の必須項目と理由 | ${unverified} |`,
     `| 公開前判定 | ${decision} |`,
@@ -1535,7 +1542,7 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
       '| 未検証の必須項目と理由 | なし |',
       '| 公開前判定 | 公開可能 |',
       '| 項目だけ |',
-      '| 前回配信 SHA | 末尾パイプなし',
+      '| 補足 | 末尾パイプなし',
       'x前回配信 SHA | 先頭パイプなし |',
       '| 項目 | 補足 |',
       '| -  -  - | --- |',
@@ -1552,6 +1559,7 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
         headSha: SHA_B_HEAD,
         holdEventId: 'CE_RELEASE_2',
         impactSummary: '`a` と `b`',
+        requiredResult: '',
         evidenceCell: '変更 `foo`',
         unverifiedCell: 'なし',
         decision: '公開可能',
@@ -1569,6 +1577,7 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
         headSha: '',
         holdEventId: '',
         impactSummary: '',
+        requiredResult: '',
         evidenceCell: '',
         unverifiedCell: '',
         decision: '',
@@ -1866,7 +1875,16 @@ describe('evaluateNormalPrRelease & selectHighestEligibleCommit', () => {
   const validEvidence = {
     commentsById: new Map(),
     runsById: new Map([
-      [9001, { exists: true, status: 'completed', conclusion: 'success' }],
+      [
+        9001,
+        {
+          exists: true,
+          status: 'completed',
+          conclusion: 'success',
+          head_sha: SHA_B_HEAD,
+          pull_requests: [{ number: 80 }],
+        },
+      ],
     ]),
   };
 
@@ -2860,7 +2878,10 @@ describe('evaluateNormalPrRelease & selectHighestEligibleCommit', () => {
           SHA_B,
           {
             kind: 'normal-pr',
-            normalPr: makeValidPr({ number: 88 }),
+            normalPr: makeValidPr({
+              number: 88,
+              body: makePrBody({ evidence: 'pnpm check 合格' }),
+            }),
             evidenceContext: validEvidence,
           },
         ],
@@ -3777,6 +3798,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
   it('証跡コメント・Actions run の不合格やマージ後編集を拒否し、信頼済み設定・成果物拘束を検証する', () => {
     expect(
       verifyReferencedEvidence([{ kind: 'run', runId: 10, repo: REPO }], {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map(),
         runsById: new Map([
           [10, { exists: true, status: 'completed', conclusion: 'failure' }],
@@ -3835,6 +3858,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     const runRef = [{ kind: 'run' as const, runId: 10, repo: REPO }];
 
     const validComment = {
+      issue_url: `https://api.github.com/repos/${REPO}/issues/80`,
       exists: true,
       author: 'rymetry' as string | null,
       editor: 'rymetry' as string | null,
@@ -3848,11 +3872,13 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
         },
       ],
       editsTotalCount: 1,
-      body: 'ローカルビルド・動作確認ともに合格',
+      body: proofBody('ローカルビルド・動作確認ともに合格'),
     };
 
     expect(
       verifyReferencedEvidence([], {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map(),
         runsById: new Map(),
         owners: OWNERS,
@@ -3863,9 +3889,20 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     // 正常: 編集済みオーナーコメント（マージ 1 秒前）+ 成功 run
     expect(
       verifyReferencedEvidence([...commentRef, ...runRef], {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map([[501, validComment]]),
         runsById: new Map([
-          [10, { exists: true, status: 'completed', conclusion: 'success' }],
+          [
+            10,
+            {
+              exists: true,
+              status: 'completed',
+              conclusion: 'success',
+              head_sha: SHA_B_HEAD,
+              pull_requests: [{ number: 80 }],
+            },
+          ],
         ]),
         owners: OWNERS,
         mergedMs,
@@ -3875,6 +3912,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     // 正常: 未編集オーナーコメント（editor: null, edits: []）
     expect(
       verifyReferencedEvidence(commentRef, {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map([
           [
             501,
@@ -3896,6 +3935,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     // コメント欠損・削除済み・body null
     expect(
       verifyReferencedEvidence(commentRef, {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map(),
         runsById: new Map(),
         owners: OWNERS,
@@ -3912,6 +3953,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     ]) {
       expect(
         verifyReferencedEvidence(commentRef, {
+          prNumber: 80,
+          headSha: SHA_B_HEAD,
           commentsById: new Map([
             [501, { ...validComment, ...missingVariant }],
           ]),
@@ -4043,6 +4086,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     ] of commentFailureCases) {
       expect(
         verifyReferencedEvidence(commentRef, {
+          prNumber: 80,
+          headSha: SHA_B_HEAD,
           commentsById: new Map([[501, { ...validComment, ...override }]]),
           runsById: new Map(),
           owners: OWNERS,
@@ -4058,6 +4103,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     // Actions run の欠損・未完了・失敗
     expect(
       verifyReferencedEvidence(runRef, {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map(),
         runsById: new Map(),
         owners: OWNERS,
@@ -4070,6 +4117,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     });
     expect(
       verifyReferencedEvidence(runRef, {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map(),
         runsById: new Map([
           [10, { exists: false, status: 'completed', conclusion: 'success' }],
@@ -4084,6 +4133,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     });
     expect(
       verifyReferencedEvidence(runRef, {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map(),
         runsById: new Map([
           [10, { exists: true, status: 'in_progress', conclusion: 'success' }],
@@ -4098,6 +4149,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     });
     expect(
       verifyReferencedEvidence(runRef, {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map(),
         runsById: new Map([
           [10, { exists: true, status: 'completed', conclusion: 'failure' }],
@@ -4236,7 +4289,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     });
   });
 
-  it('review regression: rejects mixed Viewpoint 18 and pre-release unverified item (Finding 2a)', () => {
+  it('rejects mixed Viewpoint 18 and pre-release unverified item', () => {
     const body = makePrBody({
       unverified: '観点 18 は配信後、X-04 変異テスト未検証',
     });
@@ -4264,7 +4317,16 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
       evidenceContext: {
         commentsById: new Map(),
         runsById: new Map([
-          [9001, { exists: true, status: 'completed', conclusion: 'success' }],
+          [
+            9001,
+            {
+              exists: true,
+              status: 'completed',
+              conclusion: 'success',
+              head_sha: SHA_B_HEAD,
+              pull_requests: [{ number: 80 }],
+            },
+          ],
         ]),
       },
       holdState: makeReleasedHold('CE_RELEASE_2', '2026-12-19T02:00:00Z'),
@@ -4294,7 +4356,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     });
   });
 
-  it('review regression: allows valid structured evidence comment with standard unverified heading or X-14 only (Finding 2b)', () => {
+  it('allows valid structured evidence comment with standard unverified heading or X-14 only', () => {
     const mergedMs = Date.parse('2026-12-19T02:20:00Z');
     const validCommentBody = [
       '### 検証結果',
@@ -4310,6 +4372,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     const okRes = verifyReferencedEvidence(
       [{ kind: 'comment', commentId: 777, repo: REPO }],
       {
+        prNumber: 80,
+        headSha: SHA_B_HEAD,
         commentsById: new Map([
           [
             777,
@@ -4321,7 +4385,8 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
               lastEditedAt: null,
               edits: [],
               editsTotalCount: 0,
-              body: validCommentBody,
+              issue_url: `https://api.github.com/repos/${REPO}/issues/80`,
+              body: proofBody(validCommentBody),
             },
           ],
         ]),
@@ -4333,7 +4398,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     expect(okRes).toEqual({ ok: true, reason: 'OK', detail: '' });
   });
 
-  it('review regression: distinguishes CONFLICT_MULTIPLE_MATCHES and verified-empty pre-dispatch crash (Finding 4a)', () => {
+  it('distinguishes CONFLICT_MULTIPLE_MATCHES and verified-empty pre-dispatch crash', () => {
     const dep = {
       databaseId: 902,
       deployMode: 'forward' as const,
@@ -4394,7 +4459,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     });
   });
 
-  it('review regression: ignores memos inside HTML comments or fenced code blocks, rejects external repo URLs, and rejects lastEditedAt with empty edits (Finding 8)', () => {
+  it('ignores memos inside HTML comments or fenced code blocks, rejects external repo URLs, and rejects lastEditedAt with empty edits', () => {
     const validMemo = makePrBody();
     expect(parseCanonicalPrMemo(`<!--\n${validMemo}\n-->`, REPO)).toEqual({
       ok: false,
@@ -4445,7 +4510,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     });
   });
 
-  it('review regression: stop confirmation ignores verify-and-build and notify-post-deploy while blocking on active deploy jobs (Finding 9)', () => {
+  it('stop confirmation ignores verify-and-build and notify-post-deploy while blocking on active deploy jobs', () => {
     expect(DEPLOY_MUTATING_JOB_NAMES).toEqual(['deploy', 'rollback']);
     const openHold = evaluateHoldIssue(
       {
@@ -4483,7 +4548,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     expect(res.status).toBe('STOP_CONFIRMED');
   });
 
-  it('review regression: parseCloudflareApiList, evaluateManualDeployHoldGate, validateRollbackTarget, and evaluateManualReconcileOverride enforce fail-closed boundaries (Findings 4, 5, 6)', () => {
+  it('parseCloudflareApiList, evaluateManualDeployHoldGate, validateRollbackTarget, and evaluateManualReconcileOverride enforce fail-closed boundaries (Findings 4, 5, 6)', () => {
     expect(() =>
       parseCloudflareApiList(
         { success: true, result: { weird: 1 } },
@@ -4641,7 +4706,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
 });
 
 describe('self-review round 1 regressions', () => {
-  it('Fix 1: single-pass Markdown scanner gives HTML comments precedence over fences, enforces CommonMark backtick info-string rule, and preserves inline code spans', () => {
+  it('single-pass Markdown scanner gives HTML comments precedence over fences, enforces CommonMark backtick info-string rule, and preserves inline code spans', () => {
     // 1a. HTML comment wrapping ``` must NOT swallow visible failure text after -->
     const commentWithFence = '<!--\n```\n-->\n不合格: X-01 が失敗';
     expect(stripVisibleMarkdownIgnoredRegions(commentWithFence)).toBe(
@@ -4760,7 +4825,7 @@ describe('self-review round 1 regressions', () => {
     });
   });
 
-  it('Fix 2: detects http/www/query/uppercase external URLs, masks all URLs before short comment refs, and handles GFM escaped pipes and >2 table cells', () => {
+  it('detects http/www/query/uppercase external URLs, masks all URLs before short comment refs, and handles GFM escaped pipes and >2 table cells', () => {
     // 2a. External URLs with http://, www., query params, trailing slash, uppercase, plus non-GitHub URL with #issuecomment-
     const externalBody = makePrBody({
       evidence: [
@@ -4816,6 +4881,7 @@ describe('self-review round 1 regressions', () => {
       `| head SHA | \`${SHA_B_HEAD}\` |`,
       '| 保留解除基準 | `CE_RELEASE_2` |',
       '| 影響範囲と選定理由 | `a \\| b` と `c \\\\\\| d` の確認 |',
+      '| 公開前必須結果 | 合格 |',
       '| 確認結果・証跡リンク | CI pass `pnpm test \\| grep ok` #issuecomment-701 |',
       '| 未検証の必須項目と理由 | なし |',
       '| 公開前判定 | 公開可能 |',
@@ -4872,7 +4938,7 @@ describe('self-review round 1 regressions', () => {
     }
   });
 
-  it('Fix 3: rejects zero-padded Viewpoints 01 through 09 even when mentioned inside a Viewpoint 18 clause', () => {
+  it('rejects zero-padded Viewpoints 01 through 09 even when mentioned inside a Viewpoint 18 clause', () => {
     for (const padded of ['01', '04', '09']) {
       expect(
         classifyUnverifiedItems(
@@ -4900,7 +4966,7 @@ describe('self-review round 1 regressions', () => {
     });
   });
 
-  it('Fix 4: rejects malformed or non-empty latestDescription for baseline instead of falling back to payload.cfDeployedAt', () => {
+  it('rejects malformed or non-empty latestDescription for baseline instead of falling back to payload.cfDeployedAt', () => {
     const baselinePayload = {
       schema: DEPLOY_RECORD_SCHEMA,
       deployMode: 'baseline',
@@ -4983,7 +5049,7 @@ describe('self-review round 1 regressions', () => {
     }
   });
 
-  it('Fix 5: unifies evaluateHoldIssue and parseStrictIsoMs in release-shared.mjs with case-insensitive trimmed matching and fail-closed empty owners', () => {
+  it('unifies evaluateHoldIssue and parseStrictIsoMs in release-shared.mjs with case-insensitive trimmed matching and fail-closed empty owners', () => {
     expect(evaluateHoldIssue).toBe(evaluateHoldIssueFromShared);
     expect(parseStrictIsoMs).toBe(parseStrictIsoMsFromShared);
 
@@ -5080,7 +5146,7 @@ describe('self-review round 1 regressions', () => {
     });
   });
 
-  it('Fix 6: evaluateCloudflareRecovery prioritizes live Cloudflare match / multi-match conflict over transient statusHistoryFetchError', () => {
+  it('evaluateCloudflareRecovery prioritizes live Cloudflare match / multi-match conflict over transient statusHistoryFetchError', () => {
     const dep = {
       databaseId: 910,
       deployMode: 'forward' as const,
@@ -5181,7 +5247,7 @@ describe('self-review round 1 regressions', () => {
 });
 
 describe('self-review round 2 regressions', () => {
-  it('Fix 1 (A2-P1-1): handles protocol-relative URLs, balanced query parens, numeric ID word boundaries, and terminator-aware URL masking', () => {
+  it('handles protocol-relative URLs, balanced query parens, numeric ID word boundaries, and terminator-aware URL masking', () => {
     // 1a. Markdown link followed by Japanese or ASCII punctuation + #issuecomment-777 extracts both refs
     const linkFollowedByShortRefCases: Array<{
       evidence: string;
@@ -5312,7 +5378,7 @@ describe('self-review round 2 regressions', () => {
     }
   });
 
-  it('Fix 2 (A2-P1-2): handles HTML5 empty comments, non-space fence indents, backslash escapes, and block boundaries for unclosed backticks', () => {
+  it('handles HTML5 empty comments, non-space fence indents, backslash escapes, and block boundaries for unclosed backticks', () => {
     const failClosedBodies = [
       '<!-->\n不合格: X-01 が失敗',
       '<!--->\n不合格: X-01 が失敗',
@@ -5364,7 +5430,7 @@ describe('self-review round 2 regressions', () => {
     ).toBe('\n\n\n\n\nafter');
   });
 
-  it('Fix 3 (A2-P2-3 / B2-P2-2): applies case-insensitive trimmed owner comparison consistently across hold, PR decision, evidence, and normal PR release', () => {
+  it('applies case-insensitive trimmed owner comparison consistently across hold, PR decision, evidence, and normal PR release', () => {
     expect(isTrustedOwner).toBe(isTrustedOwnerFromShared);
     expect(isTrustedOwner('rymetry', ['Rymetry'])).toBe(true);
     expect(isTrustedOwner('  RYMETRY ', ['  rymetry  '])).toBe(true);
@@ -5458,7 +5524,8 @@ describe('self-review round 2 regressions', () => {
             },
           ],
           editsTotalCount: 1,
-          body: '確認完了',
+          issue_url: `https://api.github.com/repos/${REPO}/issues/90`,
+          body: proofBody('確認完了'),
         },
       ],
     ]);
@@ -5467,6 +5534,8 @@ describe('self-review round 2 regressions', () => {
       verifyReferencedEvidence(
         [{ kind: 'comment', commentId: 701, repo: REPO }],
         {
+          prNumber: 90,
+          headSha: SHA_B_HEAD,
           commentsById,
           runsById: new Map(),
           owners: mixedCaseOwners,
@@ -5537,6 +5606,8 @@ describe('self-review round 2 regressions', () => {
         verifyReferencedEvidence(
           [{ kind: 'comment', commentId: 701, repo: REPO }],
           {
+            prNumber: 80,
+            headSha: SHA_B_HEAD,
             commentsById: new Map([
               [
                 701,
@@ -5561,7 +5632,7 @@ describe('self-review round 2 regressions', () => {
     }
   });
 
-  it('Fix 4 (A2-P2-2): fails closed with GIT_HISTORY_UNAVAILABLE when rollbackFromSha is invalid or rollback ancestor check returns null', () => {
+  it('fails closed with GIT_HISTORY_UNAVAILABLE when rollbackFromSha is invalid or rollback ancestor check returns null', () => {
     const hold = makeReleasedHold('CE_AFTER_RB', '2026-12-19T05:00:00Z');
     const makeRollbackLive = (rollbackFromSha: string | null) =>
       makeLiveState(SHA_A, '2026-12-19T01:00:00Z', [
@@ -5613,7 +5684,16 @@ describe('self-review round 2 regressions', () => {
     const evidenceContext = {
       commentsById: new Map(),
       runsById: new Map([
-        [9001, { exists: true, status: 'completed', conclusion: 'success' }],
+        [
+          9001,
+          {
+            exists: true,
+            status: 'completed',
+            conclusion: 'success',
+            head_sha: SHA_B_HEAD,
+            pull_requests: [{ number: 80 }],
+          },
+        ],
       ]),
     };
 
@@ -5730,7 +5810,7 @@ describe('self-review round 2 regressions', () => {
 });
 
 describe('final P2 fixes (Batch 1)', () => {
-  it('Item 1: extractGhHttpStatus parses JSON stdout/stderr (whole or line-by-line) and multiline trailing (HTTP ddd) in stderr/message with Buffer support', () => {
+  it('extractGhHttpStatus parses JSON stdout/stderr (whole or line-by-line) and multiline trailing (HTTP ddd) in stderr/message with Buffer support', () => {
     const extractCases: Array<{
       name: string;
       error: unknown;
@@ -5903,7 +5983,7 @@ describe('final P2 fixes (Batch 1)', () => {
     }
   });
 
-  it('Item 1: isGhHttpStatus enforces integer statusCode, blocks fallback when explicit status disagrees, and applies fallback only when explicit status is null', () => {
+  it('isGhHttpStatus enforces integer statusCode, blocks fallback when explicit status disagrees, and applies fallback only when explicit status is null', () => {
     // Non-integer or out-of-range statusCode always returns false
     const err404 = { stdout: '{"message":"Not Found","status":"404"}' };
     for (const badCode of [
@@ -6017,7 +6097,7 @@ describe('final P2 fixes (Batch 1)', () => {
     ).toBe(false);
   });
 
-  it('Item 2 (P2-1): deriveLiveDeploymentState keeps scanning after corrupt success records to collect all unresolved deployments and preserves first invalid reason', () => {
+  it('deriveLiveDeploymentState keeps scanning after corrupt success records to collect all unresolved deployments and preserves first invalid reason', () => {
     const unresolvedBefore = {
       databaseId: 501,
       environment: DEPLOY_RECORD_ENVIRONMENT,
@@ -6160,7 +6240,7 @@ describe('final P2 fixes (Batch 1)', () => {
     });
   });
 
-  it('Item 3 (P2-2): selectHighestEligibleCommit separates Dependabot integrity failures from policy skips and sets intentionalSkip accurately', () => {
+  it('selectHighestEligibleCommit separates Dependabot integrity failures from policy skips and sets intentionalSkip accurately', () => {
     const hold = makeReleasedHold();
     const live = makeLiveState(SHA_A);
     const makeDep = (overrides: Record<string, unknown> = {}) => ({
@@ -6439,8 +6519,8 @@ describe('final P2 fixes (Batch 1)', () => {
   });
 });
 
-describe('PR #78 re-review fixes (Wave 1-A)', () => {
-  it('Item 1 (P2-9): parseStrictIsoMs validates real calendar dates, leap years, time ranges, and timezone offsets', () => {
+describe('Unverified items, evidence comments and page metadata', () => {
+  it('parseStrictIsoMs validates real calendar dates, leap years, time ranges, and timezone offsets', () => {
     const invalidTimestamps = [
       '2026-02-30T12:00:00Z',
       '2026-02-29T00:00:00Z',
@@ -6519,7 +6599,7 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
     });
   });
 
-  it('Item 2 (P1-1): unifies placeholder detection, hardens validateCanonicalMemoContent and hasEvidenceFailureSignal, and restricts classifyUnverifiedItems strictly to none or Viewpoint 18', () => {
+  it('unifies placeholder detection, hardens validateCanonicalMemoContent and hasEvidenceFailureSignal, and restricts classifyUnverifiedItems strictly to none or Viewpoint 18', () => {
     expect(TEMPLATE_PLACEHOLDER_PATTERN).toBe(
       TEMPLATE_PLACEHOLDER_PATTERN_FROM_SHARED,
     );
@@ -6742,7 +6822,7 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
     }
   });
 
-  it('Item 3 (P2-4): verifyEvidenceCommentBody requires visible content, parses matrix tables dynamically, accepts official filled matrix sections, and rejects templates or failures', () => {
+  it('verifyEvidenceCommentBody requires visible content, parses matrix tables dynamically, accepts official filled matrix sections, and rejects templates or failures', () => {
     // Empty or invisible-only comments -> EVIDENCE_COMMENT_EMPTY
     for (const emptyComment of [
       null as unknown as string,
@@ -6777,6 +6857,8 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
       verifyReferencedEvidence(
         [{ kind: 'comment', commentId: 801, repo: REPO }],
         {
+          prNumber: 80,
+          headSha: SHA_B_HEAD,
           commentsById: new Map([
             [
               801,
@@ -6990,7 +7072,7 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
     }
   });
 
-  it('Item 4 (Supplement 1): extractRealCfDeploymentMeta parses optional probe= metadata without rejecting descriptions that omit it', () => {
+  it('extractRealCfDeploymentMeta parses optional probe= metadata without rejecting descriptions that omit it', () => {
     const deployedAt = '2026-12-19T01:00:00Z';
     const deployedMs = Date.parse(deployedAt);
 
@@ -7096,7 +7178,7 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
     },
   );
 
-  it('Item 5 (P1-2): parseCloudflareApiPage validates result_info and decideNextCloudflarePage enforces pagination termination and completeness', () => {
+  it('parseCloudflareApiPage validates result_info and decideNextCloudflarePage enforces pagination termination and completeness', () => {
     // Valid pages: omitted result_info, nested fieldName, array result, full result_info, zero counts, empty/null cursor
     expect(
       parseCloudflareApiPage(
@@ -7541,7 +7623,7 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
     ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
   });
 
-  it('Re-review 24b6355 P2-3: resolveNextGraphqlCursor requires explicit hasNextPage===false and valid non-repeating endCursor', () => {
+  it('resolveNextGraphqlCursor requires explicit hasNextPage===false and valid non-repeating endCursor', () => {
     const seen = new Set<string>();
     expect(
       resolveNextGraphqlCursor(
@@ -7584,8 +7666,8 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
   });
 });
 
-describe('adversarial self-review regressions', () => {
-  it('Fix 1: matches TODO/WIP/TBD only in uppercase so lowercase Todo app test names pass', () => {
+describe('Evidence classification and page cursors', () => {
+  it('matches TODO/WIP/TBD only in uppercase so lowercase Todo app test names pass', () => {
     const allowedTodoSamples = [
       'solutions/07-replay-cache/rename.e2e.ts (adds a todo) 合格',
       'todos-signed-in.e2e.ts 全件合格',
@@ -7632,7 +7714,7 @@ describe('adversarial self-review regressions', () => {
     });
   });
 
-  it('Fix 2: avoids hyphenated English false positives, accepts before/after zero counts, rejects multi-digit zero suffixes, and handles Japanese 失敗', () => {
+  it('avoids hyphenated English false positives, accepts before/after zero counts, rejects multi-digit zero suffixes, and handles Japanese 失敗', () => {
     const allowedSamples = [
       'fail-closed 動作を確認済み',
       'solutions/08-debugging/read-the-failure.md 確認済み',
@@ -7713,7 +7795,7 @@ describe('adversarial self-review regressions', () => {
     }
   });
 
-  it('Fix 3: fixes 例: left boundary, detects full-width/standalone 未記入, and ignores inline code and standard HTML tags in isPlaceholderText', () => {
+  it('fixes 例: left boundary, detects full-width/standalone 未記入, and ignores inline code and standard HTML tags in isPlaceholderText', () => {
     const allowedSamples = [
       '解答例: tsc -p tsconfig.solutions.json 合格',
       '実行例: pnpm test 合格',
@@ -7768,7 +7850,7 @@ describe('adversarial self-review regressions', () => {
     }
   });
 
-  it('Fix 4: exports unified isNoneOrEmptyValue and rejects 特になし, 未記入, （未記入）, dashes, pipes, and formatted empty tokens in validateCanonicalMemoContent', () => {
+  it('exports unified isNoneOrEmptyValue and rejects 特になし, 未記入, （未記入）, dashes, pipes, and formatted empty tokens in validateCanonicalMemoContent', () => {
     expect(isNoneOrEmptyValue).toBe(isNoneOrEmptyValueFromShared);
 
     const emptyOrNoneInputs: unknown[] = [
@@ -7867,7 +7949,7 @@ describe('adversarial self-review regressions', () => {
     }
   });
 
-  it('Fix 5: verifyEvidenceCommentBody treats headings, header-only tables, and bare details tags as empty and rejects unfilled/failure cells', () => {
+  it('verifyEvidenceCommentBody treats headings, header-only tables, and bare details tags as empty and rejects unfilled/failure cells', () => {
     const emptyComments = [
       '### 証跡',
       '### PR 差分検証記録\n<!-- 未記入 -->',
@@ -7947,7 +8029,7 @@ describe('adversarial self-review regressions', () => {
     }
   });
 
-  it('Fix 6: classifyUnverifiedItems accepts pre-release-satisfied preamble only when paired with a Viewpoint-18-only clause', () => {
+  it('classifyUnverifiedItems accepts pre-release-satisfied preamble only when paired with a Viewpoint-18-only clause', () => {
     const allowed = [
       '公開前必須はすべて充足し、観点 18（X-14・公開時必須）はデプロイ後に確認',
       '公開前必須項目は全て完了し、観点 18（公開時必須）のみデプロイ後に確認',
@@ -7981,7 +8063,7 @@ describe('adversarial self-review regressions', () => {
     }
   });
 
-  it('Fix 7: decideNextCloudflarePage honors usedCursor on page 2+ default page:1 responses and returns cleanly for empty Workers', () => {
+  it('decideNextCloudflarePage honors usedCursor on page 2+ default page:1 responses and returns cleanly for empty Workers', () => {
     // Cursor pagination page 2+ with Cloudflare default page: 1 and cursor: null finishes cleanly when usedCursor=true
     expect(
       decideNextCloudflarePage({
@@ -8127,8 +8209,8 @@ describe('adversarial self-review regressions', () => {
   });
 });
 
-describe('PR #78 re-review fixes (Wave 1-A on 82075e9)', () => {
-  it('P1-1: blocks adjacent-field zero stealing in Japanese/English and kills 失効 and 未確認 mutants', () => {
+describe('Evidence metrics, fenced logs and cross-page data integrity', () => {
+  it('blocks adjacent-field zero stealing in Japanese/English and kills 失効 and 未確認 mutants', () => {
     const rejectedSamples = [
       // Japanese adjacent-field zero stealing and explicit non-zero count after token
       '成功: 0 失敗: 1',
@@ -8276,7 +8358,7 @@ describe('PR #78 re-review fixes (Wave 1-A on 82075e9)', () => {
     });
   });
 
-  it('P1-2: preserves PR-body fence stripping while inspecting fenced logs and rejecting intro-only evidence comments', () => {
+  it('preserves PR-body fence stripping while inspecting fenced logs and rejecting intro-only evidence comments', () => {
     // PR body continues stripping fenced code blocks so template examples do not trigger MULTIPLE_MEMO_SECTIONS
     const prBodyWithFencedTemplate = [
       '```markdown',
@@ -8397,7 +8479,7 @@ describe('PR #78 re-review fixes (Wave 1-A on 82075e9)', () => {
     });
   });
 
-  it('P1-3: decideNextCloudflarePage enforces cross-page result_info presence, monotonic totals, omitted total fallback, and cursor termination count completeness', () => {
+  it('decideNextCloudflarePage enforces cross-page result_info presence, monotonic totals, omitted total fallback, and cursor termination count completeness', () => {
     // Anomaly 1: page 2 drops result_info -> RESULT_INFO_DROPPED
     expect(
       decideNextCloudflarePage({
@@ -8919,46 +9001,59 @@ describe('PR #78 re-review fixes (Wave 1-A on 82075e9)', () => {
       }),
     ).toEqual({ hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' });
   });
+});
 
-  it('Re-review 24b6355 P2-3: resolveNextGraphqlCursor requires explicit hasNextPage===false and valid non-repeating endCursor', () => {
-    const seen = new Set<string>();
+describe('Manual operation input guards', () => {
+  const liveState = makeLiveState(SHA_A);
+  const versionId = liveState.lastDeployed?.cfVersionId ?? '';
+
+  it.each([
+    { targetSha: 'invalid', rollbackVersionId: versionId },
+    { targetSha: SHA_A, rollbackVersionId: '' },
+    { targetSha: SHA_A, rollbackVersionId: '  ' },
+  ])('rejects malformed rollback input %j before matching history', (input) => {
     expect(
-      resolveNextGraphqlCursor(
-        { hasNextPage: true, endCursor: 'CUR_1' },
-        seen,
-        'GitHub Deployments',
-      ),
-    ).toBe('CUR_1');
-    expect(
-      resolveNextGraphqlCursor(
-        { hasNextPage: false, endCursor: null },
-        seen,
-        'GitHub Deployments',
-      ),
-    ).toBeNull();
-    expect(() =>
-      resolveNextGraphqlCursor(null, new Set(), 'GitHub Deployments'),
-    ).toThrow(/pageInfo が欠落/);
-    expect(() =>
-      resolveNextGraphqlCursor(
-        { hasNextPage: 'false', endCursor: null },
-        new Set(),
-        'GitHub Deployments',
-      ),
-    ).toThrow(/hasNextPage が不正/);
-    expect(() =>
-      resolveNextGraphqlCursor(
-        { hasNextPage: true, endCursor: null },
-        new Set(),
-        'GitHub Deployments',
-      ),
-    ).toThrow(/endCursor が欠落/);
-    expect(() =>
-      resolveNextGraphqlCursor(
-        { hasNextPage: true, endCursor: 'CUR_1' },
-        seen,
-        'GitHub Deployments',
-      ),
-    ).toThrow(/endCursor が重複/);
+      validateRollbackTarget({
+        liveState,
+        ...input,
+        cfVersions: [{ id: versionId }],
+      }),
+    ).toEqual({ ok: false, reason: 'INVALID_ROLLBACK_INPUT' });
+  });
+
+  const override = {
+    deploymentId: 50,
+    recoveryAction: 'INDETERMINATE',
+    confirmNotDeployed: true,
+    targetDeploymentId: 50,
+    reason: 'Cloudflare confirmed',
+    cfApiError: false,
+  };
+  it.each(['', ' ', '\n\t'])(
+    'requires an audit reason for destructive reconcile (%j)',
+    (reason) => {
+      expect(evaluateManualReconcileOverride({ ...override, reason })).toEqual({
+        allowed: false,
+        reason: 'OVERRIDE_REASON_REQUIRED',
+      });
+    },
+  );
+  it('allows reconcile when all inputs are valid', () => {
+    expect(evaluateManualReconcileOverride(override)).toEqual({
+      allowed: true,
+      reason: 'OK',
+    });
+  });
+  it.each([
+    [{ confirmNotDeployed: false }, 'CONFIRM_NOT_SET'],
+    [{ cfApiError: true }, 'CF_API_ERROR'],
+    [{ targetDeploymentId: null }, 'TARGET_DEPLOYMENT_ID_MISMATCH'],
+    [{ targetDeploymentId: 50.1 }, 'TARGET_DEPLOYMENT_ID_MISMATCH'],
+    [{ recoveryAction: 'BACKFILL_SUCCESS' }, 'OVERRIDE_NOT_APPLICABLE'],
+  ])('rejects invalid reconcile input %j', (input, reason) => {
+    expect(evaluateManualReconcileOverride({ ...override, ...input })).toEqual({
+      allowed: false,
+      reason,
+    });
   });
 });

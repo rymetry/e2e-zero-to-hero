@@ -280,7 +280,7 @@ describe('parseTargetDeploymentId', () => {
   });
 });
 
-describe('Finding 4: fetchCloudflareState validation', () => {
+describe('fetchCloudflareState validation', () => {
   it('parses valid Cloudflare deployments and versions lists', async () => {
     const cli = createDeployProductionCli({
       fetchImpl: async (url) => {
@@ -467,7 +467,7 @@ describe('Finding 4: fetchCloudflareState validation', () => {
   });
 });
 
-describe('Finding 4: cmdReconcile pagination, single-target override, and conflict protection', () => {
+describe('cmdReconcile pagination, single-target override, and conflict protection', () => {
   it.each(['queued', 'empty'])(
     'keeps a dispatch observed in GraphQL unresolved when REST history is %s',
     async (history) => {
@@ -978,7 +978,7 @@ describe('Finding 4: cmdReconcile pagination, single-target override, and confli
   });
 });
 
-describe('Finding 5 & Finding 1: early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () => {
+describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () => {
   it('cmdVerifyAndBuild allows early-deploy only when Hold Issue is OPEN and rejects RELEASED, CLOSED_UNTRUSTED, and UNAVAILABLE', async () => {
     const runManualVerify = async (
       holdKind: 'OPEN' | 'RELEASED' | 'CLOSED_UNTRUSTED' | 'UNAVAILABLE',
@@ -1019,6 +1019,7 @@ describe('Finding 5 & Finding 1: early-deploy hold validation at all 3 checkpoin
     const okOut = await runManualVerify('OPEN');
     expect(okOut.should_deploy).toBe('true');
     expect(okOut.deploy_mode).toBe('early-deploy');
+    expect(okOut.base_deployment_id).toBe('100');
     expect(okOut.pre_release_decision).toBe('公開保留');
 
     await expect(runManualVerify('RELEASED')).rejects.toThrow(
@@ -1055,6 +1056,7 @@ describe('Finding 5 & Finding 1: early-deploy hold validation at all 3 checkpoin
         DEPLOY_MODE: 'early-deploy',
         DEPLOY_REQUEST_ID: 'early-801-1-333333333333',
         BASE_DEPLOYED_SHA: SHA_LIVE,
+        BASE_DEPLOYMENT_ID: '100',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
         GITHUB_RUN_ID: '801',
@@ -1117,6 +1119,7 @@ describe('Finding 5 & Finding 1: early-deploy hold validation at all 3 checkpoin
         DEPLOY_MODE: 'early-deploy',
         DEPLOY_REQUEST_ID: 'early-802-1-333333333333',
         BASE_DEPLOYED_SHA: SHA_LIVE,
+        BASE_DEPLOYMENT_ID: '100',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
         GITHUB_RUN_ID: '802',
@@ -1206,6 +1209,7 @@ describe('Finding 5 & Finding 1: early-deploy hold validation at all 3 checkpoin
         DEPLOY_MODE: 'early-deploy',
         DEPLOY_REQUEST_ID: requestId,
         BASE_DEPLOYED_SHA: SHA_LIVE,
+        BASE_DEPLOYMENT_ID: '100',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
         GITHUB_RUN_ID: '803',
@@ -1283,7 +1287,7 @@ describe('Finding 5 & Finding 1: early-deploy hold validation at all 3 checkpoin
   });
 });
 
-describe('Finding 6: cmdRollback pair verification, CF version check, and post-rollback live SHA observation', () => {
+describe('cmdRollback pair verification, CF version check, and post-rollback live SHA observation', () => {
   const historyDeployments = [
     makeGraphqlDeploymentNode({
       databaseId: 101,
@@ -1620,7 +1624,7 @@ describe('Finding 6: cmdRollback pair verification, CF version check, and post-r
   });
 });
 
-describe('Finding 9: fetchActiveDeployJobs pagination and fail-closed cmdHoldStatus', () => {
+describe('fetchActiveDeployJobs pagination and fail-closed cmdHoldStatus', () => {
   it.each(['workflow_runs', 'jobs'] as const)(
     'rejects incomplete Actions %s list when confirming hold',
     (key) => {
@@ -1953,7 +1957,7 @@ describe('Finding 9: fetchActiveDeployJobs pagination and fail-closed cmdHoldSta
   });
 });
 
-describe('Self-Review Round 1: strict artifact manifest, hold-status, and cmdDeploy fail-closed guards', () => {
+describe('strict artifact manifest, hold-status, and cmdDeploy fail-closed guards', () => {
   function createUnixSocket(socketPath: string): Promise<() => Promise<void>> {
     return new Promise((resolvePromise, reject) => {
       const server = createServer();
@@ -2022,6 +2026,7 @@ describe('Self-Review Round 1: strict artifact manifest, hold-status, and cmdDep
           DEPLOY_MODE: 'early-deploy',
           DEPLOY_REQUEST_ID: requestId,
           BASE_DEPLOYED_SHA: SHA_LIVE,
+          BASE_DEPLOYMENT_ID: '100',
           EXPECTED_MANIFEST_SHA256: manifestSha256,
           PRE_RELEASE_DECISION: '公開保留',
           GITHUB_RUN_ID: '901',
@@ -2702,6 +2707,7 @@ describe('Self-Review Round 1: strict artifact manifest, hold-status, and cmdDep
         DEPLOY_MODE: 'early-deploy',
         DEPLOY_REQUEST_ID: requestId,
         BASE_DEPLOYED_SHA: SHA_LIVE,
+        BASE_DEPLOYMENT_ID: '100',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
         GITHUB_RUN_ID: '902',
@@ -2773,6 +2779,7 @@ describe('Self-Review Round 1: strict artifact manifest, hold-status, and cmdDep
         DEPLOY_MODE: 'early-deploy',
         DEPLOY_REQUEST_ID: requestId,
         BASE_DEPLOYED_SHA: SHA_LIVE,
+        BASE_DEPLOYMENT_ID: '100',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
         GITHUB_RUN_ID: '903',
@@ -2833,6 +2840,7 @@ describe('Self-Review Round 1: strict artifact manifest, hold-status, and cmdDep
           DEPLOY_MODE: 'forward',
           DEPLOY_REQUEST_ID: requestId,
           BASE_DEPLOYED_SHA: SHA_LIVE,
+          BASE_DEPLOYMENT_ID: '100',
           CANDIDATE_KIND: 'normal-pr',
           PR_NUMBER: rawPrNumber,
           EXPECTED_HOLD_EVENT_ID: 'CE_HOLD_10',
@@ -2890,6 +2898,7 @@ describe('Self-Review Round 1: strict artifact manifest, hold-status, and cmdDep
         DEPLOY_MODE: 'forward',
         DEPLOY_REQUEST_ID: requestId,
         BASE_DEPLOYED_SHA: SHA_LIVE,
+        BASE_DEPLOYMENT_ID: '100',
         CANDIDATE_KIND: 'normal-pr',
         PR_NUMBER: '42',
         EXPECTED_HOLD_EVENT_ID: 'CE_HOLD_10',
@@ -2975,6 +2984,7 @@ describe('Self-Review Round 1: strict artifact manifest, hold-status, and cmdDep
         DEPLOY_MODE: 'early-deploy',
         DEPLOY_REQUEST_ID: requestId,
         BASE_DEPLOYED_SHA: SHA_LIVE,
+        BASE_DEPLOYMENT_ID: '100',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
         GITHUB_RUN_ID: '905',
@@ -3458,7 +3468,7 @@ describe('corrupt SUCCESS deployment record handling in cmdReconcile and cmdRead
   });
 });
 
-describe('Re-review P1-2: Cloudflare pagination & completeness guarantee', () => {
+describe('Cloudflare pagination & completeness guarantee', () => {
   it('reproduces reviewer scenario: fetches page 2 of /deployments (11 items, total_pages=2), detects CONFLICT_MULTIPLE_MATCHES, writes zero statuses, and throws', async () => {
     const requestId = 'fwd-1100-1-333333333333';
     const sent: Array<{ method: string; path: string; payload: unknown }> = [];
@@ -4352,6 +4362,7 @@ describe('Re-review P1-2: Cloudflare pagination & completeness guarantee', () =>
         DEPLOY_MODE: 'early-deploy',
         DEPLOY_REQUEST_ID: activeReqId,
         BASE_DEPLOYED_SHA: SHA_LIVE,
+        BASE_DEPLOYMENT_ID: '101',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
         GITHUB_RUN_ID: '1300',
@@ -5053,13 +5064,13 @@ describe('Re-review P1-2: Cloudflare pagination & completeness guarantee', () =>
   });
 });
 
-describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', () => {
+describe('accurate baseDeployedSha in consecutive deployments', () => {
   it('stores liveState.lastDeployed.sha (B) as baseDeployedSha and preserves build-time BASE_DEPLOYED_SHA (A) as candidateBaseDeployedSha', async () => {
-    const requestId = 'early-1200-1-333333333333';
+    const requestId = 'catchup-1200-1-333333333333';
     const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
       bundleSubdir: 'deploy-bundle',
       targetSha: SHA_NEW, // C
-      deployMode: 'early-deploy',
+      deployMode: 'catchup-deploy',
       deployRequestId: requestId,
     });
     const sent: Array<{ method: string; path: string; payload: unknown }> = [];
@@ -5073,11 +5084,11 @@ describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', 
         RELEASE_HOLD_ISSUE_NUMBER: '99',
         RELEASE_OWNERS: 'rymetry',
         TARGET_SHA: SHA_NEW, // C
-        DEPLOY_MODE: 'early-deploy',
+        DEPLOY_MODE: 'catchup-deploy',
         DEPLOY_REQUEST_ID: requestId,
         BASE_DEPLOYED_SHA: SHA_PREV, // A was live at verify-and-build time
         EXPECTED_MANIFEST_SHA256: manifestSha256,
-        PRE_RELEASE_DECISION: '公開保留',
+        PRE_RELEASE_DECISION: '公開可能',
         GITHUB_RUN_ID: '1200',
         SELF_JOB_NAME: 'deploy',
         BUNDLE_DIR: bundleDir,
@@ -5086,7 +5097,7 @@ describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', 
       ghJson: (args) => {
         const query = args.join(' ');
         if (query.includes('issue(number:')) {
-          return makeHoldIssueResponse('OPEN');
+          return makeHoldIssueResponse('RELEASED');
         }
         if (query.includes('deployments(')) {
           // B deployed first while C was waiting for the exclusive production-deploy lock
@@ -5135,7 +5146,7 @@ describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', 
           {
             id: CF_DEP_NEW,
             createdOn: '2026-12-19T03:01:00Z',
-            message: `deployRequestId=${requestId} mode=early-deploy targetSha=${SHA_NEW}`,
+            message: `deployRequestId=${requestId} mode=catch-up targetSha=${SHA_NEW}`,
             versions: [{ versionId: CF_VER_NEW, percentage: 100 }],
           },
         ],
@@ -5158,11 +5169,11 @@ describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', 
     expect(depPayload.candidateBaseDeployedSha).toBe(SHA_PREV);
 
     // When BASE_DEPLOYED_SHA is omitted, both fall back to liveState.lastDeployed.sha
-    const fallbackRequestId = 'early-1201-1-333333333333';
+    const fallbackRequestId = 'catchup-1201-1-333333333333';
     const fallbackDirs = prepareBundleAndGateDirs({
       bundleSubdir: 'deploy-bundle',
       targetSha: SHA_NEW,
-      deployMode: 'early-deploy',
+      deployMode: 'catchup-deploy',
       deployRequestId: fallbackRequestId,
     });
     const fallbackSent: Array<{ path: string; payload: unknown }> = [];
@@ -5174,10 +5185,10 @@ describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', 
         RELEASE_HOLD_ISSUE_NUMBER: '99',
         RELEASE_OWNERS: 'rymetry',
         TARGET_SHA: SHA_NEW,
-        DEPLOY_MODE: 'early-deploy',
+        DEPLOY_MODE: 'catchup-deploy',
         DEPLOY_REQUEST_ID: fallbackRequestId,
         EXPECTED_MANIFEST_SHA256: fallbackDirs.manifestSha256,
-        PRE_RELEASE_DECISION: '公開保留',
+        PRE_RELEASE_DECISION: '公開可能',
         GITHUB_RUN_ID: '1201',
         SELF_JOB_NAME: 'deploy',
         BUNDLE_DIR: fallbackDirs.bundleDir,
@@ -5186,7 +5197,7 @@ describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', 
       ghJson: (args) => {
         const query = args.join(' ');
         if (query.includes('issue(number:')) {
-          return makeHoldIssueResponse('OPEN');
+          return makeHoldIssueResponse('RELEASED');
         }
         if (query.includes('deployments(')) {
           return makeDeploymentsGraphqlResponse([
@@ -5225,7 +5236,7 @@ describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', 
           {
             id: CF_DEP_NEW,
             createdOn: '2026-12-19T03:01:00Z',
-            message: `deployRequestId=${fallbackRequestId} mode=early-deploy targetSha=${SHA_NEW}`,
+            message: `deployRequestId=${fallbackRequestId} mode=catch-up targetSha=${SHA_NEW}`,
             versions: [{ versionId: CF_VER_NEW, percentage: 100 }],
           },
         ],
@@ -5250,63 +5261,235 @@ describe('Re-review P2-6: accurate baseDeployedSha in consecutive deployments', 
   });
 });
 
-describe('Re-review P2-9: cmdSeedBaseline strict calendar date validation', () => {
-  it('rejects impossible calendar dates like 2026-02-30T12:00:00Z with zero side effects and accepts valid dates', () => {
-    const invalidDates = [
-      '2026-02-30T12:00:00Z',
-      '2026-02-29T12:00:00Z',
-      '2026-04-31T00:00:00Z',
-    ];
-    expect(invalidDates.length).toBe(3);
-
-    for (const badDate of invalidDates) {
-      const sent: Array<{ path: string; payload: unknown }> = [];
-      const cli = createDeployProductionCli({
-        env: {
-          GH_REPO: REPO,
-          TARGET_SHA: SHA_LIVE,
-          CF_DEPLOYED_AT: badDate,
-          CF_VERSION_ID: CF_VER_LIVE,
-          CF_DEPLOYMENT_ID: CF_DEP_LIVE,
-        },
-        ghSend: (_m, path, payload) => {
-          sent.push({ path, payload });
-          return { id: 999 };
-        },
-        writeOutputs: () => {},
-        appendSummary: () => {},
-      });
-
-      expect(() => cli.cmdSeedBaseline(), badDate).toThrow(
-        /ISO 形式 cf_deployed_at/,
-      );
-      expect(sent, badDate).toEqual([]);
-    }
-
-    // Valid leap-day date succeeds
-    const validSent: Array<{ path: string; payload: unknown }> = [];
-    const validOutputs: Record<string, string> = {};
-    const validCli = createDeployProductionCli({
+describe('Initial production baseline', () => {
+  const deployedAt = '2024-02-29T12:00:00Z';
+  const latest = {
+    id: CF_DEP_LIVE,
+    createdOn: deployedAt,
+    message: null,
+    versions: [{ versionId: CF_VER_LIVE, percentage: 100 }],
+  };
+  function seed({
+    input = {},
+    records = [] as ReturnType<typeof makeGraphqlDeploymentNode>[],
+    deployments = [latest],
+    publicSha = SHA_LIVE,
+    fetchImpl = (async () =>
+      makeJsonResponse({ sha: publicSha })) as typeof fetch,
+  } = {}) {
+    const sent: Array<{ path: string; payload: unknown }> = [];
+    const outputs: Record<string, string> = {};
+    const cli = createDeployProductionCli({
       env: {
         GH_REPO: REPO,
         TARGET_SHA: SHA_LIVE,
-        CF_DEPLOYED_AT: '2024-02-29T12:00:00Z',
+        CF_DEPLOYED_AT: deployedAt,
         CF_VERSION_ID: CF_VER_LIVE,
         CF_DEPLOYMENT_ID: CF_DEP_LIVE,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        SITE_URL: 'https://example.test',
+        ...input,
       },
+      ghJson: () => makeDeploymentsGraphqlResponse(records),
       ghSend: (_m, path, payload) => {
-        validSent.push({ path, payload });
-        return { id: 999 };
+        sent.push({ path, payload });
+        return { id: 999, sha: SHA_LIVE };
       },
-      writeOutputs: (out) => Object.assign(validOutputs, out),
+      fetchImpl,
+      fetchCloudflareState: async () => ({
+        cfDeployments: deployments,
+        cfVersions: [{ id: CF_VER_LIVE, tag: null }],
+      }),
+      writeOutputs: (out) => Object.assign(outputs, out),
       appendSummary: () => {},
       now: () => '2026-12-19T05:00:00Z',
     });
-
-    validCli.cmdSeedBaseline();
-    expect(validOutputs.outcome).toBe('baseline_seeded');
-    expect(validSent).toHaveLength(2);
+    return { cli, sent, outputs };
+  }
+  it('records only verified latest deployment and SHA as initial baseline', async () => {
+    const { cli, sent, outputs } = seed({
+      deployments: [
+        latest,
+        { ...latest, id: CF_DEP_PREV, createdOn: '2024-02-28T12:00:00Z' },
+      ],
+    });
+    await cli.cmdSeedBaseline();
+    expect(outputs).toEqual({ outcome: 'baseline_seeded' });
+    expect(sent).toHaveLength(2);
+    expect(sent[0].payload).toMatchObject({
+      ref: SHA_LIVE,
+      payload: {
+        deployMode: 'baseline',
+        notifyPostDeploy: false,
+        cfDeployedAt: deployedAt,
+      },
+    });
+    expect(sent[1]).toEqual({
+      path: `repos/${REPO}/deployments/999/statuses`,
+      payload: {
+        state: 'success',
+        auto_inactive: false,
+        description: `v1 at=${deployedAt} ver=${CF_VER_LIVE} dep=${CF_DEP_LIVE}`,
+      },
+    });
   });
+  it.each([
+    '2026-02-30T12:00:00Z',
+    '2026-02-29T12:00:00Z',
+    '2026-04-31T00:00:00Z',
+  ])('rejects impossible calendar date %s', async (date) => {
+    const { cli, sent } = seed({ input: { CF_DEPLOYED_AT: date } });
+    await expect(async () => cli.cmdSeedBaseline()).rejects.toThrow(
+      /ISO 形式 cf_deployed_at/,
+    );
+    expect(sent).toEqual([]);
+  });
+  it.each([
+    { input: { CF_DEPLOYED_AT: '2027-12-19T10:00:00Z' } },
+    {
+      input: { CF_DEPLOYED_AT: '2027-12-19T10:00:00Z' },
+      deployments: [{ ...latest, createdOn: '2027-12-19T10:00:00Z' }],
+    },
+    {
+      deployments: [
+        latest,
+        { ...latest, id: CF_DEP_NEW, createdOn: deployedAt },
+      ],
+    },
+    { input: { CF_DEPLOYED_AT: '2024-02-29T12:00:01Z' } },
+    { input: { CF_VERSION_ID: CF_VER_PREV } },
+    { input: { CF_DEPLOYMENT_ID: CF_DEP_PREV } },
+    {
+      deployments: [
+        latest,
+        { ...latest, id: CF_DEP_NEW, createdOn: '2024-02-29T12:00:01Z' },
+      ],
+    },
+    {
+      deployments: [
+        { ...latest, versions: [{ versionId: CF_VER_LIVE, percentage: 99 }] },
+      ],
+    },
+    {
+      deployments: [
+        {
+          ...latest,
+          versions: [
+            { versionId: CF_VER_LIVE, percentage: 100 },
+            { versionId: CF_VER_PREV, percentage: 0 },
+          ],
+        },
+      ],
+    },
+    { deployments: [] },
+  ])(
+    'rejects mismatched or ambiguous Cloudflare baseline %j',
+    async (options) => {
+      const { cli, sent } = seed(options);
+      await expect(async () => cli.cmdSeedBaseline()).rejects.toThrow(
+        /BASELINE_CF_DEPLOYMENT_MISMATCH/,
+      );
+      expect(sent).toEqual([]);
+    },
+  );
+  it('rejects a different public SHA', async () => {
+    const { cli, sent } = seed({ publicSha: SHA_OTHER });
+    await expect(async () => cli.cmdSeedBaseline()).rejects.toThrow(
+      /BASELINE_PUBLIC_SHA_MISMATCH/,
+    );
+    expect(sent).toEqual([]);
+  });
+  const legacyInput = {
+    LEGACY_BASELINE_BUILD_ID: 'workers-build-123',
+    DEPLOY_REASON: '移行時に稼働 SHA と Cloudflare Version の対応を確認',
+    GITHUB_RUN_ID: '801',
+  };
+  it.each([404, 200])(
+    'records the migration evidence only for a missing legacy build-info endpoint (%s)',
+    async (status) => {
+      const html = '<!doctype html><html><body>Site</body></html>';
+      const { cli, sent } = seed({
+        input: legacyInput,
+        fetchImpl: async () =>
+          new Response(html, {
+            status,
+            headers: { 'content-type': 'text/html' },
+          }),
+      });
+      await cli.cmdSeedBaseline();
+      expect(sent[0].payload).toMatchObject({
+        payload: {
+          baselineShaVerification: 'legacy-build-record',
+          legacyBaselineBuildId: 'workers-build-123',
+          reason: legacyInput.DEPLOY_REASON,
+          sourceRunId: 801,
+        },
+      });
+    },
+  );
+  it.each([
+    { fetchImpl: async () => new Response('', { status: 404 }), input: {} },
+    {
+      fetchImpl: async () => new Response('', { status: 404 }),
+      input: { ...legacyInput, DEPLOY_REASON: '' },
+    },
+    {
+      fetchImpl: async () => new Response('', { status: 403 }),
+      input: legacyInput,
+    },
+    {
+      fetchImpl: async () => {
+        throw new Error('network error');
+      },
+      input: legacyInput,
+    },
+    {
+      fetchImpl: async () => makeJsonResponse({ sha: SHA_OTHER }),
+      input: legacyInput,
+    },
+    {
+      fetchImpl: async () => makeJsonResponse({ unknown: true }),
+      input: legacyInput,
+    },
+    {
+      fetchImpl: async (url: Parameters<typeof fetch>[0]) =>
+        new Response(
+          String(url).endsWith('/build-info.json')
+            ? '<html>redirecting</html>'
+            : '<html>home</html>',
+          { headers: { 'content-type': 'text/html' } },
+        ),
+      input: legacyInput,
+    },
+  ])(
+    'refuses an unverified or mismatched SHA even with a legacy evidence input: %j',
+    async (options) => {
+      const { cli, sent } = seed(options);
+      await expect(cli.cmdSeedBaseline()).rejects.toThrow(
+        /BASELINE_PUBLIC_SHA_MISMATCH/,
+      );
+      expect(sent).toEqual([]);
+    },
+  );
+  it.each(['SUCCESS', 'QUEUED', 'FAILURE'])(
+    'rejects a repeated seed with existing %s record',
+    async (latestState) => {
+      const { cli, sent } = seed({
+        records: [
+          makeGraphqlDeploymentNode({
+            databaseId: 99,
+            sha: SHA_LIVE,
+            latestState,
+          }),
+        ],
+      });
+      await expect(async () => cli.cmdSeedBaseline()).rejects.toThrow(
+        /BASELINE_ALREADY_REGISTERED/,
+      );
+      expect(sent).toEqual([]);
+    },
+  );
 });
 
 describe('Cloudflare pagination without totals', () => {
@@ -5369,7 +5552,7 @@ describe('Cloudflare pagination without totals', () => {
   });
 });
 
-describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /deployments and /versions', () => {
+describe('cross-page Cloudflare pagination completeness for /deployments and /versions', () => {
   it('enforces cross-page result_info presence, omitted-total continuation, monotonic totals, and unique ID counts on /deployments during cmdReconcile', async () => {
     const requestId = 'fwd-1301-1-333333333333';
 
@@ -6156,7 +6339,7 @@ describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /dep
     ).rejects.toThrow(/CLOUDFLARE_PAGINATION_INCOMPLETE.*TOTAL_COUNT_MISMATCH/);
   });
 
-  it('Re-review 24b6355 P1-2: rejects result_info.count mismatch and fetchedCount > total_count on both /deployments and /versions without writing success or failure', async () => {
+  it('rejects result_info.count mismatch and fetchedCount > total_count on both /deployments and /versions without writing success or failure', async () => {
     const targetSha = 'a'.repeat(40);
     const reqId = 'req-p12-mismatch-01';
     const claimedAt = '2026-12-19T10:00:00Z';
@@ -6455,7 +6638,7 @@ describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /dep
     }
   });
 
-  it('Re-review 24b6355 P2-3: cmdHoldStatus reports STOP_INDETERMINATE when GitHub Deployments pageInfo hasNextPage=true lacks endCursor or pageInfo is missing', () => {
+  it('cmdHoldStatus reports STOP_INDETERMINATE when GitHub Deployments pageInfo hasNextPage=true lacks endCursor or pageInfo is missing', () => {
     const targetSha = 'a'.repeat(40);
     for (const badPageInfo of [{ hasNextPage: true, endCursor: null }, null]) {
       const sent: Array<{ method: string; path: string; body: unknown }> = [];
@@ -6538,3 +6721,500 @@ describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /dep
     }
   });
 });
+
+describe('Manual early deployment freshness', () => {
+  it.each([
+    {
+      recordedBaseSha: SHA_PREV,
+      recordedId: '101',
+      currentId: 102,
+      mode: 'rollback',
+    },
+    {
+      recordedBaseSha: SHA_PREV,
+      recordedId: '102',
+      currentId: 102,
+      mode: 'forward',
+    },
+    {
+      recordedBaseSha: SHA_LIVE,
+      recordedId: '101',
+      currentId: 102,
+      mode: 'rollback',
+    },
+    {
+      recordedBaseSha: SHA_LIVE,
+      recordedId: '',
+      currentId: 102,
+      mode: 'forward',
+    },
+  ])(
+    'aborts a candidate whose approved live deployment changed: %j',
+    async ({ recordedBaseSha, recordedId, currentId, mode }) => {
+      const requestId = 'early-801-1-333333333333';
+      const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
+        deployRequestId: requestId,
+      });
+      const sent: unknown[] = [];
+      const wranglerCalls: unknown[] = [];
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+          CLOUDFLARE_API_TOKEN: 'tok-1',
+          RELEASE_HOLD_ISSUE_NUMBER: '99',
+          RELEASE_OWNERS: 'rymetry',
+          TARGET_SHA: SHA_NEW,
+          DEPLOY_MODE: 'early-deploy',
+          DEPLOY_REQUEST_ID: requestId,
+          BASE_DEPLOYED_SHA: recordedBaseSha,
+          BASE_DEPLOYMENT_ID: recordedId,
+          EXPECTED_MANIFEST_SHA256: manifestSha256,
+          GITHUB_RUN_ID: '801',
+          BUNDLE_DIR: bundleDir,
+          GATE_DIR: gateDir,
+        },
+        ghJson: (args) => {
+          const query = args.join(' ');
+          if (query.includes('issue(number:'))
+            return makeHoldIssueResponse('OPEN');
+          if (query.includes('deployments('))
+            return makeDeploymentsGraphqlResponse([
+              makeGraphqlDeploymentNode({
+                databaseId: currentId,
+                sha: SHA_LIVE,
+                deployMode: mode,
+              }),
+            ]);
+          if (query.includes('/actions/runs/801/jobs?'))
+            return {
+              jobs: [{ id: 8011, name: 'deploy', status: 'in_progress' }],
+            };
+          throw new Error(`Unexpected ghJson: ${query}`);
+        },
+        ghSend: (_m, path, payload) => {
+          sent.push({ path, payload });
+          return { id: 555, sha: SHA_NEW };
+        },
+        git: () => SHA_NEW,
+        checkIsAncestor: () => false,
+        execWrangler: (args) => wranglerCalls.push(args),
+        fetchCloudflareState: async () => ({
+          cfDeployments: [],
+          cfVersions: [],
+        }),
+        writeOutputs: (out) => Object.assign(outputs, out),
+        appendSummary: (lines) => summary.push(...lines),
+      });
+      await cli.cmdDeploy();
+      expect(outputs).toEqual({ outcome: 'aborted' });
+      expect(summary.join('\n')).toContain('STALE_MANUAL_DEPLOYMENT');
+      expect(sent).toEqual([]);
+      expect(wranglerCalls).toEqual([]);
+    },
+  );
+  it.each([true, false])(
+    'revalidates the original early-deploy request time on a full retry; stale=%s',
+    async (stale) => {
+      const outputs: Record<string, string> = {};
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          DEPLOY_MODE: 'early-deploy',
+          TARGET_SHA: SHA_NEW,
+          DEPLOY_REASON: 'urgent fix',
+          RELEASE_HOLD_ISSUE_NUMBER: '99',
+          RELEASE_OWNERS: 'rymetry',
+          GITHUB_RUN_ID: '801',
+          GITHUB_RUN_ATTEMPT: '2',
+        },
+        ghJson: (args) => {
+          const query = args.join(' ');
+          if (query.includes('issue(number:'))
+            return makeHoldIssueResponse('OPEN');
+          if (query.includes('deployments('))
+            return makeDeploymentsGraphqlResponse([
+              makeGraphqlDeploymentNode({
+                databaseId: 102,
+                sha: SHA_LIVE,
+                deployMode: 'rollback',
+              }),
+            ]);
+          if (query.includes('/actions/runs/801'))
+            return {
+              created_at: stale
+                ? '2026-12-19T00:59:59Z'
+                : '2026-12-19T01:00:01Z',
+            };
+          throw new Error(`Unexpected ghJson: ${query}`);
+        },
+        git: () => SHA_NEW,
+        checkIsAncestor: () => true,
+        writeOutputs: (out) => Object.assign(outputs, out),
+      });
+      if (stale) {
+        await expect(cli.cmdVerifyAndBuild()).rejects.toThrow(
+          /STALE_MANUAL_DEPLOYMENT/,
+        );
+        expect(outputs).toEqual({});
+      } else {
+        await cli.cmdVerifyAndBuild();
+        expect(outputs.base_deployment_id).toBe('102');
+        expect(outputs.should_deploy).toBe('true');
+      }
+    },
+  );
+});
+
+describe('Periodic reconciliation alerts', () => {
+  it.each([SHA_LIVE, SHA_OTHER])(
+    'fails the job on a live SHA mismatch (%s)',
+    async (publicSha) => {
+      const summary: string[] = [];
+      const writes: unknown[] = [];
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          RELEASE_HOLD_ISSUE_NUMBER: '99',
+          RELEASE_OWNERS: 'rymetry',
+          SITE_URL: 'https://example.test',
+        },
+        ghJson: (args) =>
+          args.join(' ').includes('issue(number:')
+            ? makeHoldIssueResponse('OPEN')
+            : makeDeploymentsGraphqlResponse([
+                makeGraphqlDeploymentNode({ databaseId: 100, sha: SHA_LIVE }),
+              ]),
+        ghSend: (...args) => {
+          writes.push(args);
+          return {};
+        },
+        fetchImpl: async () => makeJsonResponse({ sha: publicSha }),
+        appendSummary: (lines) => summary.push(...lines),
+        log: () => {},
+      });
+      if (publicSha === SHA_OTHER) {
+        await expect(cli.cmdReadonlyReconcile()).rejects.toThrow(
+          /LIVE_SHA_DRIFT/,
+        );
+        expect(summary.join('\n')).toContain('保留管理 Issue を再オープン');
+        expect(summary.join('\n')).toContain('未確定 Deployment がない場合');
+      } else {
+        await cli.cmdReadonlyReconcile();
+        expect(summary.join('\n')).not.toContain('保留管理 Issue を再オープン');
+      }
+      expect(writes).toEqual([]);
+    },
+  );
+});
+
+describe('Forward release', () => {
+  it('selects a merged verified PR, deploys once and records the Cloudflare result', async () => {
+    const runId = 801;
+    const pullNumber = 42;
+    const requestId = 'fwd-801-1-333333333333';
+    const treeSha = 'a'.repeat(40);
+    const body = [
+      '### 差分検証メモ',
+      '| 項目 | 内容 |',
+      '| --- | --- |',
+      `| 前回配信 SHA | ${SHA_LIVE} |`,
+      `| base SHA | ${SHA_LIVE} |`,
+      `| head SHA | ${SHA_OTHER} |`,
+      '| 保留解除基準 | CE_HOLD_10 |',
+      '| 影響範囲と選定理由 | 運用スクリプトのみ |',
+      '| 確認結果・証跡リンク | pnpm test 合格 |',
+      '| 公開前必須結果 | 合格 |',
+      '| 未検証の必須項目と理由 | なし |',
+      '| 公開前判定 | 公開可能 |',
+    ].join('\n');
+    const outputs: Record<string, string> = {};
+    const sent: Array<{ path: string; payload: unknown }> = [];
+    const wranglerCalls: string[][] = [];
+    const built = prepareBundleAndGateDirs({
+      targetSha: SHA_NEW,
+      deployMode: 'forward',
+      deployRequestId: requestId,
+    });
+    const config = {
+      ghJson: (args: string[]) => {
+        const query = args.join(' ');
+        if (query.includes('issue(number:'))
+          return makeHoldIssueResponse('RELEASED');
+        if (query.includes('deployments('))
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({ databaseId: 100, sha: SHA_LIVE }),
+          ]);
+        if (query.includes(`/commits/${SHA_NEW}/pulls?`))
+          return [
+            {
+              merge_commit_sha: SHA_NEW,
+              base: { ref: 'main' },
+              user: { login: 'rymetry', type: 'User' },
+              number: pullNumber,
+            },
+          ];
+        if (query.includes('pullRequest(number:'))
+          return {
+            data: {
+              repository: {
+                pullRequest: {
+                  number: pullNumber,
+                  body,
+                  createdAt: '2026-12-19T02:10:00Z',
+                  lastEditedAt: null,
+                  mergedAt: '2026-12-19T02:20:00Z',
+                  mergedBy: { login: 'rymetry' },
+                  baseRefOid: SHA_LIVE,
+                  headRefOid: SHA_OTHER,
+                  mergeCommit: { oid: SHA_NEW },
+                  author: { login: 'rymetry' },
+                  editor: null,
+                  userContentEdits: { totalCount: 0, nodes: [] },
+                },
+              },
+            },
+          };
+        if (query.includes(`/git/commits/${SHA_OTHER}`))
+          return { tree: { sha: treeSha } };
+        if (query.includes(`/commits/${SHA_OTHER}/check-runs?`))
+          return {
+            check_runs: [
+              {
+                id: 498,
+                name: 'check',
+                app: { id: 15368 },
+                head_sha: SHA_OTHER,
+                status: 'completed',
+                conclusion: 'success',
+              },
+            ],
+          };
+        if (query.includes(`/actions/runs/${runId}/jobs?`))
+          return {
+            jobs: [{ id: 8011, name: 'deploy', status: 'in_progress' }],
+          };
+        throw new Error(`Unexpected ghJson: ${query}`);
+      },
+      git: (args: string[]) => {
+        if (args[0] === 'rev-list') return SHA_NEW;
+        if (args[1] === 'HEAD') return SHA_NEW;
+        if (args[1] === `${SHA_NEW}^1`) return SHA_LIVE;
+        if (args[1] === `${SHA_NEW}^{tree}`) return treeSha;
+        throw new Error(`Unexpected git: ${args.join(' ')}`);
+      },
+      checkIsAncestor: (a: string, b: string) =>
+        a === b || (a === SHA_LIVE && b === SHA_NEW),
+      ghSend: (_m: string, path: string, payload: unknown) => {
+        sent.push({ path, payload });
+        return path === `repos/${REPO}/deployments`
+          ? { id: 555, sha: SHA_NEW }
+          : {};
+      },
+      writeOutputs: (out: Record<string, string>) =>
+        Object.assign(outputs, out),
+      appendSummary: () => {},
+      execWrangler: (args: string[]) => wranglerCalls.push(args),
+      fetchCloudflareState: async () => ({
+        cfDeployments: [
+          {
+            id: CF_DEP_NEW,
+            createdOn: '2026-12-19T03:01:00Z',
+            message: `deployRequestId=${requestId} mode=forward targetSha=${SHA_NEW}`,
+            versions: [{ versionId: CF_VER_NEW, percentage: 100 }],
+          },
+        ],
+        cfVersions: [{ id: CF_VER_NEW, tag: requestId }],
+      }),
+      now: () => '2026-12-19T03:00:00Z',
+    };
+    const sharedEnv = {
+      GH_REPO: REPO,
+      GITHUB_RUN_ID: String(runId),
+      RELEASE_HOLD_ISSUE_NUMBER: '99',
+      RELEASE_OWNERS: 'rymetry',
+    };
+    await createDeployProductionCli({
+      ...config,
+      env: { ...sharedEnv, DEPLOY_MODE: 'auto' },
+    }).cmdVerifyAndBuild();
+    expect(outputs).toMatchObject({
+      should_deploy: 'true',
+      target_sha: SHA_NEW,
+      deploy_mode: 'forward',
+      deploy_request_id: requestId,
+      pr_number: String(pullNumber),
+      candidate_kind: 'normal-pr',
+      base_deployed_sha: SHA_LIVE,
+      hold_event_id: 'CE_HOLD_10',
+      pre_release_decision: '公開可能',
+    });
+    await createDeployProductionCli({
+      ...config,
+      env: {
+        ...sharedEnv,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        TARGET_SHA: outputs.target_sha,
+        DEPLOY_MODE: outputs.deploy_mode,
+        DEPLOY_REQUEST_ID: outputs.deploy_request_id,
+        BASE_DEPLOYED_SHA: outputs.base_deployed_sha,
+        EXPECTED_HOLD_EVENT_ID: outputs.hold_event_id,
+        EXPECTED_PR_BODY_SHA256: outputs.pr_body_sha256,
+        PR_NUMBER: outputs.pr_number,
+        CANDIDATE_KIND: outputs.candidate_kind,
+        PRE_RELEASE_DECISION: outputs.pre_release_decision,
+        EXPECTED_MANIFEST_SHA256: built.manifestSha256,
+        BUNDLE_DIR: built.bundleDir,
+        GATE_DIR: built.gateDir,
+      },
+    }).cmdDeploy();
+    expect(wranglerCalls).toEqual([
+      [
+        'deploy',
+        '--config',
+        join(built.gateDir, 'wrangler.jsonc'),
+        '--assets',
+        join(built.bundleDir, 'dist'),
+        '--tag',
+        requestId,
+        '--message',
+        `deployRequestId=${requestId} mode=forward targetSha=${SHA_NEW}`,
+      ],
+    ]);
+    expect(sent).toEqual([
+      {
+        path: `repos/${REPO}/deployments`,
+        payload: {
+          ref: SHA_NEW,
+          environment: DEPLOY_RECORD_ENVIRONMENT,
+          auto_merge: false,
+          production_environment: true,
+          required_contexts: [],
+          payload: {
+            schema: DEPLOY_RECORD_SCHEMA,
+            deployMode: 'forward',
+            deployRequestId: requestId,
+            targetSha: SHA_NEW,
+            baseDeployedSha: SHA_LIVE,
+            candidateBaseDeployedSha: SHA_LIVE,
+            prNumber: pullNumber,
+            preReleaseDecision: '公開可能',
+            notifyPostDeploy: true,
+            claimedAt: '2026-12-19T03:00:00Z',
+            sourceRunId: runId,
+            sourceJobId: 8011,
+            artifactSha256: built.manifestSha256,
+          },
+        },
+      },
+      {
+        path: `repos/${REPO}/deployments/555/statuses`,
+        payload: {
+          state: 'queued',
+          auto_inactive: false,
+          description: 'v1 phase=pre-fence',
+        },
+      },
+      {
+        path: `repos/${REPO}/deployments/555/statuses`,
+        payload: {
+          state: 'in_progress',
+          auto_inactive: false,
+          description: 'v1 phase=cf-dispatch-started',
+        },
+      },
+      {
+        path: `repos/${REPO}/deployments/555/statuses`,
+        payload: {
+          state: 'success',
+          auto_inactive: false,
+          description: `v1 at=2026-12-19T03:01:00Z ver=${CF_VER_NEW} dep=${CF_DEP_NEW}`,
+        },
+      },
+    ]);
+    expect(outputs).toMatchObject({
+      outcome: 'success',
+      github_deployment_id: '555',
+      cf_version_id: CF_VER_NEW,
+      cf_deployment_id: CF_DEP_NEW,
+      cf_deployed_at: '2026-12-19T03:01:00Z',
+    });
+  });
+});
+
+it.each(['0x63', '9.9e1', '9007199254740993'])(
+  'rejects non-decimal or unsafe hold issue %s',
+  (value) => {
+    const calls: string[][] = [];
+    const cli = createDeployProductionCli({
+      env: { GH_REPO: 'owner/site', RELEASE_HOLD_ISSUE_NUMBER: value },
+      ghJson: (args: string[]) => {
+        calls.push(args);
+        return {};
+      },
+    });
+    cli.cmdHoldStatus();
+    expect(calls).toEqual([]);
+  },
+);
+
+it.each([true, false])(
+  'reads merged dependency blobs only for verified trees (equal=%s)',
+  async (equal) => {
+    const reads: string[] = [];
+    const cli = createDeployProductionCli({
+      env: { GH_REPO: REPO, RELEASE_HOLD_ISSUE_NUMBER: '99' },
+      ghJson(args) {
+        const q = args.join(' ');
+        if (q.includes('issue(number:'))
+          return makeHoldIssueResponse('RELEASED');
+        if (q.includes('deployments('))
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({ databaseId: 100, sha: SHA_LIVE }),
+          ]);
+        if (q.includes('/pulls?'))
+          return [
+            {
+              number: 42,
+              merge_commit_sha: SHA_NEW,
+              base: { ref: 'main', sha: SHA_LIVE },
+              head: { sha: SHA_OTHER },
+              user: { login: 'dependabot[bot]', type: 'Bot' },
+            },
+          ];
+        if (q.includes('/git/commits/'))
+          return { tree: { sha: equal ? SHA_PREV : SHA_OTHER } };
+        if (q.includes('/check-runs?')) return { check_runs: [] };
+        throw new Error(q);
+      },
+      git(args) {
+        if (args[0] === 'rev-list' || args[1] === 'HEAD') return SHA_NEW;
+        if (args[1] === `${SHA_NEW}^1`) return SHA_LIVE;
+        if (args[1] === `${SHA_NEW}^{tree}`) return SHA_PREV;
+        if (args[0] === 'cat-file' && args[1] === 'blob') {
+          reads.push(args[2]);
+          return '  data\n';
+        }
+        throw new Error(args.join(' '));
+      },
+      fetchLiveDependabotPrContext(repo, _, read) {
+        if (!read) throw new Error('remote contents');
+        expect(read(repo, 'package.json', SHA_LIVE)).toBe('  data\n');
+        expect(read(repo, 'pnpm-lock.yaml', SHA_OTHER)).toBe('  data\n');
+        expect(() => read(repo, 'package.json', SHA_PREV)).toThrow(/SHA/);
+        throw new Error('read complete');
+      },
+      appendSummary: () => {},
+      writeOutputs: () => {},
+    });
+    if (equal)
+      await expect(cli.cmdVerifyAndBuild()).rejects.toThrow('read complete');
+    else await cli.cmdVerifyAndBuild();
+    expect(reads).toEqual(
+      equal ? [`${SHA_LIVE}:package.json`, `${SHA_NEW}:pnpm-lock.yaml`] : [],
+    );
+  },
+);

@@ -1882,6 +1882,45 @@ describe('GitHub Actions diff evaluation', () => {
     ).toEqual([]);
   });
 
+  it.each(['|2', '>+2', '|2-', '&script |2', '!!str >2+'])(
+    'rejects Action-like edits inside the %s block scalar',
+    (header) => {
+      const base = [
+        'jobs:',
+        '  check:',
+        '    steps:',
+        `      - run: ${header}`,
+        `          uses: actions/checkout@${SHA_1} # v7.0.1`,
+      ].join('\n');
+      const head = base.replace(`${SHA_1} # v7.0.1`, `${SHA_2} # v7.0.2`);
+      expect(
+        evaluateGithubActionsDiff({
+          files: makeWorkflowFiles('.github/workflows/ci.yml', base, head),
+          resolvedTagShas: { 'actions/checkout@v7.0.2': SHA_2 },
+        }),
+      ).toMatchObject({ ok: false, code: 'UNALLOWED_WORKFLOW_EDIT' });
+    },
+  );
+
+  it('rejects Action-like edits inside a sequence block scalar', () => {
+    const base = [
+      'jobs:',
+      '  check:',
+      '    strategy:',
+      '      matrix:',
+      '        args:',
+      '          - |2',
+      `            uses: actions/checkout@${SHA_1} # v7.0.1`,
+    ].join('\n');
+    const head = base.replace(`${SHA_1} # v7.0.1`, `${SHA_2} # v7.0.2`);
+    expect(
+      evaluateGithubActionsDiff({
+        files: makeWorkflowFiles('.github/workflows/ci.yml', base, head),
+        resolvedTagShas: { 'actions/checkout@v7.0.2': SHA_2 },
+      }),
+    ).toMatchObject({ ok: false, code: 'UNALLOWED_WORKFLOW_EDIT' });
+  });
+
   it('handles block-scalar boundary indents, blank/nested lines, uses spacing/anchors, mixed major updates, and malformed collector inputs', () => {
     // Exiting block scalar at exact same indent (baseIndent === blockScalarIndent) allows the sibling uses: line
     const baseSameIndentAfterScalar = [

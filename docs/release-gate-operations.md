@@ -8,7 +8,7 @@
 
 | 仕組み | ファイル | 責務 |
 | --- | --- | --- |
-| ローカル hook | `.agents/hooks/pre-tool-use-pr-reminder.sh` | Claude Code / Codex 共通で `gh pr create` 直前に記録忘れを軽量案内（ブロックなし） |
+| ローカル hook | `.agents/hooks/pre-tool-use-pr-reminder.sh` | Claude Code / Codex 共通で `gh pr create` / `gh pr new` 直前に記録忘れを軽量案内（ブロックなし） |
 | PR Verification | `.github/workflows/pr-verification.yml` | 差分検証メモの不足・旧 SHA・未配信累積差分・影響範囲・貼り付けスニペット・自動配信見込みを案内 |
 | CI | `.github/workflows/ci.yml` | `pnpm check`・`pnpm test`・`pnpm build`・`sync-skills.sh --check` の機械検証（API `context: "check"`, `app_id: 15368`, UI 表示 `CI / check`） |
 | 通常自動配信＋無人照合 | `.github/workflows/deploy-production.yml` | `push: [main]` と 30 分間隔の定期実行（ベストエフォート）で、公開条件を満たす通常 PR・Dependabot PR を 3 ジョブ分離で自動配信。あわせて読み取り専用の稼働 SHA 乖離・未確定検知を無人実行 |
@@ -18,12 +18,12 @@
 | Dependabot 自動マージ | `.github/workflows/dependabot-auto-merge.yml` | 公開保留中も通常 npm patch/minor（`0.x`・ルート開発用 `wrangler` 含む）と許可済み非 major Actions（案 2a）を自動承認・自動マージ |
 | 共通スキル同期 | `.github/workflows/dependabot-skill-sync.yml` | `@mizchi/mutator` と `e2e`（`LICENSE`・`NOTICE` 含む）の同梱スキルを権限分離して `.agents/skills/` へ同期 |
 
-ローカル hook（`.agents/hooks/pre-tool-use-pr-reminder.sh`）の検知対象は、単一または連結コマンド、`env` / `command` ラッパー、引用符・ヒアドキュメント・コメント、および単純な `then` / `do` / `else` / `!` 接頭に限定しています。
+ローカル hook（`.agents/hooks/pre-tool-use-pr-reminder.sh`）の検知対象は、単一または連結コマンド、`env` / `command` ラッパー、引用符・ヒアドキュメント・コメント、単純な `if` / `then` / `do` / `else` / `!` 接頭、および `$(...)` のコマンド置換です。案内文は利用者向けメッセージとエージェント向けコンテキストへ出力します。
 複雑なシェル制御構文、`eval`、シェル関数、エイリアス経由の実行は意図的に対象外とし、PR 作成後の検証・案内は GitHub Actions の `pr-verification.yml` で網羅します。
 
 ## 2. 公開状態（固定の保留管理 Issue）と停止確認
 
-公開状態の正本は、Repository Variable `RELEASE_HOLD_ISSUE_NUMBER` で指定する本リポジトリの固定 Issue（ラベル `release-hold`、タイトルに `Closes # で参照禁止` を明記）です。
+公開状態の正本は、Repository Variable `RELEASE_HOLD_ISSUE_NUMBER` で指定する本リポジトリの固定 Issue（ラベル `release-hold`、タイトルに `Closes # で参照禁止` を明記）です。変数には Issue 番号を10 進整数で指定します。
 
 - **公開可能（`HOLD_RELEASED`）**: 対象が本リポジトリの通常 Issue であり、`state === 'CLOSED'`、`stateReason === 'COMPLETED'`、作成者が許可オーナー（`vars.RELEASE_OWNERS || github.repository_owner`）、かつ GraphQL `timelineItems(itemTypes: [CLOSED_EVENT], last: 1)` の最新 `ClosedEvent` について `actor ∈ 許可オーナー` かつ `closer === null`（PR/コミットの `Closes #` 自動クローズを拒否）のすべてを満たす場合のみ。
 - **フェイルクローズ**: 上記を 1 つでも欠く場合（`OPEN`・自動クローズ・非オーナー操作・API 取得失敗・変数未設定）は自動配信を停止します。`ClosedEvent.id` は同一性照合（`===`）のみに使い、時系列比較には使いません。
@@ -33,14 +33,18 @@
   - `STOP_INDETERMINATE`: 管理 Issue や一覧の取得不能・不正、または非オーナーによるクローズ等で確認不能な状態（配信は止めつつ停止完了とは扱わない）。
   - `NOT_ON_HOLD`: 公開可能状態。
 
+停止確認の対象は実行中ジョブです。承認待ち・排他待ちのジョブが残っている場合もあるため、緊急停止や切り戻し前には不要な待機中の手動操作を取り消します。両配信ワークフローの配信ジョブ名は `deploy` に固定します。Actions API のジョブ名を使用する停止確認と自ジョブ除外のため、ジョブ名を変更するときは関連ロジックと契約テストも更新します。
+
 配信と Dependabot 自動マージの停止確認では、Actions API の実行・ジョブ一覧を絞り込み前に検査します。ID の欠落や重複、応答の `total_count` と取得件数の不一致があれば、停止完了と判断せず、一覧を再取得してください。
 
 ## 3. PR 段階の公開判定・取消モデル・実マージ差分照合
 
-- **正本と取消**: マージ前の PR 単位の公開判定と取消は、削除不能な **PR 本文の単一セクション `### 差分検証メモ`** に集約します。長大な検証証跡を PR コメントへ置く場合も、PR 本文から `#issuecomment-<id>` で参照し、参照先が消えた場合は即座に配信を止めます（別の古い記録へ戻りません）。マージ後の停止と全体の緊急停止は保留管理 Issue の再オープンで行います。単独コメントの `公開保留` 投稿は正式な取消条件に含めず、PR Verification が正式な停止手順を注意喚起します。
-- **証跡リンクの検証境界**: 運用ルールとして、`### 差分検証メモ` の `確認結果・証跡リンク` 欄にはローカル検証のテキスト要約、または同一リポジトリの GitHub Actions run URL・PR コメント URL・コメント ID（`#issuecomment-<id>`）のみを記載し、外部サイト・別リポジトリ・サンドボックス等の参考 URL は `## 参考` など `### 差分検証メモ` の外へ分けて記載してください。なお、自動配信ゲートが `EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE` として自動検知・保留する対象は、対象リポジトリ以外の GitHub Actions run URL および GitHub PR/Issue コメント URL です。
-- **保留解除後の明示的な判定限定**: `### 差分検証メモ` に `保留解除基準`（最新 `ClosedEvent.id`、`pr-verification.yml` のスニペットからコピー）を記入します。GraphQL `UserContentEdit.diff`（各リビジョンの全文スナップショット）から `(公開前判定 === '公開可能', 保留解除基準 === liveHoldEventId, base SHA, head SHA, 前回配信 SHA)` が最終本文まで途切れず成立し始めた最初の時刻を算出し、`holdReleasedAt < decisionEstablishedAt < pr.mergedAt`（境界同時刻は拒否）を必須とします。証跡リンクの表示名や理由・本文の誤字訂正だけでは成立時刻を進めません。
-- **実マージ差分照合（Squash / Merge commit 両対応）**: `targetSha === pr.merge_commit_sha`、記録した `base SHA === pr.base.sha === git rev-parse "${targetSha}^1"`、記録した `head SHA === pr.head.sha`、検証対象ツリーとマージ結果ツリーの一致（`targetSha^{tree} === pr.head.sha^{tree}`）、前回配信 SHA からの累積差分をすべて照合します。`push` と 30 分間隔の定期実行（ベストエフォート）は同一の選定ロジックを使い、未処理の適格な通常 PR も補完します。
+- **正本と取消**: マージ前の PR 単位の公開判定と取消は、削除不能な **PR 本文の単一セクション `### 差分検証メモ`** に集約します。長大な検証証跡を PR コメントへ置く場合も、PR 本文から `#issuecomment-<id>` で参照し、参照先が消えた場合は即座に配信を止めます（別の古い記録へ戻りません）。マージ後の停止と全体の緊急停止は保留管理 Issue の再オープンで行います。単独コメントの `公開保留` 投稿や旧形式のコメント記録では正式な取消は成立しません。マージ前は PR 本文の判定を `公開保留` に更新し、マージ後は保留管理 Issue を再オープンします。PR Verification が正式な停止手順を注意喚起します。記録不足の案内が出たときも、正本は PR 本文に追記し、長い証跡だけコメントから参照します。
+- **公開前必須結果**: 本文の `公開前必須結果` 欄を `合格` / `不合格` / `未検証` のいずれかで記入します。公開前必須の検証がすべて合格してから `合格` とし、公開前判定を `公開可能` にします。公開前必須項目に不合格や未検証が残る場合は `公開保留` にします。公開時必須のみが残る場合は、その理由を未検証欄へ記録できます。
+- **証跡リンクの検証境界**: `確認結果・証跡リンク` 欄にはローカル検証のテキスト要約、同一リポジトリの GitHub Actions run URL、または対象 PR 自身のコメント URL・コメント ID（`#issuecomment-<id>`）を記載します。外部サイト・別リポジトリ・サンドボックス等の参考 URL は `### 差分検証メモ` の外へ分けます。参照コメントには本文と同じ `head SHA`（40 桁）と `公開前必須結果`（`合格`）を各 1 行で記載し、作成・編集はマージ前に許可オーナーが行います。Actions run は対象 PR と head SHA に結び付き、成功終了したものに限ります。いずれも対象版との対応が確認できない場合は配信ゲートが拒否します。
+- **記録の書式**: 各キーは雛形と同じ表記で 1 回だけ記載し、表の両端に `|` を付けます。キーの太字装飾、ゼロ幅文字、重複行を避けます。
+- **保留解除後の明示的な判定限定**: `### 差分検証メモ` に `保留解除基準`（最新 `ClosedEvent.id`、`pr-verification.yml` のスニペットからコピー）を記入します。GraphQL `UserContentEdit.diff`（各リビジョンの全文スナップショット）から `(公開前判定 === '公開可能', 保留解除基準 === liveHoldEventId, base SHA, head SHA, 前回配信 SHA)` が最終本文まで途切れず成立し始めた最初の時刻を算出し、`holdReleasedAt < decisionEstablishedAt < pr.mergedAt`（境界同時刻は拒否）を必須とします。証跡リンクの表示名や理由・本文の誤字訂正だけでは成立時刻を進めません。本文の編集履歴を 100 件まで取得します。履歴が欠損・削除されている場合や 100 件を超えて全履歴を検証できない場合は `UNPROVABLE_EDIT_HISTORY` となります。マージ前は新しい PR を作って差分検証をやり直し、既にマージ済みの場合は必要な検証を実施してから承認付き `catch-up` を検討します。
+- **実マージ差分照合（Squash / Merge commit 両対応）**: `targetSha === pr.merge_commit_sha`、記録した `base SHA === pr.base.sha === git rev-parse "${targetSha}^1"`、記録した `head SHA === pr.head.sha`、検証対象ツリーとマージ結果ツリーの一致（`targetSha^{tree} === pr.head.sha^{tree}`）、前回配信 SHA からの累積差分をすべて照合します。`push` と 30 分間隔の定期実行（ベストエフォート）は同一の選定ロジックを使い、未処理の適格な通常 PR も補完します。案内コメントは参考情報です。配信完了や保留状態の変更と同時に画面の表示が更新されるとは限らないため、マージ直前には現在の稼働 SHA、保留解除基準、CI と配信状態を確認します。
 
 ## 4. 配信環境分離・排他・切り戻し・一意復旧
 
@@ -50,13 +54,16 @@
   - **配信履歴の取得**　Cloudflare の一覧に総件数・総ページ数がなく、取得件数がページの上限に達した場合は、次のページも確認します。通常配信の対象バージョンに一覧でタグが表示されない場合は、バージョン ID を指定して詳細を取得します。末尾まで取得できたと確認できなければ、成功・未配信のどちらにも確定せず、停止を維持します。
   - **配信開始前の中断**　実行元 run が `completed` で、Cloudflare の一致が 0 件の場合、`reconcile` は GitHub の最新状態（GraphQL）とステータス履歴（REST）を照合します。どちらも記録なしか `queued`（`phase=pre-fence`）のみの場合に限り、未配信として監査記録を残します。片方でも配信開始を示す場合は停止を維持します。
   - **配信開始後の中断（`phase=cf-dispatch-started` 到達後）**: Cloudflare REST API で要求 ID の完全一致（重複キー・前方一致不可）・対象版と 100% 配信割合一致・要求時刻（`claimedAt`）以降・1 件のみ一致を満たす場合だけ再配信せず実配信時刻で記録と観点 18 の不足分を補完します。`build-info.json` と時刻だけで任意の Deployment を選ばず、一致 0 件や複数一致・API エラー時は停止を維持して Cloudflare 手動確認手順を表示します。人間が Cloudflare 実環境で未配信を確認して手動解消する場合（`confirm_not_deployed_on_cloudflare=true`）は、`reason` に加えて単一の解消対象を示す `target_deployment_id` の指定を必須とし、複数件の一括解消は行いません。また、複数一致（`CONFLICT_MULTIPLE_MATCHES`）を `confirm_not_deployed_on_cloudflare=true` で上書き解消することは禁止します。Cloudflare 側の重複状態を先に解消し、実稼働版を確認してください。
-- **切り戻し（`rollback`）**: 事前に保留管理 Issue を Reopen し、`deploy-production-manual.yml` の `rollback` を実行します。共有排他取得後に同じ run の別ジョブを除外せず自分の `(runId, jobId)` だけを除外して `STOP_CONFIRMED` を再確認し、`wrangler rollback <version_id>` で既知版へ復帰します。切り戻し後の旧候補は「保留解除境界」と「切り戻し境界（`lastRollback.rollbackFromSha` / `cfDeployedAt`）」の両方で再配信を遮断します。切り戻し先の `build-info.json` と今回の切り戻し要求 ID（`rb-...`）は別々に追跡します。
+- **切り戻し（`rollback`）**: 事前に保留管理 Issue を Reopen し、`deploy-production-manual.yml` の `rollback` を実行します。共有排他取得後に同じ run の別ジョブを除外せず自分の `(runId, jobId)` だけを除外して `STOP_CONFIRMED` を再確認し、`wrangler rollback <version_id>` で既知版へ復帰します。待機中の `early-deploy` は候補選定時の稼働 SHA と配信記録 ID が現在の両方に一致する場合に限り配信します。全ジョブ再実行時も元の実行要求後の稼働版変更を検出します。`STALE_MANUAL_DEPLOYMENT` の場合は新しい `workflow_dispatch` で要求し直し、再承認します。切り戻し後の旧候補は「保留解除境界」と「切り戻し境界（`lastRollback.rollbackFromSha` / `cfDeployedAt`）」の両方で再配信を遮断します。切り戻し先の `build-info.json` と今回の切り戻し要求 ID（`rb-...`）は別々に追跡します。
+
+- **稼働 SHA の食い違い**: `/build-info.json` と最新の GitHub 配信記録が異なると、無人照合ジョブが `LIVE_SHA_DRIFT` で失敗します。保留管理 Issue を再オープンします。実行中の配信ジョブの完了を待ち、未確定配信が残った場合は承認付き `reconcile` で解消してから `STOP_CONFIRMED` を確認します。Cloudflare Dashboard の Deployment ID・Version ID・実配信時刻・公開 SHA と GitHub の記録を照合します。未確定の Deployment がない場合、`reconcile` は既存の成功記録を修復しません。既知の記録済み版へ戻すと決めた場合は `rollback` を承認付きで実行し、公開 SHA と配信記録の一致を確認します。復旧中も保留を維持し、直接の `wrangler deploy` / `rollback` や `pnpm cf:deploy` は使用しません。
+- **観点 18 の履歴**: `post-deploy-reminder.yml` は追跡 Issue の管理マーカーと作成者で既存の Issue を特定し、閉じた Issue も調べます。ラベルの変更や本文への説明追記で新規追跡 Issue は作成されません。管理マーカーと通知コメントの識別情報は保持します。公開 SHA と対象配信 SHA の不一致警告が出た場合、後続配信の有無も調べ、対象版の観点 18 を別々に記録します。
 
 ## 5. Dependabot 自動マージ・スキル同期・緊急停止
 
-- **自動マージ対象**: 公開保留中・公開可能時とも、通常 npm patch/minor（`0.x` minor・ルート開発用 `wrangler` 含む、cooldown なし）と許可済み非 major Actions（案 2a: 7 日 cooldown・許可 Action・40 桁 SHA 固定・GitHub Tags API 実コミット照合・バージョン更新のみの差分）を自動承認・自動マージします。`pnpm-lock.yaml` は標準 `YAML.safe_load` で直接解決版と peer 依存を区別します（PR #39 回帰対策）。
+- **自動マージ対象**: 公開保留中・公開可能時とも、通常 npm patch/minor（`0.x` minor・ルート開発用 `wrangler` 含む、cooldown なし）と許可済み非 major Actions（案 2a: 7 日 cooldown・許可 Action・40 桁 SHA 固定・GitHub Tags API 実コミット照合・バージョン更新のみの差分）を自動承認・自動マージします。`pnpm-lock.yaml` は標準 `YAML.safe_load` で直接解決版と peer 依存を区別します。`strict: true` で後続の Dependabot PR が `main` の更新を取り込む必要がある場合は、PR コメントの `@dependabot rebase` を使用します。GitHub の `Update branch` ボタンは人間名義のコミットを追加することがあり、`UNVERIFIED_OR_FOREIGN_COMMIT` で自動マージ・自動配信の対象外となります。評価時の API エラーで既存自動マージ予約の解除も確認できない場合は、Actions の失敗を調べて予約の状態を確認します。
 - **手動確認対象**: `major`、`e2e`、`@e2e-dev/*`、`@mizchi/mutator`、隔離した配信用 `.github/wrangler/`（7 日 cooldown）、およびこれらを 1 件でも含むグループ更新。`e2e` と `@mizchi/mutator` は同期差分がない場合も手動確認を維持します。
-- **共通スキル同期**: 単一マニフェスト（`scripts/lib/skill-sync-manifest.json`）で `@mizchi/mutator` と `e2e` を `.agents/skills/` へ同期し、`.claude/skills/` は相対シンボリックリンクで管理します。ローカルでも `bash .github/scripts/sync-skills.sh` / `--check` を利用できます。
+- **共通スキル同期**: 単一マニフェスト（`scripts/lib/skill-sync-manifest.json`）で `@mizchi/mutator` と `e2e` を `.agents/skills/` へ同期し、`.claude/skills/` は相対シンボリックリンクで管理します。同梱元に `.git`、`.gitattributes` などの Git 制御用ファイルや、同期対象外のパスが混入している場合は自動同期を止め、内容を手動確認します。ローカルでも `bash .github/scripts/sync-skills.sh` / `--check` を利用できます。
 - **独立緊急停止**: Repository Variable `DEPENDABOT_AUTO_MERGE_PAUSED=true` とワークフロー無効化により Dependabot 自動マージのみを停止できます（通常 CI とスキル同期は継続）。`emergency-stop` モードと手動確認はいずれも次の順序で停止完了（`STOP_CONFIRMED`）を判定します。
   1. **新規実行の抑止とライブ確認**: Repository Variable `DEPENDABOT_AUTO_MERGE_PAUSED=true` を設定したうえで、必ず `gh workflow disable dependabot-auto-merge.yml` を実行し、`GET /actions/workflows/dependabot-auto-merge.yml` で `state !== 'active'` をライブ確認します（`GITHUB_TOKEN` は `/actions/variables` の参照が HTTP 403 になるため、ワークフローが `active` のままでは `STOP_CONFIRMED` にしません）。
   2. **スイープ前の実行中・待機中 run の 0 件確認**: `dependabot-auto-merge.yml` に `in_progress`・`queued`・`pending`・`waiting`・`requested` の 5 ステータスの run が 0 件であることを Actions API で確認します。
@@ -66,10 +73,26 @@
 
 ## 6. 本番移行手順（別途承認後に実施）
 
-`#77` 自身が旧 Workers Builds 経路で誤配信される事故を防ぎ、基準登録前に保護設定を確定するため、以下の順序を厳守します。
+公開制御の変更自身が旧 Workers Builds 経路で誤配信される事故を防ぐため、基準登録前に保護設定を確定します。
+
+### マージ前の隔離環境検証
+
+本番とは別の検証リポジトリと使い捨ての Cloudflare Worker を用意し、次のワークフローそのものを実行して結果を記録します。
+
+- `deploy-production.yml` の通常配信と保留中の非配信
+- `deploy-production-manual.yml` の基準登録、切り戻しと `reconcile` による開始前・開始後の中断復旧
+- `post-deploy-reminder.yml` の配信後通知と再実行時の重複防止
+- `dependabot-auto-merge.yml` の適格更新と不適格更新の区別
+- `dependabot-skill-sync.yml` の実 PR 更新と権限分離
+
+`wrangler deploy --tag --message` と `wrangler rollback --message` の注釈が Cloudflare 実配信 API に保存され、要求 ID、対象 Version ID、実配信時刻が復旧条件に従って照合できることを確認します。モック・モデル検証、ローカル検証、`--dry-run`、実際の隔離リポジトリのワークフロー実行は各区分で区別して記録します。導入前の独立レビュー時点では、上記の実ワークフロー 5 本の実行と、Cloudflare 実配信における注釈の保持は未検証です。各実行結果を得るまでは未検証とします。
+
+隔離環境での検証が完了し、別途承認されたうえで、次の本番移行に進みます。移行手順 2 と 3 の完了が確認できるまで PR を Draft のままにし、旧経路停止と新経路の保留状態を読み戻して記録します。
+
+### 本番への切り替え
 
 1. 実リポジトリの旧 `Dependabot Auto-Merge`（`432335022`）停止状態を維持する。
-2. **旧配信経路の停止と稼働版確定**: Cloudflare Workers Builds の `main` 自動本番デプロイを停止し、進行中の処理が 0 件であることと、現在の実稼働 SHA・Cloudflare Version ID・Deployment ID・実配信時刻（`created_on`）を確認・記録する。
+2. **旧配信経路の停止と稼働版確定**: Cloudflare Workers Builds の `main` 自動本番デプロイを停止し、進行中の処理が 0 件であることと、現在の実稼働 SHA・Cloudflare Version ID・Deployment ID・実配信時刻（`created_on`）を確認・記録する。旧版に `/build-info.json` がない場合は Workers Builds の成功したビルドを調べ、その commit SHA と現在の Version ID・Deployment ID の対応を確認し、ビルド ID と確認理由も記録する。
 3. **マージ前のフェイルクローズ準備と `pull_request_target` ポリシー確認**: オーナーが固定の保留管理 Issue を **Open（公開保留中）** で作成し、Repository Variable `RELEASE_HOLD_ISSUE_NUMBER` と `SITE_URL` を設定する。`production`（`main` 限定・承認者なし）と `production-manual`（`main` 限定・Required Reviewer `rymetry`・`prevent_self_review: false`）Environment を作成し、この Worker 専用に権限を絞った `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を登録する。あわせて、リポジトリの Actions ポリシーで `pull_request_target` の許可対象を後述の 3 ファイルだけに限定し、リポジトリ全体での無制限許可は行わない。
 4. **PR の `main` マージ**: 旧経路停止済み・新経路は「管理 Issue Open」かつ「`lastDeployedSha === null`」の二重フェイルクローズ状態でマージし、本番稼働版が変わらないことを確認する。
 5. **ブランチ保護・マージ設定の適用と読み戻し（基準登録より先に実施）**:
@@ -98,10 +121,11 @@
      ```
    - 適用後に読み戻して一致を確認する:
      ```bash
-     gh api repos/rymetry/e2e-zero-to-hero/branches/main/protection --jq '{required_status_checks, enforce_admins: .enforce_admins.enabled, allow_force_pushes: .allow_force_pushes.enabled, allow_deletions: .allow_deletions.enabled}'
+     gh api repos/rymetry/e2e-zero-to-hero --jq '{allow_rebase_merge}'
+     gh api repos/rymetry/e2e-zero-to-hero/branches/main/protection --jq '{required_status_checks, enforce_admins: .enforce_admins.enabled, required_approving_review_count: .required_pull_request_reviews.required_approving_review_count, allow_force_pushes: .allow_force_pushes.enabled, allow_deletions: .allow_deletions.enabled}'
      ```
-6. **基準登録（`seed-baseline`）**: `deploy-production-manual.yml` の `seed-baseline`（`production-manual` 承認付き）で手順 2 の稼働 SHA・Version ID・Deployment ID・Cloudflare 実配信時刻を `production-release` へ登録する（`notifyPostDeploy: false` のため観点 18 通知は出ない）。
-7. **Cloudflare 実環境確認（本番通常運用前）**: 実 Cloudflare Worker に対する `wrangler deploy --tag --message` と `wrangler rollback --message` の注釈保持、切り戻し、および部分失敗復旧の動作を確認する。
+6. **基準登録（`seed-baseline`）**: `deploy-production-manual.yml` の `seed-baseline`（`production-manual` 承認付き）で手順 2 の稼働 SHA・Version ID・Deployment ID・Cloudflare 実配信時刻を `production-release` へ登録する。既存配信記録が 1 件でもあれば登録できません。Cloudflare API の最新の 100%配信に ID・Version ID・時刻が一致し、公開 SHA が入力した SHA と一致することを必須とします。旧稼働版の `/build-info.json` が HTTP 404、または HTTP 200 でサイトルートと同じ HTML を返す場合に限り、手順 2 で確認した `legacy_baseline_build_id` と `reason` を指定して登録します。SHA 不一致、不正 JSON、取得不能などは登録を拒否します。照合方法と旧版ビルド ID、理由、実行元 run ID は配信記録に残ります。`notifyPostDeploy: false` のため観点 18 通知は出ません。
+7. **本番通常運用前の確認**: マージ前の隔離環境検証結果と導入後の配信記録・現在の実稼働版を照合する。本番への実配信や切り戻しの実機確認が必要な場合は別途承認を得て、対応ワークフローから実行する。
 8. **分離確認・`pull_request_target` 実動作確認・Dependabot 自動マージ再有効化**: 公開保留（Issue Open）のままテスト変更または依存更新をマージし、本番稼働版が不変かつ通知ゼロであることを確認する。あわせて、実 PR の open・update（`pr-verification.yml`）と Dependabot PR のスキル同期（`dependabot-skill-sync.yml`）が実際に起動して動作することを確認してから、新 `dependabot-auto-merge.yml` を有効化する。
 
 ### `pull_request_target` の許可ポリシーと境界確認

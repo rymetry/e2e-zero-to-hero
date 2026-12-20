@@ -227,7 +227,8 @@ run_pr_reminder_codex() {
     bash "$hooks_dir/pre-tool-use-pr-reminder.sh"
 }
 
-reminder_expected='{"systemMessage":"PR 本文の「### 差分検証メモ」に検証結果と公開前判定を記入してください。長い証跡はコメントに置き、本文から #issuecomment-<id> で参照できます。記入済みなら追加投稿は不要です。"}'
+reminder_message='PR 本文の「### 差分検証メモ」に検証結果と公開前判定を記入してください。長い証跡はコメントに置き、本文から #issuecomment-<id> で参照できます。記入済みなら追加投稿は不要です。'
+reminder_expected="$(jq -cn --arg message "$reminder_message" '{systemMessage: $message, hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $message}}')"
 
 expect 'pr-reminder (Claude Code) emits guidance for gh pr create without blocking' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_claude 'gh pr create --title test --body hello')"; echo "$? $out")"
@@ -255,6 +256,22 @@ expect 'pr-reminder emits guidance via env wrapper with options' "0 $reminder_ex
   "$(out="$(run_pr_reminder_codex 'env -i -u OLD -C /tmp --ignore-environment --unset BAR --chdir /work FOO=1 gh pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder emits guidance via command wrapper' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_claude 'command gh pr create --fill')"; echo "$? $out")"
+expect 'pr-reminder recognizes the gh pr new alias' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude 'gh pr new --fill')"; echo "$? $out")"
+expect 'pr-reminder recognizes a command substitution in a quoted assignment' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude 'url="$(gh pr create --fill)"')"; echo "$? $out")"
+expect 'pr-reminder recognizes a command in an if condition' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude 'if gh pr create; then true; fi')"; echo "$? $out")"
+expect 'pr-reminder recognizes a PR creation using a heredoc as the body' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude $'gh pr create --body "$(cat <<\x27EOF\x27\nx "-h" y\nEOF\n)"')"; echo "$? $out")"
+expect 'pr-reminder ignores literal backticks in a quoted commit heredoc' '0 ' \
+  "$(out="$(run_pr_reminder_codex $'git commit -m "$(cat <<\x27EOF\x27\nx "`gh pr create`" y\nEOF\n)"')"; echo "$? $out")"
+expect 'pr-reminder skips gh pr new --help' '0 ' \
+  "$(out="$(run_pr_reminder_claude 'gh pr new --help')"; echo "$? $out")"
+expect 'pr-reminder ignores an escaped command substitution in double quotes' '0 ' \
+  "$(out="$(run_pr_reminder_codex 'echo "\$(gh pr create --fill)"')"; echo "$? $out")"
+expect 'pr-reminder keeps parsing options after a substituted body' '0 ' \
+  "$(out="$(run_pr_reminder_codex 'gh pr create --body "$(cat body.md)" --help')"; echo "$? $out")"
 expect 'pr-reminder skips command -v gh pr create' '0 ' \
   "$(out="$(run_pr_reminder_claude 'command -v gh pr create')"; echo "$? $out")"
 expect 'pr-reminder emits guidance after then keyword' "0 $reminder_expected" \

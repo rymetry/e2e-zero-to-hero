@@ -1,18 +1,18 @@
+import { deriveLiveDeploymentState } from './deploy-gate.mjs';
 import {
   classifyUnverifiedItems,
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
   evaluateHoldIssue,
+  evaluateMemoForRelease,
   extractRealCfDeploymentMeta,
   hasEvidenceFailureSignal,
   isNoneOrEmptyValue,
   isPlaceholderText,
-  isSha40,
   isTrustedOwner,
   parseCanonicalPrMemo,
   parseDeploymentPayload,
   TEMPLATE_PLACEHOLDER_PATTERN,
-  validateCanonicalMemoContent,
   verifyEvidenceCommentBody,
 } from './release-shared.mjs';
 
@@ -85,6 +85,9 @@ export {
  *   number: number,
  *   baseSha: string,
  *   headSha: string,
+ *   baseRef?: string,
+ *   audit?: { ok: boolean, reason: string },
+ *   requiredCheckPassed?: boolean,
  *   mergeCandidateSha?: string | null,
  *   repoFullName?: string | null,
  *   user: { login: string, type?: string | null },
@@ -229,6 +232,7 @@ export {
  *   repoFullName?: string | null,
  *   holdFetchError?: string | null,
  *   deployFetchError?: string | null,
+ *   unresolvedDeployment?: boolean,
  * }} ReleaseContext
  *
  * @typedef {{
@@ -296,7 +300,6 @@ export {
 
 export const GUIDE_MARKER_PREFIX = '<!-- pr-verification:guide';
 export const DEFAULT_BOT_LOGIN = 'github-actions[bot]';
-export const DEFAULT_REPO_FULL_NAME = 'rymetry/e2e-zero-to-hero';
 export const COMMENT_BODY_LIMIT = 65536;
 
 const BOT_COMMENT_PREFIXES = [GUIDE_MARKER_PREFIX, '<!-- post-deploy-check:'];
@@ -2292,129 +2295,16 @@ export function parseDeployStatusDescription(description) {
 }
 
 /**
- * `production-release`（`deploy-record-v2`・`SUCCESS`）の中から、
- * Cloudflare の実配信日時（`cfDeployedAt`）順で最新の本番配信レコードを選ぶ。
- * `cfDeployedAt` が欠損または不正な成功レコードが 1 件でも存在する場合はフェイルクローズし、
- * GitHub 登録時刻での代用を行わずにエラー状態を返す。
  * @param {readonly ProductionReleaseDeploymentNode[]} deployments
- * @returns {{
- *   ok: true,
- *   latest: { sha: string, deployedAt: string, deployMode: string, deployEventId: string, githubDeploymentId: number | null } | null,
- *   error: null,
- * } | {
- *   ok: false,
- *   latest: null,
- *   error: string,
- * }}
  */
-export function selectLatestProductionDeploymentWithStatus(deployments) {
-  /** @type {Array<{ sha: string, deployedAt: string, deployMode: string, deployEventId: string, githubDeploymentId: number | null, ts: number }>} */
-  const candidates = [];
-
-  for (const dep of deployments) {
-    if (dep?.environment !== DEPLOY_RECORD_ENVIRONMENT) continue;
-
-    const state =
-      typeof dep.latestState === 'string'
-        ? dep.latestState.trim().toLowerCase()
-        : '';
-    if (state !== 'success') continue;
-
-    const payload = parseDeploymentPayload(dep.payload);
-    if (!payload || payload.schema !== DEPLOY_RECORD_SCHEMA) continue;
-
-    const idNote =
-      Number.isInteger(dep.id) && dep.id > 0 ? `#${dep.id}` : 'ID 不明';
-    const sha = typeof dep.sha === 'string' ? dep.sha.trim().toLowerCase() : '';
-    if (!isSha40(sha)) {
-      return {
-        ok: false,
-        latest: null,
-        error: `本番配信レコード（${idNote}）の SHA が不正です（INVALID_SUCCESS_DEPLOYMENT_SHA）`,
-      };
-    }
-
-    const payloadTargetSha =
-      typeof payload.targetSha === 'string'
-        ? payload.targetSha.trim().toLowerCase()
-        : '';
-    if (!isSha40(payloadTargetSha) || payloadTargetSha !== sha) {
-      return {
-        ok: false,
-        latest: null,
-        error: `本番配信レコード（${idNote}）の payload.targetSha が欠損または deployment.sha と一致しません（INVALID_SUCCESS_DEPLOYMENT_SHA）`,
-      };
-    }
-
-    const deployMode =
-      typeof payload.deployMode === 'string' && payload.deployMode.trim()
-        ? payload.deployMode.trim()
-        : 'forward';
-    const cfMeta = extractRealCfDeploymentMeta({
-      deployMode,
-      latestDescription: dep.latestDescription ?? null,
-      payload,
-    });
-    if (cfMeta.cfDeployedMs === null || cfMeta.cfDeployedAt === null) {
-      return {
-        ok: false,
-        latest: null,
-        error: `本番配信レコード（${idNote}）の Cloudflare 実配信日時（cfDeployedAt）が欠損または不正です`,
-      };
-    }
-
-    const deployEventId =
-      typeof payload.deployEventId === 'string' && payload.deployEventId.trim()
-        ? payload.deployEventId.trim()
-        : typeof payload.deployRequestId === 'string' &&
-            payload.deployRequestId.trim()
-          ? payload.deployRequestId.trim()
-          : `gh-deployment-${dep.id}`;
-
-    candidates.push({
-      sha,
-      deployedAt: cfMeta.cfDeployedAt,
-      deployMode,
-      deployEventId,
-      githubDeploymentId:
-        Number.isInteger(dep.id) && dep.id > 0 ? dep.id : null,
-      ts: cfMeta.cfDeployedMs,
-    });
-  }
-
-  if (candidates.length === 0) {
-    return { ok: true, latest: null, error: null };
-  }
-
-  candidates.sort((a, b) => {
-    if (b.ts !== a.ts) return b.ts - a.ts;
-    return (b.githubDeploymentId ?? 0) - (a.githubDeploymentId ?? 0);
-  });
-
-  const latest = candidates[0];
-  return {
-    ok: true,
-    latest: {
-      sha: latest.sha,
-      deployedAt: latest.deployedAt,
-      deployMode: latest.deployMode,
-      deployEventId: latest.deployEventId,
-      githubDeploymentId: latest.githubDeploymentId,
-    },
-    error: null,
-  };
-}
-
-/**
- * `production-release`（`deploy-record-v2`・`SUCCESS`）の中から、
- * Cloudflare の実配信日時（`cfDeployedAt`）順で最新の本番配信レコードを選ぶ。
- * `cfDeployedAt` が欠損または不正な成功レコードが存在する場合は `null` を返す。
- * @param {readonly ProductionReleaseDeploymentNode[]} deployments
- * @returns {{ sha: string, deployedAt: string, deployMode: string, deployEventId: string, githubDeploymentId: number | null } | null}
- */
-export function selectLatestProductionDeployment(deployments) {
-  const result = selectLatestProductionDeploymentWithStatus(deployments);
-  return result.ok ? result.latest : null;
+export function deriveGuideDeploymentState(deployments) {
+  return deriveLiveDeploymentState(
+    deployments.map((dep) => ({
+      ...dep,
+      databaseId: dep.id,
+      payload: parseDeploymentPayload(dep.payload),
+    })),
+  );
 }
 
 /**
@@ -2672,8 +2562,6 @@ export function findStandaloneOwnerHoldComments({
       : assoc === 'OWNER';
     if (!isOwner) continue;
 
-    if (splitRecordBlocks(body).length > 0) continue;
-
     const cleaned = stripFencedCodeAndComments(body);
     if (!STANDALONE_HOLD_COMMENT_PATTERN.test(cleaned)) continue;
 
@@ -2686,10 +2574,9 @@ export function findStandaloneOwnerHoldComments({
  * マージ後の自動配信見込み（v3 PR 本文正本モデル）をプレビュー判定する。
  * `release-shared.mjs` の正本パーサ・内容検証を使って `deploy-gate.mjs` と同一の可否判定を行う。
  * @param {{
- *   pr: Pick<PullRequestMeta, 'baseSha' | 'headSha'> & { body?: string | null, repoFullName?: string | null, user?: { login?: string | null, type?: string | null } },
+ *   pr: Pick<PullRequestMeta, 'baseSha' | 'headSha' | 'baseRef' | 'audit' | 'requiredCheckPassed'> & { body?: string | null, repoFullName?: string | null, user?: { login?: string | null, type?: string | null } },
  *   evaluation: RecordEvaluation,
  *   releaseContext: ReleaseContext,
- *   closingMatches?: readonly string[],
  *   repoFullName?: string | null,
  *   prAuthor?: string | null,
  *   evidenceVerification?: EvidenceVerificationResult | null,
@@ -2700,11 +2587,18 @@ export function evaluateAutoDeployReadiness({
   pr,
   evaluation,
   releaseContext,
-  closingMatches = [],
   repoFullName,
   prAuthor,
   evidenceVerification = null,
 }) {
+  if (pr.baseRef !== 'main') {
+    const reason = 'main 向けの PR が自動配信対象です';
+    return {
+      eligible: false,
+      reasons: [reason],
+      label: `マージのみ（理由: ${reason}）`,
+    };
+  }
   if (isDependabotPr(pr)) {
     if (releaseContext.holdState === '公開保留中') {
       const reason =
@@ -2755,16 +2649,10 @@ export function evaluateAutoDeployReadiness({
     pushHardReason('Bot 作成 PR のため自動配信対象外');
   }
 
-  const hasConfiguredReleaseOwners =
-    Array.isArray(releaseContext.releaseOwners) &&
-    releaseContext.releaseOwners.some(
-      (owner) => typeof owner === 'string' && owner.trim().length > 0,
-    );
   const effectivePrAuthor =
     prAuthor !== undefined ? prAuthor : (pr.user?.login ?? null);
   if (
     !isBotPr &&
-    hasConfiguredReleaseOwners &&
     !isTrustedOwner(effectivePrAuthor, releaseContext.releaseOwners)
   ) {
     pushHardReason(
@@ -2799,108 +2687,72 @@ export function evaluateAutoDeployReadiness({
     );
   }
 
-  if (closingMatches.length > 0) {
+  if (releaseContext.unresolvedDeployment) {
     pushHardReason(
-      'PR 本文に公開保留管理 Issue への自動クローズキーワードあり',
+      '未確定の本番配信記録あり（UNRESOLVED_IN_FLIGHT_DEPLOYMENT）',
     );
   }
 
-  const resolvedRepo =
-    (
-      repoFullName ??
-      releaseContext.repoFullName ??
-      pr.repoFullName ??
-      DEFAULT_REPO_FULL_NAME
-    ).trim() || DEFAULT_REPO_FULL_NAME;
-
+  const resolvedRepo = (
+    repoFullName ??
+    releaseContext.repoFullName ??
+    pr.repoFullName ??
+    ''
+  ).trim();
+  if (!resolvedRepo) {
+    pushHardReason('リポジトリ名を解決できませんでした');
+  }
   const parsedMemo = parseCanonicalPrMemo(pr.body ?? '', resolvedRepo);
-  if (!parsedMemo.ok) {
-    if (parsedMemo.reason === 'MULTIPLE_MEMO_SECTIONS') {
-      pushHardReason(
-        'PR 本文に ### 差分検証メモが複数あるため自動配信対象外（単一セクションへ統合してください）',
-      );
-    } else if (parsedMemo.reason === 'DUPLICATE_MEMO_ROW') {
-      pushHardReason('PR 本文の ### 差分検証メモに重複した項目行がある');
-    } else {
-      pushHardReason(
-        evaluation.validRecords.length > 0
-          ? 'PR 本文の ### 差分検証メモに有効な記録がない（コメントのみでは自動配信対象外）'
-          : 'PR 本文の ### 差分検証メモに有効な記録がない',
-      );
-    }
-  } else {
+  const decisionCheck = evaluateMemoForRelease(parsedMemo, {
+    headSha: pr.headSha.trim().toLowerCase(),
+    baseSha: pr.baseSha.trim().toLowerCase(),
+    holdEventId: expectedHoldEventId,
+  });
+  const memoReasons = {
+    EMPTY_PR_BODY:
+      evaluation.validRecords.length > 0
+        ? 'PR 本文の ### 差分検証メモに有効な記録がない（コメントのみでは自動配信対象外）'
+        : 'PR 本文の ### 差分検証メモに有効な記録がない',
+    MISSING_MEMO_SECTION:
+      evaluation.validRecords.length > 0
+        ? 'PR 本文の ### 差分検証メモに有効な記録がない（コメントのみでは自動配信対象外）'
+        : 'PR 本文の ### 差分検証メモに有効な記録がない',
+    MULTIPLE_MEMO_SECTIONS:
+      'PR 本文に ### 差分検証メモが複数あるため自動配信対象外（単一セクションへ統合してください）',
+    DUPLICATE_MEMO_ROW: 'PR 本文の ### 差分検証メモに重複した項目行がある',
+    PR_DECISION_HOLD: 'PR 本文の公開前判定が「公開保留」',
+    PR_DECISION_NOT_RELEASABLE: 'PR 本文の公開前判定が未記入',
+    HOLD_EVENT_ID_MISMATCH:
+      'PR 本文の保留解除基準が最新の ClosedEvent.id と一致しない',
+    RECORDED_HEAD_SHA_MISMATCH:
+      'PR 本文の base SHA または head SHA が最新の 40 桁 SHA と一致しない',
+    RECORDED_BASE_SHA_MISMATCH:
+      'PR 本文の base SHA または head SHA が最新の 40 桁 SHA と一致しない',
+    RECORDED_LAST_DEPLOYED_SHA_INVALID:
+      'PR 本文の前回配信 SHA が最新の本番配信 SHA（40 桁）と一致しない',
+    IMPACT_SUMMARY_MISSING: '影響範囲と選定理由が記入されていない',
+    EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE:
+      '確認結果・証跡リンクに同一リポジトリ以外の GitHub URL が含まれている（外部参考リンクは ## 参考 等の別セクションへ記載してください）',
+    EVIDENCE_INVALID_OR_FAILED:
+      '合格の確認結果・証跡が記入されていない、または失敗・失効・未完了の記述が含まれている',
+    REQUIRED_ITEMS_UNVERIFIED: '未検証の公開前必須項目が残っている',
+    UNVERIFIED_FIELD_MISSING: '未検証の必須項目と理由が未記入',
+    REQUIRED_RESULT_NOT_PASSED: '公開前必須結果が「合格」ではない',
+  };
+  if (
+    !decisionCheck.ok &&
+    !(
+      decisionCheck.reason === 'HOLD_EVENT_ID_MISMATCH' &&
+      releaseContext.holdState !== '公開可能'
+    )
+  ) {
+    pushHardReason(
+      memoReasons[decisionCheck.reason] ??
+        `PR 本文の差分検証メモが公開条件を満たしていない（${decisionCheck.reason}）`,
+    );
+  }
+  if (parsedMemo.ok) {
     const { memo } = parsedMemo;
-    const targetBase = pr.baseSha.trim().toLowerCase();
-    const targetHead = pr.headSha.trim().toLowerCase();
-    const hasFailedPrBodyRecord = evaluation.validRecords.some(
-      (rec) =>
-        rec.sourceKind === 'pr-body' &&
-        rec.format === 'pr-template' &&
-        rec.hasFailedResult,
-    );
-
-    if (
-      !isSha40(memo.baseSha) ||
-      !isSha40(memo.headSha) ||
-      memo.baseSha !== targetBase ||
-      memo.headSha !== targetHead
-    ) {
-      pushHardReason(
-        'PR 本文の base SHA または head SHA が最新の 40 桁 SHA と一致しない',
-      );
-    }
-
-    const contentCheck = validateCanonicalMemoContent(parsedMemo);
-    const unverifiedCheck = classifyUnverifiedItems(memo.unverifiedCell);
-    const evidencePlain = unwrapInlineMarkdown(
-      stripCommentsAndBreaks(memo.evidenceCell),
-    );
-    let reportedContentIssue = false;
-
-    if (contentCheck.reason === 'IMPACT_SUMMARY_MISSING') {
-      pushHardReason('影響範囲と選定理由が記入されていない');
-      reportedContentIssue = true;
-    }
-    if (memo.externalEvidenceUrls.length > 0) {
-      pushHardReason(
-        '確認結果・証跡リンクに同一リポジトリ以外の GitHub URL が含まれている（外部参考リンクは ## 参考 等の別セクションへ記載してください）',
-      );
-      reportedContentIssue = true;
-    }
-    if (hasFailedPrBodyRecord || memo.evidenceCell.includes('不合格')) {
-      pushHardReason('不合格の検証結果が含まれている');
-      reportedContentIssue = true;
-    } else if (
-      evidencePlain.length === 0 ||
-      isPlaceholderText(memo.evidenceCell) ||
-      isNoneOrEmptyValue(memo.evidenceCell) ||
-      evidencePlain === '未検証'
-    ) {
-      pushHardReason('合格の確認結果・証跡が記入されていない');
-      reportedContentIssue = true;
-    } else if (hasEvidenceFailureSignal(memo.evidenceCell)) {
-      pushHardReason(
-        '確認結果・証跡に失敗・失効または未完了の記述が含まれている',
-      );
-      reportedContentIssue = true;
-    } else if (contentCheck.reason === 'EVIDENCE_INVALID_OR_FAILED') {
-      pushHardReason('合格の確認結果・証跡が記入されていない');
-      reportedContentIssue = true;
-    }
-    if (!unverifiedCheck.ok) {
-      pushHardReason(
-        unverifiedCheck.reason === 'UNVERIFIED_FIELD_MISSING'
-          ? '未検証の必須項目と理由が未記入'
-          : '未検証の公開前必須項目が残っている',
-      );
-      reportedContentIssue = true;
-    }
-    if (!contentCheck.ok && !reportedContentIssue) {
-      pushHardReason(
-        `PR 本文の ### 差分検証メモが公開条件を満たしていない（${contentCheck.reason}）`,
-      );
-    }
-
     if (memo.evidenceRefs.length > 0) {
       if (!evidenceVerification || evidenceVerification.status === 'none') {
         reasons.push(
@@ -2925,28 +2777,26 @@ export function evaluateAutoDeployReadiness({
       }
     }
 
-    if (memo.decision.startsWith('公開保留')) {
-      pushHardReason('PR 本文の公開前判定が「公開保留」');
-    } else if (memo.decision !== '公開可能') {
-      pushHardReason('PR 本文の公開前判定が未記入');
-    }
-
-    if (!releaseContext.deployFetchError && liveDeployed) {
-      const recordedDeployed = memo.lastDeployedSha.trim();
-      if (!isSha40(recordedDeployed) || recordedDeployed !== liveDeployed) {
-        pushHardReason(
-          'PR 本文の前回配信 SHA が最新の本番配信 SHA（40 桁）と一致しない',
-        );
-      }
-    }
-
     if (
-      releaseContext.holdState === '公開可能' &&
-      expectedHoldEventId.length > 0 &&
-      memo.holdEventId !== expectedHoldEventId
+      !releaseContext.deployFetchError &&
+      liveDeployed &&
+      memo.lastDeployedSha !== liveDeployed
     ) {
       pushHardReason(
-        'PR 本文の保留解除基準が最新の ClosedEvent.id と一致しない',
+        'PR 本文の前回配信 SHA が最新の本番配信 SHA（40 桁）と一致しない',
+      );
+    }
+  }
+
+  if (reasons.length === 0) {
+    if (pr.audit?.ok !== true) {
+      reasons.push(
+        `PR 本文の編集履歴・判定時刻を確認できません（${pr.audit?.reason ?? 'AUDIT_UNAVAILABLE'}）`,
+      );
+    }
+    if (pr.requiredCheckPassed !== true) {
+      reasons.push(
+        '最新 head の必須 CI 成功を確認できません（REQUIRED_CI_CHECK_NOT_PASSED）',
       );
     }
   }
@@ -3046,6 +2896,7 @@ function renderPrTemplateSnippet({ pr, releaseContext }) {
     `| head SHA | \`${pr.headSha}\` |`,
     `| 保留解除基準 | ${holdRefCell} |`,
     '| 影響範囲と選定理由 | <変更箇所、影響する章・機能・経路と選定理由> |',
+    '| 公開前必須結果 | <合格 / 不合格 / 未検証> |',
     '| 確認結果・証跡リンク | <実施した確認結果と証跡要約または証跡リンク> |',
     '| 未検証の必須項目と理由 | なし（公開時必須の観点 18・X-14 はデプロイ後に確認） |',
     '| 公開前判定 | <公開可能 / 公開保留> |',
@@ -3058,7 +2909,7 @@ function renderPrTemplateSnippet({ pr, releaseContext }) {
 
 /**
  * @param {{
- *   pr: Pick<PullRequestMeta, 'number' | 'baseSha' | 'headSha' | 'mergeCandidateSha'> & { body?: string | null, user?: { login?: string | null, type?: string | null } },
+ *   pr: Pick<PullRequestMeta, 'number' | 'baseSha' | 'headSha' | 'mergeCandidateSha' | 'baseRef' | 'audit' | 'requiredCheckPassed'> & { body?: string | null, user?: { login?: string | null, type?: string | null } },
  *   evaluation: RecordEvaluation,
  *   impact: ImpactAnalysis,
  *   comments?: readonly PullRequestComment[],
@@ -3152,7 +3003,6 @@ export function renderVerificationGuide({
       pr,
       evaluation,
       releaseContext,
-      closingMatches,
       prAuthor: prAuthor !== undefined ? prAuthor : (pr.user?.login ?? null),
       evidenceVerification,
     });
@@ -3331,7 +3181,13 @@ export function renderVerificationGuide({
   }
 
   let nextAction;
-  if (evaluation.status === 'current') {
+  if (
+    evaluation.status === 'current' &&
+    evaluation.matchedRecord?.sourceKind === 'comment'
+  ) {
+    nextAction =
+      '現在の差分検証記録をコメントで確認しました。自動配信の公開判定には PR 本文の `### 差分検証メモ` が必要です。長い証跡は本文からコメント ID を参照できます。';
+  } else if (evaluation.status === 'current') {
     nextAction = evaluation.hasUnverifiedItems
       ? '現在の `base`・`head` に対する差分検証記録を確認済みです。未検証の必須項目が残っているため、公開前判定では引き継ぎ内容を確認してください。'
       : '現在の `base`・`head` に対する差分検証記録を確認済みです。';
@@ -3340,13 +3196,13 @@ export function renderVerificationGuide({
       'Dependabot PR のため通常 PR 向けの `### 差分検証メモ` 記入は不要です。対象依存の自動マージ条件（必須 CI・ポリシー）とマージ後の本番配信ゲート（公開可能状態・未配信の通常変更なし）で判定されます。対象外依存で手動マージする場合は、通常 PR と同様に差分検証記録を記入してください。';
   } else if (evaluation.status === 'missing') {
     nextAction =
-      'PR 本文の `### 差分検証メモ` を記入するか、PR コメントへ `### PR 差分検証記録` を投稿するとこの案内が更新されます（両方へ重複記入する必要はありません）。新しい記録には 40 文字の完全な SHA（比較元 `base` と対象 `head`）を記入してください。';
+      'PR 本文の `### 差分検証メモ` を記入するとこの案内が更新されます。長い証跡はコメントに記載し、本文からコメント ID を参照できます。新しい記録には 40 文字の完全な SHA（比較元 `base` と対象 `head`）を記入してください。';
   } else if (evaluation.status === 'stale-head') {
-    nextAction = `前回の有効な記録（\`${evaluation.lastRecordedHeadSha}\`）の後に追加コミットが入っています。前回記録からの差分と PR 全体差分を確認したうえで、PR 本文の \`### 差分検証メモ\` を更新するか、既存記録コメントの \`#### レビュー・追加コミット・統合候補の更新ログ\` へ最新 \`head\`（\`${pr.headSha}\`）を追記してください（重複投稿は不要です）。`;
+    nextAction = `前回の有効な記録（\`${evaluation.lastRecordedHeadSha}\`）の後に追加コミットが入っています。前回記録からの差分と PR 全体差分を確認したうえで、PR 本文の \`### 差分検証メモ\` を最新 \`head\`（\`${pr.headSha}\`）へ更新してください。`;
   } else if (evaluation.status === 'stale-base') {
-    nextAction = `\`head\`（\`${pr.headSha}\`）は同じですが、比較元 \`base\` が \`${evaluation.lastRecordedBaseSha}\` から \`${pr.baseSha}\` へ進んでいます（最新候補の再確認待ち）。最新の統合候補で影響先を確認し、PR 本文の \`### 差分検証メモ\` を更新するか、更新ログ・コメントへ新しい \`base\`（\`${pr.baseSha}\`）と \`head\`（\`${pr.headSha}\`）を追記してください（重複投稿は不要です）。`;
+    nextAction = `\`head\`（\`${pr.headSha}\`）は同じですが、比較元 \`base\` が \`${evaluation.lastRecordedBaseSha}\` から \`${pr.baseSha}\` へ進んでいます（最新候補の再確認待ち）。最新の統合候補で影響先を確認し、PR 本文の \`### 差分検証メモ\` を新しい \`base\`（\`${pr.baseSha}\`）と \`head\`（\`${pr.headSha}\`）へ更新してください。`;
   } else {
-    nextAction = `PR 本文の \`### 差分検証メモ\` または差分検証記録コメントの短縮 SHA を、40 文字の完全な SHA（base: \`${pr.baseSha}\`、head: \`${pr.headSha}\`）へ書き換えてください。`;
+    nextAction = `PR 本文の \`### 差分検証メモ\` の短縮 SHA を、40 文字の完全な SHA（base: \`${pr.baseSha}\`、head: \`${pr.headSha}\`）へ書き換えてください。`;
   }
 
   blocks.push(
@@ -3364,8 +3220,8 @@ export function renderVerificationGuide({
 
 /**
  * @param {{
- *   pr: Pick<PullRequestMeta, 'number' | 'baseSha' | 'headSha' | 'mergeCandidateSha'> & { body?: string | null, user?: { login?: string | null, type?: string | null } },
- *   livePr?: Pick<PullRequestMeta, 'baseSha' | 'headSha' | 'body'> | null,
+ *   pr: Pick<PullRequestMeta, 'number' | 'baseSha' | 'headSha' | 'mergeCandidateSha' | 'baseRef' | 'audit' | 'requiredCheckPassed'> & { body?: string | null, user?: { login?: string | null, type?: string | null } },
+ *   livePr?: Pick<PullRequestMeta, 'baseSha' | 'headSha' | 'body' | 'baseRef'> | null,
  *   comments: readonly PullRequestComment[],
  *   evaluation: RecordEvaluation,
  *   impact: ImpactAnalysis,
@@ -3391,6 +3247,7 @@ export function planVerificationGuide({
     livePr &&
     (livePr.baseSha.toLowerCase() !== pr.baseSha.toLowerCase() ||
       livePr.headSha.toLowerCase() !== pr.headSha.toLowerCase() ||
+      livePr.baseRef !== pr.baseRef ||
       (livePr.body ?? '') !== (pr.body ?? ''))
   ) {
     return { kind: 'noop', reason: 'stale-run' };

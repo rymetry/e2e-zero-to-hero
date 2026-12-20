@@ -269,6 +269,20 @@ async function fetchLiveRunningSha(siteUrl) {
   }
 }
 
+/**
+ * @param {readonly string[]} allowedAuthors
+ * @param {(args: string[], input?: string) => any} [ghFn]
+ */
+export function fetchTrackingIssues(allowedAuthors, ghFn = gh) {
+  const issues = collectPages((page) =>
+    ghFn([
+      'api',
+      `repos/{owner}/{repo}/issues?state=all&per_page=100&page=${page}`,
+    ]),
+  );
+  return findTrackingIssueCandidates(issues, allowedAuthors);
+}
+
 async function main(argv) {
   const dryRun = argv.includes('--dry-run');
   const siteUrl = (process.env.SITE_URL ?? '').trim() || undefined;
@@ -303,16 +317,7 @@ async function main(argv) {
     return;
   }
 
-  const allLabelIssues = collectPages((page) =>
-    gh([
-      'api',
-      `repos/{owner}/{repo}/issues?state=all&labels=${POST_DEPLOY_LABEL}&per_page=100&page=${page}`,
-    ]),
-  );
-  const allTrackingIssues = findTrackingIssueCandidates(
-    allLabelIssues,
-    allowedTrackingAuthors,
-  );
+  const allTrackingIssues = fetchTrackingIssues(allowedTrackingAuthors);
   const openTrackingIssues = allTrackingIssues.filter(
     (issue) => issue.state === 'open',
   );

@@ -282,6 +282,48 @@ describe('syncSkills and scripts/sync-skills.mjs CLI', () => {
     expect(() => syncSkills({ rootDir: root, checkOnly: true })).not.toThrow();
   });
 
+  it.each([
+    '.git/config',
+    '.gitattributes',
+    '.gitignore',
+    '.gitmodules',
+    'references/.GIT/config',
+  ])('rejects bundled Git metadata %s before writing it', (path) => {
+    const root = createTempRepo();
+    const sourcePath = join(root, 'node_modules/e2e/skills/e2e', path);
+    mkdirSync(dirname(sourcePath), { recursive: true });
+    writeFileSync(sourcePath, '* -diff\n');
+    expect(() => syncSkills({ rootDir: root })).toThrow('許可されていないパス');
+    expect(existsSync(join(root, '.agents/skills/e2e', path))).toBe(false);
+  });
+
+  it('rejects ignored bundled files in a Git working tree', () => {
+    const root = createTempRepo();
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    writeFileSync(join(root, '.gitignore'), 'build/\n');
+    const sourcePath = join(
+      root,
+      'node_modules/e2e/skills/e2e/references/build/guide.md',
+    );
+    mkdirSync(dirname(sourcePath), { recursive: true });
+    writeFileSync(sourcePath, '# ignored\n');
+    expect(() => syncSkills({ rootDir: root })).toThrow('Git の除外対象');
+    expect(
+      existsSync(join(root, '.agents/skills/e2e/references/build/guide.md')),
+    ).toBe(false);
+  });
+
+  it('rejects executable mode drift in --check', () => {
+    const root = createTempRepo();
+    syncSkills({ rootDir: root });
+    chmodSync(join(root, '.agents/skills/e2e/SKILL.md'), 0o755);
+    expect(() => syncSkills({ rootDir: root, checkOnly: true })).toThrow(
+      '実行ビット',
+    );
+    syncSkills({ rootDir: root });
+    expect(() => syncSkills({ rootDir: root, checkOnly: true })).not.toThrow();
+  });
+
   it('detects content drift, missing files, extra files, empty stale directories, and broken .claude/skills symlinks in --check mode', () => {
     const root = createTempRepo();
     syncSkills({ rootDir: root });

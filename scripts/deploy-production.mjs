@@ -124,11 +124,12 @@ function defaultGhJson(args, input) {
  * @param {string} [cwd]
  */
 function defaultGit(args, cwd) {
-  return execFileSync('git', args, {
+  const output = execFileSync('git', args, {
     encoding: 'utf8',
     cwd,
     maxBuffer: MAX_BUFFER_BYTES,
-  }).trim();
+  });
+  return args[0] === 'cat-file' ? output : output.trim();
 }
 
 /**
@@ -487,8 +488,8 @@ export function createDeployProductionCli(overrides = {}) {
   function fetchHoldState(repo) {
     const owners = resolveOwners(repo);
     const rawNum = (env.RELEASE_HOLD_ISSUE_NUMBER ?? '').trim();
-    const issueNum = Number(rawNum);
-    if (!Number.isInteger(issueNum) || issueNum < 1) {
+    const issueNum = /^\d+$/.test(rawNum) ? Number(rawNum) : NaN;
+    if (!Number.isSafeInteger(issueNum) || issueNum < 1) {
       return evaluateHoldIssue(
         { fetchError: true },
         { expectedRepo: repo, expectedIssueNumber: 0, owners },
@@ -802,6 +803,7 @@ export function createDeployProductionCli(overrides = {}) {
           }
           commentsById.set(ref.commentId, {
             exists: true,
+            issue_url: rest.issue_url,
             body: node.body ?? null,
             createdAt: node.createdAt ?? null,
             lastEditedAt: node.lastEditedAt ?? null,
@@ -827,6 +829,8 @@ export function createDeployProductionCli(overrides = {}) {
         ]);
         runsById.set(ref.runId, {
           exists: true,
+          head_sha: run?.head_sha,
+          pull_requests: run?.pull_requests,
           status: run?.status ?? null,
           conclusion: run?.conclusion ?? null,
         });
@@ -970,8 +974,38 @@ export function createDeployProductionCli(overrides = {}) {
           mergeTreeSha = null;
         }
         const headTreeSha = fetchGitCommitTreeSha(repo, pr.head.sha);
+        if (
+          !isSha40(firstParentSha) ||
+          firstParentSha !== pr.base.sha ||
+          !isSha40(mergeTreeSha) ||
+          headTreeSha !== mergeTreeSha ||
+          !isSha40(pr.head.sha)
+        ) {
+          map.set(sha, { kind: 'other' });
+          continue;
+        }
         const requiredCheckPassed = checkRequiredCiPassed(repo, pr.head.sha);
-        const depCtx = fetchLiveDependabotPrContext(repo, pr.number);
+        // 一致を確認した main の Git オブジェクトを読み、依存 PR ごとの Contents API 往復を省く。
+        const depCtx = fetchLiveDependabotPrContext(
+          repo,
+          pr.number,
+          (sourceRepo, path, ref) => {
+            if (
+              sourceRepo !== repo ||
+              (ref !== firstParentSha && ref !== pr.head.sha)
+            )
+              throw new Error('依存更新のリポジトリまたは SHA が変化しました');
+            const commit = ref === firstParentSha ? firstParentSha : sha;
+            return git(['cat-file', 'blob', `${commit}:${path}`], gitCwd);
+          },
+        );
+        if (
+          depCtx.pr.baseSha !== firstParentSha ||
+          depCtx.pr.headSha !== pr.head.sha
+        )
+          throw new Error(
+            '依存更新の再取得で base または head SHA が変化しました',
+          );
         const depPolicy = evaluateDependabotPolicy({
           pr: depCtx.pr,
           commits: depCtx.commits,
@@ -1380,6 +1414,42 @@ export function createDeployProductionCli(overrides = {}) {
     }
   }
 
+  /** @param {string} siteUrl */
+  async function readBaselinePublicSha(siteUrl) {
+    const baseUrl = siteUrl.replace(/\/$/, '');
+    const options = {
+      headers: { 'cache-control': 'no-cache' },
+      redirect: /** @type {const} */ ('error'),
+    };
+    try {
+      const response = await fetchImpl(`${baseUrl}/build-info.json`, options);
+      if (response.status === 404) return { sha: null, legacy: true };
+      if (!response.ok) return { sha: null, legacy: false };
+      if (
+        response.headers
+          .get('content-type')
+          ?.toLowerCase()
+          .startsWith('text/html')
+      ) {
+        const html = await response.text();
+        const root = await fetchImpl(`${baseUrl}/`, options);
+        const sameLegacyHtml =
+          root.ok &&
+          root.headers
+            .get('content-type')
+            ?.toLowerCase()
+            .startsWith('text/html') &&
+          /<html[\s>]/i.test(html) &&
+          html === (await root.text());
+        return { sha: null, legacy: sameLegacyHtml === true };
+      }
+      const json = await response.json();
+      return { sha: isSha40(json?.sha) ? json.sha : null, legacy: false };
+    } catch {
+      return { sha: null, legacy: false };
+    }
+  }
+
   async function cmdVerifyAndBuild() {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const mode = (env.DEPLOY_MODE ?? 'auto').trim();
@@ -1515,6 +1585,21 @@ export function createDeployProductionCli(overrides = {}) {
         `${mode} は現在の保留状態 (${holdState.kind}) では実行できません (${manualHoldGate.reason})`,
       );
     }
+    if (mode === 'early-deploy' && Number(env.GITHUB_RUN_ATTEMPT ?? '1') > 1) {
+      const originalRun = ghJson([
+        'api',
+        `repos/${repo}/actions/runs/${env.GITHUB_RUN_ID}`,
+      ]);
+      const requestedMs = parseStrictIsoMs(originalRun?.created_at);
+      if (
+        requestedMs === null ||
+        liveState.lastDeployed.cfDeployedMs >= requestedMs
+      ) {
+        throw new Error(
+          'STALE_MANUAL_DEPLOYMENT: 最初の実行要求後に稼働版が変化したため、新規 workflow_dispatch で再承認してください',
+        );
+      }
+    }
     const reason = (env.DEPLOY_REASON ?? '').trim();
     if (reason.length === 0) {
       throw new Error(`${mode} には実行理由（reason）の指定が必須です`);
@@ -1532,6 +1617,7 @@ export function createDeployProductionCli(overrides = {}) {
       deploy_mode: mode,
       deploy_request_id: deployRequestId,
       base_deployed_sha: liveState.lastDeployed.sha,
+      base_deployment_id: String(liveState.lastDeployed.databaseId),
       pr_number: '',
       candidate_kind: mode,
       hold_event_id: holdState.holdEventId ?? '',
@@ -1575,6 +1661,7 @@ export function createDeployProductionCli(overrides = {}) {
     const deployMode = (env.DEPLOY_MODE ?? '').trim();
     const deployRequestId = (env.DEPLOY_REQUEST_ID ?? '').trim();
     const baseDeployedSha = (env.BASE_DEPLOYED_SHA ?? '').trim();
+    const baseDeploymentId = (env.BASE_DEPLOYMENT_ID ?? '').trim();
     const expectedManifestSha256 = (env.EXPECTED_MANIFEST_SHA256 ?? '').trim();
     const expectedHoldEventId =
       (env.EXPECTED_HOLD_EVENT_ID ?? '').trim() || null;
@@ -1653,6 +1740,19 @@ export function createDeployProductionCli(overrides = {}) {
       appendSummary([
         `### Production Deploy: スキップ (\`ALREADY_SUPERSEDED\`)`,
         `- 対象 \`${targetSha}\` はすでに現行稼働版 \`${liveState.lastDeployed.sha}\` に含まれています。`,
+      ]);
+      return;
+    }
+
+    if (
+      deployMode === 'early-deploy' &&
+      (baseDeployedSha !== liveState.lastDeployed.sha ||
+        baseDeploymentId !== String(liveState.lastDeployed.databaseId))
+    ) {
+      writeGithubOutputs({ outcome: 'aborted' });
+      appendSummary([
+        '### Production Deploy: `STALE_MANUAL_DEPLOYMENT`',
+        '- 選定時点から稼働版が変化したか、選定時の配信記録が不明です。新規 workflow_dispatch で再承認してください。',
       ]);
       return;
     }
@@ -2095,23 +2195,84 @@ export function createDeployProductionCli(overrides = {}) {
     appendSummary(summaryLines);
   }
 
-  function cmdSeedBaseline() {
+  async function cmdSeedBaseline() {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const targetSha = (env.TARGET_SHA ?? '').trim();
     const cfDeployedAt = (env.CF_DEPLOYED_AT ?? '').trim();
     const cfVersionId = (env.CF_VERSION_ID ?? '').trim();
     const cfDeploymentId = (env.CF_DEPLOYMENT_ID ?? '').trim();
+    const accountId = (env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
+    const apiToken = (env.CLOUDFLARE_API_TOKEN ?? '').trim();
+    const siteUrl = (env.SITE_URL ?? '').trim();
+    const requestedMs = parseStrictIsoMs(cfDeployedAt);
 
-    if (!isSha40(targetSha) || parseStrictIsoMs(cfDeployedAt) === null) {
+    if (!isSha40(targetSha) || requestedMs === null) {
       throw new Error(
         'seed-baseline には 40 桁 target_sha と ISO 形式 cf_deployed_at が必須です',
       );
     }
+    if (fetchReleaseDeployments(repo).length !== 0) {
+      throw new Error(
+        'BASELINE_ALREADY_REGISTERED: production-release に既存の配信記録があります',
+      );
+    }
+    if (!accountId || !apiToken || !siteUrl) {
+      throw new Error(
+        'seed-baseline には CLOUDFLARE_ACCOUNT_ID・CLOUDFLARE_API_TOKEN・SITE_URL が必要です',
+      );
+    }
+    const { cfDeployments, cfVersions } = await fetchCloudflareState({
+      accountId,
+      apiToken,
+      workerName: EXPECTED_WORKER_NAME,
+      targetDeployRequestIds: [],
+    });
+    const candidates = cfDeployments.filter((dep) => dep.id === cfDeploymentId);
+    const current = candidates[0];
+    const nowMs = parseStrictIsoMs(now());
+    if (
+      candidates.length !== 1 ||
+      parseStrictIsoMs(current.createdOn) !== requestedMs ||
+      nowMs === null ||
+      requestedMs > nowMs ||
+      cfDeployments.some((dep) => {
+        if (dep === current) return false;
+        const deployedMs = parseStrictIsoMs(dep.createdOn);
+        return deployedMs === null || deployedMs >= requestedMs;
+      }) ||
+      !Array.isArray(current.versions) ||
+      current.versions.length !== 1 ||
+      current.versions[0].versionId !== cfVersionId ||
+      current.versions[0].percentage !== 100 ||
+      !cfVersions.some((version) => version.id === cfVersionId)
+    ) {
+      throw new Error(
+        'BASELINE_CF_DEPLOYMENT_MISMATCH: 入力された Deployment ID・Version ID・実配信時刻は Cloudflare の最新 100% 配信と一致しません',
+      );
+    }
     const description = formatSuccessStatusDescription({
-      cfDeployedAt,
+      cfDeployedAt: current.createdOn,
       cfVersionId,
       cfDeploymentId,
     });
+    const publicBuild = await readBaselinePublicSha(siteUrl);
+    const legacyBaselineBuildId = (env.LEGACY_BASELINE_BUILD_ID ?? '').trim();
+    const legacyReason = (env.DEPLOY_REASON ?? '').trim();
+    const sourceRunId = Number(env.GITHUB_RUN_ID ?? '');
+    const legacyVerified =
+      publicBuild.legacy &&
+      /^[A-Za-z0-9_-]+$/.test(legacyBaselineBuildId) &&
+      legacyReason.length > 0 &&
+      Number.isSafeInteger(sourceRunId) &&
+      sourceRunId > 0;
+    if (publicBuild.sha !== targetSha && !legacyVerified) {
+      throw new Error(
+        'BASELINE_PUBLIC_SHA_MISMATCH: 公開 URL の稼働 SHA が取得できないか、入力された SHA が一致しません。旧版に限り確認済みの Workers Builds ID と理由を指定してください',
+      );
+    }
+    const baselineShaVerification = legacyVerified
+      ? 'legacy-build-record'
+      : 'public-build-info';
     const deployRequestId = `baseline-${targetSha.slice(0, 12)}`;
     const created = ghSend('POST', `repos/${repo}/deployments`, {
       ref: targetSha,
@@ -2127,10 +2288,19 @@ export function createDeployProductionCli(overrides = {}) {
         baseDeployedSha: null,
         preReleaseDecision: '未確認',
         notifyPostDeploy: false,
-        cfDeployedAt,
+        cfDeployedAt: current.createdOn,
         claimedAt: now(),
+        baselineShaVerification,
+        ...(legacyVerified
+          ? { legacyBaselineBuildId, reason: legacyReason, sourceRunId }
+          : {}),
       },
     });
+    if (created?.sha !== targetSha) {
+      throw new Error(
+        `GitHub Deployment 登録 SHA 不一致: expected=${targetSha}, actual=${created?.sha}`,
+      );
+    }
     ghSend('POST', `repos/${repo}/deployments/${created.id}/statuses`, {
       state: 'success',
       auto_inactive: false,
@@ -2140,7 +2310,11 @@ export function createDeployProductionCli(overrides = {}) {
     appendSummary([
       `### Baseline Seed 完了 (Deployment #${created.id})`,
       `- 基準 SHA: \`${targetSha}\``,
-      `- Cloudflare 実配信時刻: \`${cfDeployedAt}\``,
+      `- Cloudflare 実配信時刻: \`${current.createdOn}\``,
+      `- SHA 照合方式: \`${baselineShaVerification}\``,
+      ...(legacyVerified
+        ? [`- 確認済み Workers Builds ID: \`${legacyBaselineBuildId}\``]
+        : []),
       '- `notifyPostDeploy: false` のため観点 18 通知は発行されません。',
     ]);
   }
@@ -2397,13 +2571,14 @@ export function createDeployProductionCli(overrides = {}) {
         `> 警告: 本番配信履歴に不正な SUCCESS レコードがあります (\`${liveState.reason}\`)。通常配信は自動停止中です。\`production-release\` Deployment の記録内容を確認してください。`,
       );
     }
-    if (
+    const liveShaDrift = Boolean(
       publicSha &&
-      liveState.lastDeployed?.sha &&
-      publicSha !== liveState.lastDeployed.sha
-    ) {
+        liveState.lastDeployed?.sha &&
+        publicSha !== liveState.lastDeployed.sha,
+    );
+    if (liveShaDrift) {
       lines.push(
-        '> 警告: 公開 URL の稼働 SHA と GitHub 配信記録が一致していません。`deploy-production-manual.yml` の `reconcile` で照合してください。',
+        '> 警告: 公開 URL の稼働 SHA と GitHub 配信記録が一致していません。保留管理 Issue を再オープンし、Cloudflare Dashboard の実配信 ID・Version・時刻と GitHub の配信記録を照合してください。未確定 Deployment がない場合、reconcile では修復されません。未確定がないことを確認し、承認付き `rollback` で記録済みの SHA・Version ID へ復帰させるか、実配信履歴を個別に確認して復旧してください。',
       );
     }
     if (liveState.unresolved.length > 0) {
@@ -2413,6 +2588,11 @@ export function createDeployProductionCli(overrides = {}) {
     }
     appendSummary(lines);
     log(lines.join('\n'));
+    if (liveShaDrift) {
+      throw new Error(
+        'LIVE_SHA_DRIFT: 公開 URL と GitHub 配信記録が一致しません',
+      );
+    }
   }
 
   function cmdHoldStatus() {
@@ -2420,8 +2600,9 @@ export function createDeployProductionCli(overrides = {}) {
     const eventAction = (env.ISSUE_EVENT_ACTION ?? '').trim();
     const trigger = (env.HOLD_STATUS_TRIGGER ?? '').trim();
     const triggerRunIdRaw = (env.TRIGGER_WORKFLOW_RUN_ID ?? '').trim();
-    const issueNum = Number(env.RELEASE_HOLD_ISSUE_NUMBER ?? '');
-    if (!Number.isInteger(issueNum) || issueNum < 1) return;
+    const rawNum = (env.RELEASE_HOLD_ISSUE_NUMBER ?? '').trim();
+    const issueNum = /^\d+$/.test(rawNum) ? Number(rawNum) : NaN;
+    if (!Number.isSafeInteger(issueNum) || issueNum < 1) return;
 
     const holdState = fetchHoldState(repo);
     if (trigger === 'workflow_run' && holdState.kind === 'RELEASED') {
@@ -2565,7 +2746,7 @@ export function createDeployProductionCli(overrides = {}) {
         await cmdRollback();
         return;
       case 'seed-baseline':
-        cmdSeedBaseline();
+        await cmdSeedBaseline();
         return;
       case 'reconcile':
         await cmdReconcile();

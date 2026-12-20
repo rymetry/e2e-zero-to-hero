@@ -7,7 +7,7 @@
 - Dev: `pnpm dev`（`astro dev`）
 - Build: `pnpm build`（`astro build && pagefind --site dist && node scripts/write-build-info.mjs && node scripts/check-dist-links.mjs`）
 - Preview (Workers ローカル): `pnpm preview`（`wrangler dev`）
-- Deploy (手動): `pnpm cf:deploy`（`wrangler deploy`）
+- Deploy (本番): GitHub Actions の `deploy-production.yml`（通常配信）または `deploy-production-manual.yml`（承認付き例外操作）。`pnpm cf:deploy` やローカルの `wrangler deploy` を本番 Worker に対して直接実行しない。
 - Check (型・Astro・解答例・Biome): `pnpm check`（`astro check && tsc -p tsconfig.solutions.json && biome check .`）
 - Test (Vitest 5): `pnpm test`（`vitest run`）
 - Mutation: `pnpm mutate`（`mutator --since origin/main`）
