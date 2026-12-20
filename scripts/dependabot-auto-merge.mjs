@@ -921,11 +921,35 @@ export function runDependabotAutoMerge(deps = {}) {
     const workflowDisabledLive =
       workflowState.ok && workflowState.state !== 'active';
 
+    const lookupFailures = [];
+    const readList = (label, read) => {
+      try {
+        return read();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        const reason = message.includes('total_count')
+          ? 'total_count 不正'
+          : message.includes('の ID が不正または重複')
+            ? 'ID 不正または重複'
+            : 'API エラーまたは応答不正';
+        lookupFailures.push(`${label}: ${reason}`);
+        warn(`[warn][emergency-stop] ${label}の取得失敗 (${reason})`);
+        return null;
+      }
+    };
+
     // Step 2: スイープ前の実行中・待機中 run 確認
-    const activeRunsBeforeSweep = fetchOtherActiveWorkflowRuns(repo, selfRunId);
+    const beforeRuns = readList('スイープ前の実行一覧', () =>
+      fetchOtherActiveWorkflowRuns(repo, selfRunId),
+    );
+    const activeRunsBeforeSweep = beforeRuns ?? [];
 
     // Step 3: オープン Dependabot PR の自動マージ予約スイープ（ワークフロー active でもベストエフォートで解除）
-    const openPrs = listOpenDependabotPrs(repo);
+    const readPrs = () => listOpenDependabotPrs(repo);
+    const initialPrs =
+      readList('スイープ対象 PR 一覧', readPrs) ??
+      readList('スイープ対象 PR 一覧の再取得', readPrs);
+    const openPrs = initialPrs ?? [];
     /** @type {number[]} */
     const disabledPrNumbers = [];
     /** @type {number[]} */
@@ -964,7 +988,8 @@ export function runDependabotAutoMerge(deps = {}) {
     }
 
     if (dryRun) {
-      const stopStatus = 'DRY_RUN';
+      const stopStatus =
+        lookupFailures.length > 0 ? 'STOP_INDETERMINATE' : 'DRY_RUN';
       const stopConfirmed = false;
       const remainingAutoMergePrs = [...wouldDisablePrNumbers];
       const otherActiveRuns = [...activeRunsBeforeSweep];
@@ -979,8 +1004,12 @@ export function runDependabotAutoMerge(deps = {}) {
         would_disable_pr_numbers: wouldDisablePrNumbers.join(','),
         failed_pr_numbers: '',
         failed_pr_count: '0',
-        remaining_auto_merge_count: String(remainingAutoMergePrs.length),
-        other_active_runs_count: String(otherActiveRuns.length),
+        remaining_auto_merge_count: initialPrs
+          ? String(remainingAutoMergePrs.length)
+          : 'unknown',
+        other_active_runs_count: beforeRuns
+          ? String(otherActiveRuns.length)
+          : 'unknown',
       });
 
       const summaryLines = [
@@ -994,13 +1023,19 @@ export function runDependabotAutoMerge(deps = {}) {
             : ''
         }`,
         `- \`${PAUSED_VAR_NAME}\`: 起動時 env スナップショット=\`${envPausedNormalized}\` / ライブ参照=${liveVarState.label}`,
-        `- 対象オープン Dependabot PR 件数: ${openPrs.length}`,
+        `- 取得失敗: ${lookupFailures.join('、') || 'なし'}`,
+        `- 対象オープン Dependabot PR 件数: ${initialPrs ? openPrs.length : '不明'}`,
         `- 解除予定の PR (dry-run): ${wouldDisablePrNumbers.length > 0 ? wouldDisablePrNumbers.map((n) => `#${n}`).join(', ') : 'なし'}`,
-        `- 他に実行中/待機中の ${WORKFLOW_FILE} run 件数: ${otherActiveRuns.length}${otherActiveRuns.length > 0 ? ` (${otherActiveRuns.map((r) => `#${r.id}`).join(', ')})` : ''}`,
+        `- 他に実行中/待機中の ${WORKFLOW_FILE} run 件数: ${beforeRuns ? otherActiveRuns.length : '不明'}${otherActiveRuns.length > 0 ? ` (${otherActiveRuns.map((r) => `#${r.id}`).join(', ')})` : ''}`,
       ];
       appendStepSummary(summaryLines);
       log(summaryLines.join('\n'));
 
+      if (lookupFailures.length > 0) {
+        throw new Error(
+          `Dependabot 自動マージ緊急停止の取得失敗 (stopStatus=${stopStatus}, failures=${lookupFailures.join(',')})`,
+        );
+      }
       return {
         action: 'emergency_stop',
         stopStatus,
@@ -1020,9 +1055,12 @@ export function runDependabotAutoMerge(deps = {}) {
     }
 
     // Step 4: 最終読み戻し（必ず 実行中/待機中 run -> 残存予約 -> ワークフローライブ状態 の順で検証する）
-    const activeRunsAfterSweep = fetchOtherActiveWorkflowRuns(repo, selfRunId);
-    const verifiedPrs = listOpenDependabotPrs(repo);
-    const remainingAutoMergePrs = verifiedPrs
+    const afterRuns = readList('スイープ後の実行一覧', () =>
+      fetchOtherActiveWorkflowRuns(repo, selfRunId),
+    );
+    const activeRunsAfterSweep = afterRuns ?? [];
+    const verifiedPrs = readList('スイープ後の PR 一覧', readPrs);
+    const remainingAutoMergePrs = (verifiedPrs ?? [])
       .filter((pr) => pr.autoMergeRequest !== null)
       .map((pr) => pr.number);
     const finalWorkflowState = fetchLiveWorkflowState({ repo, ghJson });
@@ -1049,6 +1087,7 @@ export function runDependabotAutoMerge(deps = {}) {
     const otherActiveRuns = [...seenOtherActiveRuns.values()];
 
     const stopConfirmed =
+      lookupFailures.length === 0 &&
       workflowDisabledLive &&
       finalWorkflowDisabledLive &&
       activeRunsBeforeSweep.length === 0 &&
@@ -1057,7 +1096,8 @@ export function runDependabotAutoMerge(deps = {}) {
       remainingAutoMergePrs.length === 0;
     const stopStatus = stopConfirmed
       ? 'STOP_CONFIRMED'
-      : !workflowState.ok ||
+      : lookupFailures.length > 0 ||
+          !workflowState.ok ||
           !finalWorkflowState.ok ||
           pauseStatus.reason === 'PAUSE_STATUS_UNKNOWN'
         ? 'STOP_INDETERMINATE'
@@ -1082,8 +1122,11 @@ export function runDependabotAutoMerge(deps = {}) {
       would_disable_pr_numbers: wouldDisablePrNumbers.join(','),
       failed_pr_numbers: failedPrs.map((f) => f.prNumber).join(','),
       failed_pr_count: String(failedPrs.length),
-      remaining_auto_merge_count: String(remainingAutoMergePrs.length),
-      other_active_runs_count: String(otherActiveRuns.length),
+      remaining_auto_merge_count: verifiedPrs
+        ? String(remainingAutoMergePrs.length)
+        : 'unknown',
+      other_active_runs_count:
+        beforeRuns && afterRuns ? String(otherActiveRuns.length) : 'unknown',
     });
 
     const summaryLines = [
@@ -1096,13 +1139,14 @@ export function runDependabotAutoMerge(deps = {}) {
           : ''
       }`,
       `- \`${PAUSED_VAR_NAME}\`: 起動時 env スナップショット=\`${envPausedNormalized}\` / ライブ参照=${liveVarState.label}`,
-      `- スイープ前の他 run 件数: ${activeRunsBeforeSweep.length}${activeRunsBeforeSweep.length > 0 ? ` (${activeRunsBeforeSweep.map((r) => `#${r.id}`).join(', ')})` : ''}`,
-      `- 対象オープン Dependabot PR 件数: ${openPrs.length}`,
+      `- スイープ前の他 run 件数: ${beforeRuns ? activeRunsBeforeSweep.length : '不明'}${activeRunsBeforeSweep.length > 0 ? ` (${activeRunsBeforeSweep.map((r) => `#${r.id}`).join(', ')})` : ''}`,
+      `- 取得失敗: ${lookupFailures.join('、') || 'なし'}`,
+      `- 対象オープン Dependabot PR 件数: ${initialPrs ? openPrs.length : '不明'}`,
       `- 予約解除した PR: ${disabledPrNumbers.length > 0 ? disabledPrNumbers.map((n) => `#${n}`).join(', ') : 'なし'}`,
       `- 解除失敗した PR 件数: ${failedPrs.length}${failedPrs.length > 0 ? ` (${failedPrs.map((f) => `#${f.prNumber}: ${f.error}`).join('; ')})` : ''}`,
-      `- スイープ後の他 run 件数: ${activeRunsAfterSweep.length}${activeRunsAfterSweep.length > 0 ? ` (${activeRunsAfterSweep.map((r) => `#${r.id}`).join(', ')})` : ''}`,
-      `- read-back 後の残存 auto-merge 予約件数: ${remainingAutoMergePrs.length}${remainingAutoMergePrs.length > 0 ? ` (${remainingAutoMergePrs.map((n) => `#${n}`).join(', ')})` : ''}`,
-      `- 他に実行中/待機中の ${WORKFLOW_FILE} run 件数（前後合算・重複除外）: ${otherActiveRuns.length}${otherActiveRuns.length > 0 ? ` (${otherActiveRuns.map((r) => `#${r.id}`).join(', ')})` : ''}`,
+      `- スイープ後の他 run 件数: ${afterRuns ? activeRunsAfterSweep.length : '不明'}${activeRunsAfterSweep.length > 0 ? ` (${activeRunsAfterSweep.map((r) => `#${r.id}`).join(', ')})` : ''}`,
+      `- read-back 後の残存 auto-merge 予約件数: ${verifiedPrs ? remainingAutoMergePrs.length : '不明'}${remainingAutoMergePrs.length > 0 ? ` (${remainingAutoMergePrs.map((n) => `#${n}`).join(', ')})` : ''}`,
+      `- 他に実行中/待機中の ${WORKFLOW_FILE} run 件数（前後合算・重複除外）: ${beforeRuns && afterRuns ? otherActiveRuns.length : '不明'}${otherActiveRuns.length > 0 ? ` (${otherActiveRuns.map((r) => `#${r.id}`).join(', ')})` : ''}`,
     ];
     appendStepSummary(summaryLines);
     log(summaryLines.join('\n'));
@@ -1112,7 +1156,7 @@ export function runDependabotAutoMerge(deps = {}) {
         ? ` (\`gh workflow disable ${WORKFLOW_FILE}\` を実行してワークフローを無効化したうえで再確認してください)`
         : '';
       throw new Error(
-        `Dependabot 自動マージ緊急停止が未完了です (stopStatus=${stopStatus}, pauseReason=${pauseStatus.reason}, workflowState=${effectiveWorkflowState}, finalWorkflowState=${finalWorkflowState.state}, failedPrs=${failedPrs.length}, remainingAutoMerge=${remainingAutoMergePrs.length}, otherActiveRuns=${otherActiveRuns.length}, activeRunsBeforeSweep=${activeRunsBeforeSweep.length}, activeRunsAfterSweep=${activeRunsAfterSweep.length})${disableHint}`,
+        `Dependabot 自動マージ緊急停止が未完了です (stopStatus=${stopStatus}, pauseReason=${pauseStatus.reason}, workflowState=${effectiveWorkflowState}, finalWorkflowState=${finalWorkflowState.state}, failedPrs=${failedPrs.length}, remainingAutoMerge=${verifiedPrs ? remainingAutoMergePrs.length : 'unknown'}, otherActiveRuns=${beforeRuns && afterRuns ? otherActiveRuns.length : 'unknown'}, activeRunsBeforeSweep=${beforeRuns ? activeRunsBeforeSweep.length : 'unknown'}, activeRunsAfterSweep=${afterRuns ? activeRunsAfterSweep.length : 'unknown'}, lookupFailures=${lookupFailures.join(',') || 'none'})${disableHint}`,
       );
     }
 

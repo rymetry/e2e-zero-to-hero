@@ -81,7 +81,7 @@ function makeHoldIssueResponse(
             state: 'OPEN',
             stateReason: null,
             author: { login: 'rymetry' },
-            timelineItems: { nodes: [] },
+            timelineItems: { totalCount: 0, nodes: [] },
           },
         },
       },
@@ -1021,9 +1021,22 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
     },
   );
 
+  const initial = { totalCount: 0, nodes: [] };
+  const reopened = {
+    totalCount: 1,
+    nodes: [{ id: 'CE_1', createdAt: '2026-12-19T02:00:00Z' }],
+  };
+  const next = {
+    totalCount: 2,
+    nodes: [{ id: 'CE_2', createdAt: '2026-12-19T02:01:00Z' }],
+  };
+  const incomplete = { totalCount: 1, nodes: [] };
+
   it('cmdVerifyAndBuild allows early-deploy only when Hold Issue is OPEN and rejects RELEASED, CLOSED_UNTRUSTED, and UNAVAILABLE', async () => {
     const runManualVerify = async (
       holdKind: 'OPEN' | 'RELEASED' | 'CLOSED_UNTRUSTED' | 'UNAVAILABLE',
+      history: unknown = initial,
+      requested?: string,
     ) => {
       const outputs: Record<string, string> = {};
       const cli = createDeployProductionCli({
@@ -1035,12 +1048,19 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
           RELEASE_HOLD_ISSUE_NUMBER: '99',
           RELEASE_OWNERS: 'rymetry',
           GITHUB_RUN_ID: '800',
-          GITHUB_RUN_ATTEMPT: '1',
+          GITHUB_RUN_ATTEMPT: requested ? '2' : '1',
         },
         ghJson: (args) => {
           const query = args.join(' ');
+          if (query.includes('/actions/runs/800'))
+            return { created_at: requested };
           if (query.includes('issue(number:')) {
-            return makeHoldIssueResponse(holdKind);
+            const response = makeHoldIssueResponse(holdKind);
+            if (holdKind === 'OPEN' && response.data.repository.issue)
+              Object.assign(response.data.repository.issue, {
+                timelineItems: history,
+              });
+            return response;
           }
           if (query.includes('deployments(')) {
             return makeDeploymentsGraphqlResponse([
@@ -1062,8 +1082,29 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
     expect(okOut.should_deploy).toBe('true');
     expect(okOut.deploy_mode).toBe('early-deploy');
     expect(okOut.base_deployment_id).toBe('100');
+    expect(okOut.hold_event_id).toBe('open:99:initial');
     expect(okOut.pre_release_decision).toBe('公開保留');
 
+    await expect(
+      runManualVerify('OPEN', reopened, '2026-12-19T02:00:01Z'),
+    ).resolves.toMatchObject({ hold_event_id: 'open:99:after:CE_1' });
+    await expect(
+      runManualVerify('OPEN', reopened, '2026-12-19T02:00:00Z'),
+    ).rejects.toThrow(/HOLD_EVENT_ID_MISMATCH/);
+    for (const history of [
+      null,
+      {},
+      { nodes: [] },
+      { totalCount: 0, nodes: [null] },
+      incomplete,
+      { totalCount: 1, nodes: [null] },
+      { totalCount: 1, nodes: [{ id: 'CE_1' }] },
+      { totalCount: 1, nodes: [{ ...reopened.nodes[0], id: '' }] },
+    ]) {
+      await expect(runManualVerify('OPEN', history)).rejects.toThrow(
+        /HOLD_ISSUE_UNAVAILABLE/,
+      );
+    }
     await expect(runManualVerify('RELEASED')).rejects.toThrow(
       /EARLY_DEPLOY_NOT_ON_HOLD/,
     );
@@ -1074,6 +1115,159 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
       /HOLD_ISSUE_UNAVAILABLE/,
     );
   });
+
+  it.each([
+    {
+      selected: initial,
+      before: reopened,
+      after: reopened,
+      reason: 'HOLD_EVENT_ID_MISMATCH',
+    },
+    {
+      selected: reopened,
+      before: next,
+      after: next,
+      reason: 'HOLD_EVENT_ID_MISMATCH',
+    },
+    {
+      selected: initial,
+      before: initial,
+      after: reopened,
+      reason: 'HOLD_EVENT_ID_MISMATCH',
+    },
+    {
+      selected: reopened,
+      before: reopened,
+      after: next,
+      reason: 'HOLD_EVENT_ID_MISMATCH',
+    },
+    { selected: reopened, before: reopened, after: reopened, reason: null },
+    {
+      selected: initial,
+      before: initial,
+      after: initial,
+      missing: true,
+      reason: 'HOLD_EVENT_ID_MISMATCH',
+    },
+    {
+      selected: initial,
+      before: incomplete,
+      after: initial,
+      reason: 'HOLD_ISSUE_UNAVAILABLE',
+    },
+    {
+      selected: initial,
+      before: initial,
+      after: incomplete,
+      reason: 'HOLD_ISSUE_UNAVAILABLE',
+    },
+  ])(
+    'binds early-deploy to one open period %#',
+    async ({ selected, before, after, missing, reason }) => {
+      const requestId = 'early-700-1-333333333333';
+      const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
+        deployRequestId: requestId,
+      });
+      const env: NodeJS.ProcessEnv = {
+        GH_REPO: REPO,
+        RELEASE_HOLD_ISSUE_NUMBER: '99',
+        DEPLOY_MODE: 'early-deploy',
+        TARGET_SHA: SHA_NEW,
+        DEPLOY_REASON: '先行配信',
+        GITHUB_RUN_ID: '700',
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        BUNDLE_DIR: bundleDir,
+        GATE_DIR: gateDir,
+        EXPECTED_MANIFEST_SHA256: manifestSha256,
+      };
+      const outputs: Record<string, string> = {};
+      const statuses: string[] = [];
+      const summary: string[] = [];
+      const wrangler: string[][] = [];
+      const cli = createDeployProductionCli({
+        env,
+        git: () => SHA_NEW,
+        checkIsAncestor: (a, b) =>
+          b === SHA_NEW && (a === SHA_NEW || a === SHA_LIVE),
+        ghJson: (args) => {
+          const query = args.join(' ');
+          if (query.includes('issue(number:')) {
+            const response = makeHoldIssueResponse('OPEN');
+            const history = !outputs.should_deploy
+              ? selected
+              : statuses.length
+                ? after
+                : before;
+            if (response.data.repository.issue)
+              Object.assign(response.data.repository.issue, {
+                timelineItems: query.includes('totalCount')
+                  ? history
+                  : { nodes: history.nodes },
+              });
+            return response;
+          }
+          if (query.includes('deployments('))
+            return makeDeploymentsGraphqlResponse([
+              makeGraphqlDeploymentNode({ databaseId: 101, sha: SHA_LIVE }),
+            ]);
+          if (query.includes('/jobs?'))
+            return {
+              jobs: [{ id: 7001, name: 'deploy', status: 'in_progress' }],
+            };
+          throw new Error(query);
+        },
+        ghSend: (_m, path, payload) => {
+          if (path.endsWith('/deployments')) {
+            statuses.push('created');
+            return { id: 555, sha: SHA_NEW };
+          }
+          statuses.push((payload as { state: string }).state);
+          return {};
+        },
+        writeOutputs: (out) => Object.assign(outputs, out),
+        appendSummary: (lines) => summary.push(...lines),
+        execWrangler: (args) => wrangler.push(args),
+        now: () => '2026-12-19T03:00:00Z',
+        fetchCloudflareState: async () => ({
+          cfDeployments: [
+            {
+              id: CF_DEP_NEW,
+              createdOn: '2026-12-19T03:01:00Z',
+              message: `deployRequestId=${requestId} mode=early-deploy targetSha=${SHA_NEW}`,
+              versions: [{ versionId: CF_VER_NEW, percentage: 100 }],
+            },
+          ],
+          cfVersions: [{ id: CF_VER_NEW, tag: requestId }],
+        }),
+      });
+      await cli.cmdVerifyAndBuild();
+      env.EXPECTED_HOLD_EVENT_ID = missing ? '' : outputs.hold_event_id;
+      env.BASE_DEPLOYMENT_ID = outputs.base_deployment_id;
+      env.BASE_DEPLOYED_SHA = outputs.base_deployed_sha;
+      env.DEPLOY_REQUEST_ID = outputs.deploy_request_id;
+      await cli.cmdDeploy();
+      if (reason) {
+        expect(outputs.outcome).toBe('aborted');
+        expect(summary.join('\n')).toContain(reason);
+        expect(statuses).toEqual(
+          !missing && before === selected
+            ? ['created', 'queued', 'failure']
+            : [],
+        );
+        expect(wrangler).toEqual([]);
+      } else {
+        expect(outputs.outcome).toBe('success');
+        expect(statuses).toEqual([
+          'created',
+          'queued',
+          'in_progress',
+          'success',
+        ]);
+        expect(wrangler).toHaveLength(1);
+      }
+    },
+  );
 
   it('cmdDeploy aborts early-deploy before Phase 1 when Hold Issue is not OPEN', async () => {
     const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
@@ -1101,6 +1295,7 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
         BASE_DEPLOYMENT_ID: '100',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
+        EXPECTED_HOLD_EVENT_ID: 'open:99:initial',
         GITHUB_RUN_ID: '801',
         SELF_JOB_NAME: 'deploy',
         BUNDLE_DIR: bundleDir,
@@ -1165,6 +1360,7 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
         BASE_DEPLOYMENT_ID: '100',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
+        EXPECTED_HOLD_EVENT_ID: 'open:99:initial',
         GITHUB_RUN_ID: '802',
         SELF_JOB_NAME: 'deploy',
         BUNDLE_DIR: bundleDir,
@@ -1256,6 +1452,7 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
         BASE_DEPLOYMENT_ID: '100',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
+        EXPECTED_HOLD_EVENT_ID: 'open:99:initial',
         GITHUB_RUN_ID: '803',
         SELF_JOB_NAME: 'deploy',
         BUNDLE_DIR: bundleDir,
@@ -4651,6 +4848,7 @@ describe('Cloudflare pagination & completeness guarantee', () => {
         BASE_DEPLOYMENT_ID: '101',
         EXPECTED_MANIFEST_SHA256: manifestSha256,
         PRE_RELEASE_DECISION: '公開保留',
+        EXPECTED_HOLD_EVENT_ID: 'open:99:initial',
         GITHUB_RUN_ID: '1300',
         SELF_JOB_NAME: 'deploy',
         BUNDLE_DIR: bundleDir,

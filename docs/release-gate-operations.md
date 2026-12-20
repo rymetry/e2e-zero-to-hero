@@ -57,6 +57,7 @@ Cloudflare の配信時刻はミリ秒より細かい桁も含めて比較しま
   - **配信履歴の取得**　Cloudflare の一覧に総件数・総ページ数がなく、取得件数がページの上限に達した場合は、次のページも確認します。通常配信の対象バージョンに一覧でタグが表示されない場合は、バージョン ID を指定して詳細を取得します。末尾まで取得できたと確認できなければ、成功・未配信のどちらにも確定せず、停止を維持します。
   - **配信開始前の中断**　実行元 run が `completed` で、Cloudflare の一致が 0 件の場合、`reconcile` は GitHub の最新状態（GraphQL）とステータス履歴（REST）を照合します。どちらも記録なしか `queued`（`phase=pre-fence`）のみの場合に限り、未配信として監査記録を残します。片方でも配信開始を示す場合は停止を維持します。
   - **配信開始後の中断（`phase=cf-dispatch-started` 到達後）**: Cloudflare REST API で要求 ID の完全一致（重複キー・前方一致不可）・対象版と 100% 配信割合一致・要求時刻（`claimedAt`）以降・1 件のみ一致を満たす場合だけ再配信せず実配信時刻で記録と観点 18 の不足分を補完します。`build-info.json` と時刻だけで任意の Deployment を選ばず、一致 0 件や複数一致・API エラー時は停止を維持して Cloudflare 手動確認手順を表示します。人間が Cloudflare 実環境で未配信を確認して手動解消する場合（`confirm_not_deployed_on_cloudflare=true`）は、`reason` に加えて単一の解消対象を示す `target_deployment_id` の指定を必須とし、複数件の一括解消は行いません。また、複数一致（`CONFLICT_MULTIPLE_MATCHES`）を `confirm_not_deployed_on_cloudflare=true` で上書き解消することは禁止します。Cloudflare 側の重複状態を先に解消し、実稼働版を確認してください。
+- **保留中の例外配信**　`early-deploy` は候補選定時に保留管理 Issue 番号と直近のクローズ ID（履歴 0 件は初回）を固定し、配信ジョブ開始時と `queued` 記録後に照合します。履歴を確認できない場合や解除後に再び保留した場合は停止します。再実行でも最初の実行要求以降のクローズを検知したら、新規に申請して承認を受け直します。
 - **手動配信の対象**　`early-deploy` と `catch-up` は、選定時と配信直前に対象 SHA が稼働版を含むことを確認します。`MANUAL_TARGET_NOT_FORWARD` の場合は現行版を含む統合後の SHA で再申請します。旧版に戻す場合は切り戻しを使います。
 - **復旧する記録の特定**　未確定記録の ID が重複する場合、スキーマが不明な場合、GitHub のコミットと対象 SHA が異なる場合は、成功や失敗を書き込まず停止を維持します。
 - **切り戻し（`rollback`）**: 事前に保留管理 Issue を Reopen し、`deploy-production-manual.yml` の `rollback` を実行します。共有排他取得後に同じ run の別ジョブを除外せず自分の `(runId, jobId)` だけを除外して `STOP_CONFIRMED` を再確認し、`wrangler rollback <version_id>` で既知版へ復帰します。待機中の `early-deploy` は候補選定時の稼働 SHA と配信記録 ID が現在の両方に一致する場合に限り配信します。全ジョブ再実行時も元の実行要求後の稼働版変更を検出します。`STALE_MANUAL_DEPLOYMENT` の場合は新しい `workflow_dispatch` で要求し直し、再承認します。切り戻し後の旧候補は「保留解除境界」と「切り戻し境界（`lastRollback.rollbackFromSha` / `cfDeployedAt`）」の両方で再配信を遮断します。切り戻し先の `build-info.json` と今回の切り戻し要求 ID（`rb-...`）は別々に追跡します。注釈には要求 ID・操作種別・切り戻し先 SHA を入れ、切り戻し元 SHA は GitHub の配信記録に残します。
@@ -75,6 +76,7 @@ Cloudflare の配信時刻はミリ秒より細かい桁も含めて比較しま
   2. **スイープ前の実行中・待機中 run の 0 件確認**: `dependabot-auto-merge.yml` に `in_progress`・`queued`・`pending`・`waiting`・`requested` の 5 ステータスの run が 0 件であることを Actions API で確認します。
   3. **既存の自動マージ予約の全件解除**: すべての open な Dependabot PR の自動マージ予約を解除します。ワークフロー無効化後にローカルから `GH_REPO=rymetry/e2e-zero-to-hero DEPENDABOT_MODE=emergency-stop node scripts/dependabot-auto-merge.mjs` を実行すると、手順 1 から 4 を一括検証します（ワークフロー無効化前に `workflow_dispatch` の `mode: emergency-stop` を実行した場合は、既存予約のベストエフォート解除のみ行い `STOP_PENDING` で終了するため、ワークフロー無効化後にローカルで再実行して `STOP_CONFIRMED` を確定します）。個別に解除する場合は各 PR へ `gh pr merge --disable-auto` を実行します。
   4. **最終読み戻し確認**: 必ず「実行中・待機中 run（5 ステータス）が 0 件 -> open な Dependabot PR の自動マージ予約が 0 件 -> `dependabot-auto-merge.yml` が引き続き `state !== 'active'`」の順で読み戻し、すべて成立した場合のみ停止完了（`STOP_CONFIRMED`）とします。
+  一覧の取得に失敗しても可能な予約解除と後続の照合を続けます。解除対象の一覧は失敗時に 1 回だけ再取得します。取得不能は 0 件と扱わず、`STOP_INDETERMINATE` で異常終了します。取得失敗の箇所を確認し、手順 1 から再実行します。
 - **緊急停止からの再開**　停止理由が解消し、停止中の予約が 0 件であることを確認します。初回移行では第 6 節の手順 8 まで再開を待ちます。
   1. Repository Variable `DEPENDABOT_AUTO_MERGE_PAUSED` を `false` に戻し、保存値を確認します。前後の空白と大文字・小文字を無視し、未設定・空・`false` の場合だけ再開できます。`0`・`no`・`off` も停止扱いです。
   2. `gh workflow enable dependabot-auto-merge.yml` を実行し、Actions で状態が `active` に戻ったことを確認します。
@@ -151,10 +153,10 @@ Cloudflare の配信時刻はミリ秒より細かい桁も含めて比較しま
 - `.github/workflows/dependabot-auto-merge.yml`
 - `.github/workflows/dependabot-skill-sync.yml`
 
-適用コマンド例（3 ファイルのみを対象にした Actions ポリシー作成と読み戻し）:
+[Actions ポリシー](https://docs.github.com/en/rest/actions/policies) の `allowed_events` に、対象の 3 ファイルで使うイベントをすべて列挙します。適用前に `gh api repos/rymetry/e2e-zero-to-hero/actions/policies --paginate` で既存 ID を確認します。以下は新規作成の例です。対象のポリシーがある場合は重複作成せず、ID 指定で内容を照合し、必要な場合だけ `-X PUT` で `actions/policies/<id>` を更新します。
 
 ```bash
-gh api -X POST repos/rymetry/e2e-zero-to-hero/actions/policies --input - <<'JSON'
+policy_id=$(gh api -X POST repos/rymetry/e2e-zero-to-hero/actions/policies --jq '.id' --input - <<'JSON'
 {
   "name": "Allow pull_request_target for audited PR and Dependabot workflows",
   "enforcement": "active",
@@ -175,6 +177,9 @@ gh api -X POST repos/rymetry/e2e-zero-to-hero/actions/policies --input - <<'JSON
         "allowed_events": [
           "pull_request_target",
           "issue_comment",
+          "issues",
+          "workflow_run",
+          "deployment_status",
           "push",
           "schedule",
           "workflow_dispatch"
@@ -184,14 +189,14 @@ gh api -X POST repos/rymetry/e2e-zero-to-hero/actions/policies --input - <<'JSON
   ]
 }
 JSON
-gh api repos/rymetry/e2e-zero-to-hero/actions/policies
+) && gh api "repos/rymetry/e2e-zero-to-hero/actions/policies/$policy_id" --jq '{id, enforcement, conditions, rules}'
 ```
 
-許可ポリシーの確認では、次の 3 点を分離して点検します。
+ID 指定の読み戻しで `active`、対象の 3 ファイルと除外なし、8 イベントの一致を確認します。許可ポリシーの確認では、次の 3 点を分離して点検します。
 
 1. **イベント許可と `GITHUB_TOKEN` 権限の分離**: `pull_request_target` の許可対象ファイル設定と、リポジトリ既定の `GITHUB_TOKEN` 権限を混同しません。リポジトリ既定の `GITHUB_TOKEN` は読み取り最小限に保ち、各ワークフローのトップレベル `permissions: {}` とジョブ単位の最小 `permissions:` でのみ必要な書き込み権限を付与します。
 2. **書き込みジョブでの PR 側コード非実行**: 書き込み権限を持つジョブでは信頼済みのデフォルトブランチ（`main`）のスクリプトだけを実行し、PR 側コードのビルド、テスト、またはパッケージのライフサイクルスクリプトを一切実行しないことを確認します（`dependabot-skill-sync.yml` も読み取り専用の `prepare-skill-sync` と書き込み専用の `apply-skill-sync` に分離し、後者では PR コードを実行しません）。
-3. **実イベントの疎通確認**: 移行後、実 PR の作成・更新・コメント編集（`pr-verification.yml`）と Dependabot PR の更新・スキル同期（`dependabot-skill-sync.yml`・`dependabot-auto-merge.yml`）が許可ポリシー下で想定どおり起動・動作することを確認します。
+3. **実イベントの疎通確認**: 移行後、実 PR の作成・更新・コメント編集に加え、保留管理 Issue の開閉、CI 完了、配信状態変更による再判定（`pr-verification.yml`）と Dependabot PR の更新・スキル同期（`dependabot-skill-sync.yml`・`dependabot-auto-merge.yml`）が許可ポリシー下で想定どおり起動・動作することを確認します。
 
 ## 7. ブランチ保護の緊急復旧手順
 

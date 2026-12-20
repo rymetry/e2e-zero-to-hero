@@ -639,6 +639,7 @@ function scanVisibleMarkdown(markdown) {
   let fenceLen = 0;
   let listIndent = '';
   let fenceIndent = '';
+  let indentedExample = false;
   const containers = [];
   let nestedRecord = false;
   let htmlLine = false;
@@ -688,13 +689,25 @@ function scanVisibleMarkdown(markdown) {
       const marker = LIST_ITEM_LINE_PATTERN.exec(line)?.[0];
       if (marker) listIndent = ' '.repeat(marker.length);
       else if (line.trim() && !line.startsWith(listIndent)) listIndent = '';
-      const content = line.slice(listIndent.length);
+      // 空行から始まる字下げ例だけを除き、表直後の取消行は残す。
+      indentedExample =
+        !listIndent &&
+        /^(?: {4}| {0,3}\t)/.test(line) &&
+        (indentedExample || text[i - 2] === '\n');
+      if (indentedExample) {
+        if (nl !== -1) out.push('\n');
+        i = nl === -1 ? len : nl + 1;
+        continue;
+      }
+      const quote =
+        /^ {0,3}>[ \t]?/.exec(line.slice(listIndent.length))?.[0] ?? '';
+      const content = line.slice(listIndent.length + quote.length);
       const fenceOpen =
         BACKTICK_FENCE_OPEN_PATTERN.exec(content) ??
         TILDE_FENCE_OPEN_PATTERN.exec(content);
       if (fenceOpen) {
         state = 'fence';
-        fenceIndent = listIndent;
+        fenceIndent = listIndent + quote;
         fenceChar = fenceOpen[1][0];
         fenceLen = fenceOpen[1].length;
         if (nl !== -1) out.push('\n');
@@ -974,7 +987,6 @@ export function findMemoSection(visibleBody) {
 function referenceLabel(label) {
   return label
     .replace(/\n[\t >]*/g, ' ')
-    .replace(/`+[^`]*`+/g, 'code')
     .replace(/\s+/g, ' ')
     .trim()
     .toUpperCase()
@@ -1055,18 +1067,31 @@ export function parseCanonicalPrMemo(body, repoFullName) {
   )) {
     definitions.add(referenceLabel(label));
   }
-  const localSummary = !/(?:#issuecomment-|\/\/|www\.)/i.test(evidenceCell);
+  // コードと直接リンクは位置を保って隠し、参照定義との照合には元のラベルを使う。
+  const linkPattern = /(?:#issuecomment-|\/\/|www\.)/i;
+  const hasLink = linkPattern.test(evidenceCell);
   const plainEvidence = evidenceCell
-    .replace(/`+[^`]*`+/g, 'code')
-    .replace(/\[[^[\]]*\]\(<?(?:https?:)?\/\//gi, '(')
-    .replace(/\[([^[\]]*)\](?![[(])/g, (raw, label) =>
-      ((localSummary && raw !== evidenceCell) ||
-        /\s/.test(label) ||
-        /^x$/i.test(label)) &&
-      !definitions.has(referenceLabel(label))
+    .replace(/`+[^`]*`+/g, (part) => ' '.repeat(part.length))
+    .replace(/\[[^[\]]*\]\(<?(?:https?:)?\/\//gi, (part) =>
+      ' '.repeat(part.length),
+    )
+    .replace(/\[[^[\]]*\](?![[(])/g, (raw, offset) => {
+      const label = evidenceCell.slice(offset + 1, offset + raw.length - 1);
+      const prefix = hasLink
+        ? evidenceCell
+            .slice(0, offset)
+            .split(/[、,。]/)
+            .at(-1)
+            ?.trim()
+        : '';
+      const localSummary = hasLink
+        ? prefix && !linkPattern.test(prefix)
+        : raw.length !== evidenceCell.length;
+      return (localSummary || /\s/.test(label) || /^x$/i.test(label)) &&
+        !definitions.has(referenceLabel(label))
         ? ''
-        : raw,
-    );
+        : raw;
+    });
   let invalidEvidenceReference = plainEvidence.includes('[');
   for (const [tag, , name] of evidenceCell.matchAll(HTML_TAG)) {
     if (name.toLowerCase() !== 'a') continue;

@@ -1639,9 +1639,10 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
         warn: () => {},
         log: () => {},
       }),
-    ).toThrow(error);
-    expect(outputs).toEqual({});
-    expect(summary).toEqual([]);
+    ).toThrow(/stopStatus=STOP_INDETERMINATE/);
+    expect(outputs.stop_status).toBe('STOP_INDETERMINATE');
+    expect(outputs.other_active_runs_count).toBe('unknown');
+    expect(summary.join('\n')).toMatch(error);
   });
 
   it('sweeps only genuine Dependabot PRs across pages, enforces strict live-disable -> pre-sweep runs -> sweep -> post-sweep runs -> read-back -> final live-disable order, and confirms stop excluding self run', () => {
@@ -2526,6 +2527,153 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
     expect(race4Outputs.stop_status).toBe('STOP_PENDING');
     expect(race4Outputs.other_active_runs_count).toBe('1');
   });
+
+  it('reports an indeterminate dry-run without changing reservations when the run list fails', () => {
+    const outputs: Record<string, string> = {};
+    const summary: string[] = [];
+    let mutations = 0;
+    expect(() =>
+      runDependabotAutoMerge({
+        argv: ['--emergency-stop', '--dry-run'],
+        env: { GH_REPO: REPO },
+        ghJson: (args) => {
+          if (args[1]?.endsWith('/actions/workflows/dependabot-auto-merge.yml'))
+            return { state: 'disabled_manually' };
+          if (args[1]?.includes('/actions/variables/'))
+            return { value: 'true' };
+          if (args[1]?.includes('runs?status='))
+            throw new Error('sensitive-error-detail');
+          if (args.join(' ').includes('ListOpenPullRequestsAutoMerge'))
+            return {
+              data: {
+                repository: {
+                  pullRequests: {
+                    nodes: [
+                      {
+                        id: 'PR_10',
+                        number: 10,
+                        author: { __typename: 'Bot', login: 'dependabot' },
+                        autoMergeRequest: { enabledAt: '2026-12-19T01:00:00Z' },
+                      },
+                    ],
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                  },
+                },
+              },
+            };
+          mutations += 1;
+          throw new Error('unexpected mutation');
+        },
+        writeOutputs: (out) => Object.assign(outputs, out),
+        appendStepSummary: (lines) => summary.push(...lines),
+        warn: () => {},
+        log: () => {},
+      }),
+    ).toThrow(/stopStatus=STOP_INDETERMINATE/);
+    expect(mutations).toBe(0);
+    expect(outputs.stop_status).toBe('STOP_INDETERMINATE');
+    expect(outputs.would_disable_pr_numbers).toBe('10');
+    expect(outputs.other_active_runs_count).toBe('unknown');
+    expect(summary.join(' ')).not.toContain('sensitive-error-detail');
+  });
+
+  it.each(['before-runs', 'after-runs', 'initial-prs', 'final-prs'] as const)(
+    'continues possible emergency-stop checks after %s fails without exposing the error',
+    (failure) => {
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const warnings: string[] = [];
+      let runScans = 0;
+      let prScans = 0;
+      let workflowScans = 0;
+      let disabled = false;
+      const secret = 'sensitive-error-detail';
+      const node = {
+        id: 'PR_DEP_10',
+        number: 10,
+        author: { __typename: 'Bot', login: 'dependabot' },
+        autoMergeRequest: {
+          enabledAt: '2026-12-19T01:00:00Z',
+          mergeMethod: 'SQUASH',
+        },
+      };
+      expect(() =>
+        runDependabotAutoMerge({
+          argv: ['--emergency-stop'],
+          env: { GH_REPO: REPO, DEPENDABOT_AUTO_MERGE_PAUSED: 'true' },
+          ghJson: (args) => {
+            const joined = args.join(' ');
+            if (
+              args[1] ===
+              `repos/${REPO}/actions/workflows/dependabot-auto-merge.yml`
+            ) {
+              workflowScans += 1;
+              return { state: 'disabled_manually' };
+            }
+            if (args[1]?.includes('/actions/variables/'))
+              return { value: 'true' };
+            if (args[1]?.includes('runs?status=in_progress')) {
+              runScans += 1;
+              if (
+                (failure === 'before-runs' && runScans === 1) ||
+                (failure === 'after-runs' && runScans === 2)
+              )
+                throw new Error(secret);
+              return { workflow_runs: [] };
+            }
+            if (args[1]?.includes('runs?status=')) return { workflow_runs: [] };
+            if (joined.includes('ListOpenPullRequestsAutoMerge')) {
+              prScans += 1;
+              if (
+                (failure === 'initial-prs' && prScans === 1) ||
+                (failure === 'final-prs' && prScans === 2)
+              )
+                throw new Error(secret);
+              return {
+                data: {
+                  repository: {
+                    pullRequests: {
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                      nodes: disabled ? [] : [node],
+                    },
+                  },
+                },
+              };
+            }
+            if (joined.includes('disablePullRequestAutoMerge')) {
+              disabled = true;
+              return {
+                data: {
+                  disablePullRequestAutoMerge: {
+                    pullRequest: { id: node.id, autoMergeRequest: null },
+                  },
+                },
+              };
+            }
+            if (joined.includes('ReadDependabotAutoMergeState'))
+              return {
+                data: {
+                  repository: {
+                    pullRequest: { id: node.id, autoMergeRequest: null },
+                  },
+                },
+              };
+            throw new Error(`Unexpected ghJson: ${joined}`);
+          },
+          writeOutputs: (out) => Object.assign(outputs, out),
+          appendStepSummary: (lines) => summary.push(...lines),
+          warn: (...args) => warnings.push(args.join(' ')),
+          log: () => {},
+        }),
+      ).toThrow(/stopStatus=STOP_INDETERMINATE/);
+      expect(outputs.stop_status).toBe('STOP_INDETERMINATE');
+      expect(disabled).toBe(true);
+      expect(prScans).toBe(failure === 'initial-prs' ? 3 : 2);
+      expect(workflowScans).toBe(2);
+      expect([...summary, ...warnings].join(' ')).not.toContain(secret);
+      expect([...summary, ...warnings].join(' ')).toContain('取得失敗');
+    },
+  );
 
   it('refuses STOP_CONFIRMED if workflow is re-enabled during sweep or final live workflow check fails', () => {
     // 1) Workflow was disabled at Step 1, then re-enabled to active before Step 4 final read-back -> STOP_PENDING

@@ -499,7 +499,7 @@ export function createDeployProductionCli(overrides = {}) {
   }
 
   /** @param {string} repo */
-  function fetchHoldState(repo) {
+  function fetchHoldState(repo, bindOpenPeriod = false) {
     const owners = resolveOwners(repo);
     const rawNum = (env.RELEASE_HOLD_ISSUE_NUMBER ?? '').trim();
     const issueNum = /^\d+$/.test(rawNum) ? Number(rawNum) : NaN;
@@ -531,6 +531,7 @@ export function createDeployProductionCli(overrides = {}) {
                 stateReason
                 author { login }
                 timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
+                  totalCount
                   nodes {
                     ... on ClosedEvent {
                       id
@@ -554,7 +555,7 @@ export function createDeployProductionCli(overrides = {}) {
         );
       }
       const closedEv = issue.timelineItems?.nodes?.[0] ?? null;
-      return evaluateHoldIssue(
+      const state = evaluateHoldIssue(
         {
           fetchError: false,
           isPullRequest: false,
@@ -574,6 +575,32 @@ export function createDeployProductionCli(overrides = {}) {
         },
         { expectedRepo: repo, expectedIssueNumber: issueNum, owners },
       );
+      if (!bindOpenPeriod || state.kind !== 'OPEN') return state;
+      // 初回の保留と履歴を取得できない場合を区別する。クローズの理由を問わず再オープンは別の保留として扱う。
+      const { nodes, totalCount } = issue.timelineItems ?? {};
+      if (
+        !Number.isSafeInteger(totalCount) ||
+        totalCount < 0 ||
+        !Array.isArray(nodes) ||
+        nodes.length !== Math.min(totalCount, 1) ||
+        (totalCount > 0 &&
+          (typeof closedEv?.id !== 'string' ||
+            !/^\S+$/.test(closedEv.id) ||
+            parseStrictIsoMs(closedEv.createdAt) === null))
+      ) {
+        return evaluateHoldIssue(
+          { fetchError: true },
+          { expectedRepo: repo, expectedIssueNumber: issueNum, owners },
+        );
+      }
+      return {
+        ...state,
+        holdEventId:
+          totalCount === 0
+            ? `open:${issueNum}:initial`
+            : `open:${issueNum}:after:${closedEv.id}`,
+        lastClosedAt: closedEv?.createdAt ?? null,
+      };
     } catch {
       return evaluateHoldIssue(
         { fetchError: true },
@@ -1622,7 +1649,7 @@ export function createDeployProductionCli(overrides = {}) {
     const gitCwd = env.GIT_CWD || '.';
     const owners = resolveOwners(repo);
 
-    const holdState = fetchHoldState(repo);
+    const holdState = fetchHoldState(repo, mode === 'early-deploy');
     const rawDeps = fetchGateDeployments(repo);
     const liveState = deriveLiveDeploymentState(rawDeps);
     const mainHead = git(['rev-parse', 'HEAD'], gitCwd);
@@ -1755,6 +1782,16 @@ export function createDeployProductionCli(overrides = {}) {
         'api',
         `repos/${repo}/actions/runs/${env.GITHUB_RUN_ID}`,
       ]);
+      if (
+        'lastClosedAt' in holdState &&
+        holdState.lastClosedAt !== null &&
+        (compareStrictIso(holdState.lastClosedAt, originalRun?.created_at) ??
+          0) >= 0
+      ) {
+        throw new Error(
+          'HOLD_EVENT_ID_MISMATCH: 最初の実行要求後に保留が切り替わったため、新規 workflow_dispatch で再承認してください',
+        );
+      }
       const requestedMs = parseStrictIsoMs(originalRun?.created_at);
       if (
         requestedMs === null ||
@@ -1820,6 +1857,22 @@ export function createDeployProductionCli(overrides = {}) {
     const manifestSha256 = sha256Hex(json);
     writeGithubOutputs({ manifest_sha256: manifestSha256 });
     log(`deploy-manifest: ${files.length} files, sha256=${manifestSha256}`);
+  }
+
+  /**
+   * @param {ReturnType<typeof fetchHoldState>} holdState
+   * @param {string | null} expectedHoldEventId
+   */
+  function recheckEarlyDeployHold(holdState, expectedHoldEventId) {
+    const gate = evaluateManualDeployHoldGate({
+      mode: 'early-deploy',
+      holdState,
+    });
+    if (!gate.ok) return gate;
+    if (!expectedHoldEventId || holdState.holdEventId !== expectedHoldEventId) {
+      return { ok: false, reason: 'HOLD_EVENT_ID_MISMATCH' };
+    }
+    return gate;
   }
 
   async function cmdDeploy() {
@@ -1936,12 +1989,12 @@ export function createDeployProductionCli(overrides = {}) {
       return;
     }
 
-    const preHoldState = fetchHoldState(repo);
+    const preHoldState = fetchHoldState(repo, deployMode === 'early-deploy');
     if (deployMode === 'early-deploy') {
-      const preManualGate = evaluateManualDeployHoldGate({
-        mode: 'early-deploy',
-        holdState: preHoldState,
-      });
+      const preManualGate = recheckEarlyDeployHold(
+        preHoldState,
+        expectedHoldEventId,
+      );
       if (!preManualGate.ok) {
         writeGithubOutputs({ outcome: 'aborted' });
         appendSummary([
@@ -2081,12 +2134,12 @@ export function createDeployProductionCli(overrides = {}) {
     });
 
     // Dekker フェンス: queued 永続化後に保留管理 Issue をライブ再読込する
-    const fenceHold = fetchHoldState(repo);
+    const fenceHold = fetchHoldState(repo, deployMode === 'early-deploy');
     if (deployMode === 'early-deploy') {
-      const fenceManualGate = evaluateManualDeployHoldGate({
-        mode: 'early-deploy',
-        holdState: fenceHold,
-      });
+      const fenceManualGate = recheckEarlyDeployHold(
+        fenceHold,
+        expectedHoldEventId,
+      );
       if (!fenceManualGate.ok) {
         ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
           state: 'failure',
