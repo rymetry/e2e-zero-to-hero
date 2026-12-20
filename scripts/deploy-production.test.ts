@@ -5526,6 +5526,7 @@ describe('Initial production baseline', () => {
     { sourceRunId: null },
     { sourceRunId: 0 },
     { claimedAt: 'bad' },
+    { claimedAt: 'bad', cfDeployedAt: '1970-01-01T00:00:00Z' },
     { claimedAt: '2024-02-29T11:59:59Z' },
     { baseDeployedSha: SHA_PREV },
     { preReleaseDecision: '公開可能' },
@@ -5599,6 +5600,9 @@ describe('Initial production baseline', () => {
         /BASELINE_ALREADY_REGISTERED/,
       );
     }
+    expect(() =>
+      selectPendingBaseline([{ ...failed, latestState: 'SUCCESS' }]),
+    ).toThrow(/BASELINE_ALREADY_REGISTERED/);
     expect(() => selectPendingBaseline([failed, failed])).toThrow(
       /BASELINE_ALREADY_REGISTERED/,
     );
