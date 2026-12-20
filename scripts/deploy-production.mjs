@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { fetchCompleteActionsList } from './actions-list.mjs';
 import { fetchLiveDependabotPrContext as defaultFetchLiveDependabotPrContext } from './dependabot-fetch.mjs';
 import { evaluateDependabotPolicy } from './lib/dependabot-policy.mjs';
 import {
@@ -157,6 +158,7 @@ function defaultCheckIsAncestor(anc, desc, cwd) {
 const GATE_DIFF_WATCHED_PATHS = Object.freeze([
   'wrangler.jsonc',
   'scripts/deploy-production.mjs',
+  'scripts/actions-list.mjs',
   'scripts/lib/deploy-gate.mjs',
   'scripts/lib/release-shared.mjs',
   'scripts/lib/dependabot-policy.mjs',
@@ -645,21 +647,15 @@ export function createDeployProductionCli(overrides = {}) {
    * @param {number} runId
    */
   function fetchRunJobs(repo, runId) {
-    const allJobs = [];
-    for (let page = 1; ; page += 1) {
-      const jobsResp = ghJson([
-        'api',
-        `repos/${repo}/actions/runs/${runId}/jobs?per_page=100&page=${page}`,
-      ]);
-      if (!Array.isArray(jobsResp?.jobs)) {
-        throw new Error(
-          `Actions run #${runId} のジョブ一覧応答が配列ではありません (page=${page})`,
-        );
-      }
-      allJobs.push(...jobsResp.jobs);
-      if (jobsResp.jobs.length < 100) break;
-    }
-    return allJobs;
+    return fetchCompleteActionsList(
+      (page) =>
+        ghJson([
+          'api',
+          `repos/${repo}/actions/runs/${runId}/jobs?per_page=100&page=${page}`,
+        ]),
+      'jobs',
+      `Actions run #${runId} のジョブ一覧`,
+    );
   }
 
   /**
@@ -667,24 +663,18 @@ export function createDeployProductionCli(overrides = {}) {
    * @param {string} repo
    */
   function fetchActiveDeployJobs(repo) {
-    const relevantRuns = [];
-    for (let page = 1; ; page += 1) {
-      const runsResp = ghJson([
-        'api',
-        `repos/${repo}/actions/runs?status=in_progress&per_page=100&page=${page}`,
-      ]);
-      if (!Array.isArray(runsResp?.workflow_runs)) {
-        throw new Error(
-          `Actions 実行中ワークフロー一覧応答が配列ではありません (page=${page})`,
-        );
-      }
-      for (const run of runsResp.workflow_runs) {
-        if (DEPLOY_WORKFLOW_PATHS.includes(run?.path)) {
-          relevantRuns.push(run);
-        }
-      }
-      if (runsResp.workflow_runs.length < 100) break;
-    }
+    const runs = fetchCompleteActionsList(
+      (page) =>
+        ghJson([
+          'api',
+          `repos/${repo}/actions/runs?status=in_progress&per_page=100&page=${page}`,
+        ]),
+      'workflow_runs',
+      'Actions 実行中ワークフロー一覧',
+    );
+    const relevantRuns = runs.filter((run) =>
+      DEPLOY_WORKFLOW_PATHS.includes(run.path),
+    );
 
     const jobs = [];
     for (const run of relevantRuns) {
@@ -1176,7 +1166,7 @@ export function createDeployProductionCli(overrides = {}) {
   }
 
   /**
-   * ページネーション一覧に現れなかった参照済み version_id を単体エンドポイントから直接照会する。
+   * 一覧に現れなかった、またはタグが欠けている参照済み version_id を単体エンドポイントから直接照会する。
    * allowNotFound=true の場合のみ HTTP 404 を記録してスキップし、それ以外の失敗・不正応答は
    * CLOUDFLARE_PAGINATION_INCOMPLETE でフェイルクローズする。
    * @param {string} base
@@ -1308,7 +1298,7 @@ export function createDeployProductionCli(overrides = {}) {
 
     const versionById = new Map(cfVersions.map((v) => [v.id, v]));
     /** @type {Set<string>} */
-    const missingVersionIds = new Set();
+    const versionIdsNeedingDetail = new Set();
     if (!hasExplicitTargetFilter || targetRequestIdSet.size > 0) {
       for (const dep of cfDeployments) {
         const parsedMsg = parseStructuredKeyValues(dep.message);
@@ -1327,26 +1317,35 @@ export function createDeployProductionCli(overrides = {}) {
         for (const entry of dep.versions) {
           const vid =
             typeof entry.versionId === 'string' ? entry.versionId.trim() : '';
-          if (vid.length > 0 && !versionById.has(vid)) {
-            missingVersionIds.add(vid);
+          if (vid.length === 0) continue;
+          const listedVersion = versionById.get(vid);
+          if (
+            listedVersion === undefined ||
+            (listedVersion.tag === null && parsedMsg.fields.mode !== 'rollback')
+          ) {
+            versionIdsNeedingDetail.add(vid);
           }
         }
       }
     }
 
-    if (missingVersionIds.size > 0) {
+    if (versionIdsNeedingDetail.size > 0) {
       const allowNotFound = !hasExplicitTargetFilter;
-      const resolvedMissing = await Promise.all(
-        [...missingVersionIds].map((versionId) =>
+      const resolvedVersions = await Promise.all(
+        [...versionIdsNeedingDetail].map((versionId) =>
           fetchCloudflareVersionById(base, versionId, headers, {
             allowNotFound,
           }),
         ),
       );
-      for (const ver of resolvedMissing) {
+      for (const ver of resolvedVersions) {
         if (ver === null) continue;
-        versionById.set(ver.id, ver);
-        cfVersions.push(ver);
+        const listedVersion = versionById.get(ver.id);
+        if (listedVersion === undefined) {
+          cfVersions.push(ver);
+        } else {
+          listedVersion.tag = ver.tag;
+        }
       }
     }
 

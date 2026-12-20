@@ -898,10 +898,7 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
   let plan = planVerificationGuide({
     pr,
     prAuthor: pr.user?.login ?? null,
-    livePr: {
-      baseSha: latestRawPr.base.sha,
-      headSha: latestRawPr.head.sha,
-    },
+    livePr: toPrMeta(latestRawPr),
     comments,
     evaluation,
     impact,
@@ -934,10 +931,7 @@ function processPullRequest(prNumber, metadata, dryRun, repoReleaseState) {
     plan = planVerificationGuide({
       pr,
       prAuthor: pr.user?.login ?? null,
-      livePr: {
-        baseSha: freshPr.base.sha,
-        headSha: freshPr.head.sha,
-      },
+      livePr: toPrMeta(freshPr),
       comments: freshComments,
       evaluation,
       impact,

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { fetchCompleteActionsList } from './actions-list.mjs';
 import { fetchLiveDependabotPrContext as defaultFetchLiveDependabotPrContext } from './dependabot-fetch.mjs';
 import {
   DEPENDABOT_LOGIN,
@@ -842,28 +843,24 @@ export function runDependabotAutoMerge(deps = {}) {
     /** @type {Map<number, { id: number, status: string }>} */
     const found = new Map();
     for (const status of ACTIVE_WORKFLOW_RUN_STATUSES) {
-      for (let page = 1; ; page += 1) {
-        const resp = ghJson([
-          'api',
-          `repos/${targetRepo}/actions/workflows/${WORKFLOW_FILE}/runs?status=${status}&per_page=100&page=${page}`,
-        ]);
-        if (!Array.isArray(resp?.workflow_runs)) {
-          throw new Error(
-            `${WORKFLOW_FILE} の実行一覧 (${status}) 応答が配列ではありません (page=${page})`,
-          );
+      const runs = fetchCompleteActionsList(
+        (page) =>
+          ghJson([
+            'api',
+            `repos/${targetRepo}/actions/workflows/${WORKFLOW_FILE}/runs?status=${status}&per_page=100&page=${page}`,
+          ]),
+        'workflow_runs',
+        `${WORKFLOW_FILE} の実行一覧 (${status})`,
+      );
+      for (const run of runs) {
+        const runId = run.id;
+        if (selfRunId !== null && runId === selfRunId) continue;
+        if (!found.has(runId)) {
+          found.set(runId, {
+            id: runId,
+            status: String(run.status ?? status),
+          });
         }
-        for (const run of resp.workflow_runs) {
-          const runId = Number(run?.id);
-          if (!Number.isInteger(runId) || runId < 1) continue;
-          if (selfRunId !== null && runId === selfRunId) continue;
-          if (!found.has(runId)) {
-            found.set(runId, {
-              id: runId,
-              status: String(run?.status ?? status),
-            });
-          }
-        }
-        if (resp.workflow_runs.length < 100) break;
       }
     }
     return [...found.values()];

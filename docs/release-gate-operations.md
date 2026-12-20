@@ -33,6 +33,8 @@
   - `STOP_INDETERMINATE`: 管理 Issue や一覧の取得不能・不正、または非オーナーによるクローズ等で確認不能な状態（配信は止めつつ停止完了とは扱わない）。
   - `NOT_ON_HOLD`: 公開可能状態。
 
+配信と Dependabot 自動マージの停止確認では、Actions API の実行・ジョブ一覧を絞り込み前に検査します。ID の欠落や重複、応答の `total_count` と取得件数の不一致があれば、停止完了と判断せず、一覧を再取得してください。
+
 ## 3. PR 段階の公開判定・取消モデル・実マージ差分照合
 
 - **正本と取消**: マージ前の PR 単位の公開判定と取消は、削除不能な **PR 本文の単一セクション `### 差分検証メモ`** に集約します。長大な検証証跡を PR コメントへ置く場合も、PR 本文から `#issuecomment-<id>` で参照し、参照先が消えた場合は即座に配信を止めます（別の古い記録へ戻りません）。マージ後の停止と全体の緊急停止は保留管理 Issue の再オープンで行います。単独コメントの `公開保留` 投稿は正式な取消条件に含めず、PR Verification が正式な停止手順を注意喚起します。
@@ -45,7 +47,7 @@
 - **Environment と配信記録の分離**: 秘密情報を保持する `production`（通常自動配信・承認者なし・`main` 限定）と `production-manual`（例外操作・Required Reviewer `rymetry`・`prevent_self_review: false`・`main` 限定）はともに `deployment: false` とし、明示的な配信記録は別環境名 `production-release`（`payload.schema === "deploy-record-v2"`）へ記録します。
 - **Worker 単位の共有排他**: `deploy-production.yml` と `deploy-production-manual.yml` の `deploy` ジョブは同一の `concurrency: { group: production-deploy, queue: max, cancel-in-progress: false }` を共有します。実行順に依存せず `isAncestor(targetSha, liveLastDeployedSha)` で古い候補を `ALREADY_SUPERSEDED` として除外します。
 - **稼働版順序と一意復旧**: 稼働版（`lastDeployedSha`）の順序は Cloudflare の実配信時刻（`cfDeployedAt`）のみを使い、GitHub 登録時刻で代用しません。配信は 2 段階（Phase 1: `queued` `v1 phase=pre-fence` → Dekker フェンス → Phase 2: `in_progress` `v1 phase=cf-dispatch-started` → 隔離済み `.github/wrangler/` の `wrangler deploy`）で記録します。
-  - **配信履歴の取得**　Cloudflare の一覧に総件数・総ページ数がなく、取得件数がページの上限に達した場合は、次のページも確認します。末尾まで取得できたと確認できなければ、成功・未配信のどちらにも確定せず、停止を維持します。
+  - **配信履歴の取得**　Cloudflare の一覧に総件数・総ページ数がなく、取得件数がページの上限に達した場合は、次のページも確認します。通常配信の対象バージョンに一覧でタグが表示されない場合は、バージョン ID を指定して詳細を取得します。末尾まで取得できたと確認できなければ、成功・未配信のどちらにも確定せず、停止を維持します。
   - **配信開始前の中断**　実行元 run が `completed` で、Cloudflare の一致が 0 件の場合、`reconcile` は GitHub の最新状態（GraphQL）とステータス履歴（REST）を照合します。どちらも記録なしか `queued`（`phase=pre-fence`）のみの場合に限り、未配信として監査記録を残します。片方でも配信開始を示す場合は停止を維持します。
   - **配信開始後の中断（`phase=cf-dispatch-started` 到達後）**: Cloudflare REST API で要求 ID の完全一致（重複キー・前方一致不可）・対象版と 100% 配信割合一致・要求時刻（`claimedAt`）以降・1 件のみ一致を満たす場合だけ再配信せず実配信時刻で記録と観点 18 の不足分を補完します。`build-info.json` と時刻だけで任意の Deployment を選ばず、一致 0 件や複数一致・API エラー時は停止を維持して Cloudflare 手動確認手順を表示します。人間が Cloudflare 実環境で未配信を確認して手動解消する場合（`confirm_not_deployed_on_cloudflare=true`）は、`reason` に加えて単一の解消対象を示す `target_deployment_id` の指定を必須とし、複数件の一括解消は行いません。また、複数一致（`CONFLICT_MULTIPLE_MATCHES`）を `confirm_not_deployed_on_cloudflare=true` で上書き解消することは禁止します。Cloudflare 側の重複状態を先に解消し、実稼働版を確認してください。
 - **切り戻し（`rollback`）**: 事前に保留管理 Issue を Reopen し、`deploy-production-manual.yml` の `rollback` を実行します。共有排他取得後に同じ run の別ジョブを除外せず自分の `(runId, jobId)` だけを除外して `STOP_CONFIRMED` を再確認し、`wrangler rollback <version_id>` で既知版へ復帰します。切り戻し後の旧候補は「保留解除境界」と「切り戻し境界（`lastRollback.rollbackFromSha` / `cfDeployedAt`）」の両方で再配信を遮断します。切り戻し先の `build-info.json` と今回の切り戻し要求 ID（`rb-...`）は別々に追跡します。

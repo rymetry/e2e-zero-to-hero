@@ -3365,7 +3365,7 @@ export function renderVerificationGuide({
 /**
  * @param {{
  *   pr: Pick<PullRequestMeta, 'number' | 'baseSha' | 'headSha' | 'mergeCandidateSha'> & { body?: string | null, user?: { login?: string | null, type?: string | null } },
- *   livePr?: { baseSha: string, headSha: string } | null,
+ *   livePr?: Pick<PullRequestMeta, 'baseSha' | 'headSha' | 'body'> | null,
  *   comments: readonly PullRequestComment[],
  *   evaluation: RecordEvaluation,
  *   impact: ImpactAnalysis,
@@ -3390,7 +3390,8 @@ export function planVerificationGuide({
   if (
     livePr &&
     (livePr.baseSha.toLowerCase() !== pr.baseSha.toLowerCase() ||
-      livePr.headSha.toLowerCase() !== pr.headSha.toLowerCase())
+      livePr.headSha.toLowerCase() !== pr.headSha.toLowerCase() ||
+      (livePr.body ?? '') !== (pr.body ?? ''))
   ) {
     return { kind: 'noop', reason: 'stale-run' };
   }
