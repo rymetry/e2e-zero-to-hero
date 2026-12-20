@@ -333,6 +333,94 @@ describe('Finding 4: fetchCloudflareState validation', () => {
     expect(state.cfVersions).toEqual([{ id: CF_VER_NEW, tag: 'req-1' }]);
   });
 
+  it('looks up an omitted list tag on a referenced version without replacing an explicit tag or adding duplicate versions', async () => {
+    const requestedUrls: string[] = [];
+    const cli = createDeployProductionCli({
+      fetchImpl: async (url) => {
+        const pathname = new URL(String(url)).pathname;
+        requestedUrls.push(pathname);
+        if (pathname.endsWith('/deployments')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              deployments: [
+                {
+                  id: CF_DEP_NEW,
+                  annotations: {
+                    'workers/message': 'deployRequestId=req-new mode=forward',
+                  },
+                  versions: [{ version_id: CF_VER_NEW, percentage: 100 }],
+                },
+                {
+                  id: CF_DEP_LIVE,
+                  annotations: {
+                    'workers/message': 'deployRequestId=req-live mode=forward',
+                  },
+                  versions: [{ version_id: CF_VER_LIVE, percentage: 100 }],
+                },
+                {
+                  id: CF_DEP_PREV,
+                  annotations: {
+                    'workers/message': 'deployRequestId=req-prev mode=forward',
+                  },
+                  versions: [{ version_id: CF_VER_PREV, percentage: 100 }],
+                },
+                {
+                  id: 'dep-rollback',
+                  annotations: {
+                    'workers/message':
+                      'deployRequestId=req-rollback mode=rollback',
+                  },
+                  versions: [{ version_id: 'ver-rollback', percentage: 100 }],
+                },
+              ],
+            },
+          });
+        }
+        if (pathname.endsWith('/versions')) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              items: [
+                { id: CF_VER_NEW },
+                { id: CF_VER_LIVE, annotations: { 'workers/tag': 'wrong' } },
+                { id: CF_VER_PREV },
+                { id: 'ver-rollback' },
+              ],
+            },
+          });
+        }
+        if (pathname.endsWith(`/versions/${CF_VER_NEW}`)) {
+          return makeJsonResponse({
+            success: true,
+            result: {
+              id: CF_VER_NEW,
+              annotations: { 'workers/tag': 'req-new' },
+            },
+          });
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      },
+    });
+
+    const state = await cli.fetchCloudflareState({
+      accountId: 'acc-1',
+      apiToken: 'tok-1',
+      workerName: 'e2e-zero-to-hero',
+      targetDeployRequestIds: ['req-new', 'req-live', 'req-rollback'],
+    });
+
+    expect(state.cfVersions).toEqual([
+      { id: CF_VER_NEW, tag: 'req-new' },
+      { id: CF_VER_LIVE, tag: 'wrong' },
+      { id: CF_VER_PREV, tag: null },
+      { id: 'ver-rollback', tag: null },
+    ]);
+    expect(requestedUrls.filter((url) => url.includes('/versions/'))).toEqual([
+      `/client/v4/accounts/acc-1/workers/scripts/e2e-zero-to-hero/versions/${CF_VER_NEW}`,
+    ]);
+  });
+
   it('throws instead of falling back to empty array on unexpected Cloudflare response shapes', async () => {
     const badDepsCli = createDeployProductionCli({
       fetchImpl: async (url) => {
@@ -1533,6 +1621,74 @@ describe('Finding 6: cmdRollback pair verification, CF version check, and post-r
 });
 
 describe('Finding 9: fetchActiveDeployJobs pagination and fail-closed cmdHoldStatus', () => {
+  it.each(['workflow_runs', 'jobs'] as const)(
+    'rejects incomplete Actions %s list when confirming hold',
+    (key) => {
+      const item = {
+        id: 801,
+        path: '.github/workflows/ci.yml',
+        name: 'verify',
+        status: 'completed',
+      };
+      const fullPage = Array.from({ length: 100 }, (_, i) => ({
+        ...item,
+        id: i + 1,
+      }));
+      const responses = [
+        [{ total_count: 1, [key]: [] }],
+        [{ total_count: 0, [key]: [item] }],
+        [{ total_count: '0', [key]: [] }],
+        [{ total_count: 1, [key]: [{ ...item, id: undefined }] }],
+        [{ total_count: 1, [key]: [{ ...item, id: 0 }] }],
+        [{ total_count: 2, [key]: [item, item] }],
+        [1, 2].map(() => ({ total_count: 200, [key]: fullPage })),
+        [
+          { total_count: 101, [key]: fullPage },
+          { total_count: 100, [key]: [] },
+        ],
+      ];
+      for (const pages of responses) {
+        const comments: string[] = [];
+        const cli = createDeployProductionCli({
+          env: {
+            GH_REPO: REPO,
+            RELEASE_HOLD_ISSUE_NUMBER: '99',
+            RELEASE_OWNERS: 'rymetry',
+            ISSUE_EVENT_ACTION: 'reopened',
+          },
+          ghJson: (args) => {
+            const query = args.join(' ');
+            if (query.includes('issue(number:'))
+              return makeHoldIssueResponse('OPEN');
+            if (query.includes('deployments('))
+              return makeDeploymentsGraphqlResponse([]);
+            const page = Number(query.match(/&page=(\d+)$/)?.[1]);
+            if (key === 'jobs' && query.includes('runs?status=')) {
+              return {
+                total_count: 1,
+                workflow_runs: [
+                  { id: 802, path: '.github/workflows/deploy-production.yml' },
+                ],
+              };
+            }
+            return pages[page - 1] ?? { [key]: [] };
+          },
+          ghSend: (_method, path, payload) => {
+            expect(path).toBe(`repos/${REPO}/issues/99/comments`);
+            comments.push(String((payload as { body: string }).body));
+            return {};
+          },
+          errorLog: () => {},
+        });
+        cli.cmdHoldStatus();
+        expect(comments).toHaveLength(1);
+        expect(comments[0]).toContain('STOP_INDETERMINATE');
+        expect(comments[0]).toContain('STATE_FETCH_ERROR');
+        expect(comments[0]).not.toContain('STOP_CONFIRMED');
+      }
+    },
+  );
+
   it('paginates both in_progress runs and jobs pages and throws on non-array responses', () => {
     const cli = createDeployProductionCli({
       ghJson: (args) => {
@@ -1542,6 +1698,7 @@ describe('Finding 9: fetchActiveDeployJobs pagination and fail-closed cmdHoldSta
           `repos/${REPO}/actions/runs?status=in_progress&per_page=100&page=1`
         ) {
           return {
+            total_count: 101,
             workflow_runs: Array.from({ length: 100 }, (_, i) => ({
               id: 1000 + i,
               path: '.github/workflows/ci.yml',
@@ -1553,6 +1710,7 @@ describe('Finding 9: fetchActiveDeployJobs pagination and fail-closed cmdHoldSta
           `repos/${REPO}/actions/runs?status=in_progress&per_page=100&page=2`
         ) {
           return {
+            total_count: 101,
             workflow_runs: [
               {
                 id: 2001,
@@ -1565,6 +1723,7 @@ describe('Finding 9: fetchActiveDeployJobs pagination and fail-closed cmdHoldSta
           url === `repos/${REPO}/actions/runs/2001/jobs?per_page=100&page=1`
         ) {
           return {
+            total_count: 101,
             jobs: Array.from({ length: 100 }, (_, i) => ({
               id: 3000 + i,
               name: `verify-${i}`,
@@ -1576,6 +1735,7 @@ describe('Finding 9: fetchActiveDeployJobs pagination and fail-closed cmdHoldSta
           url === `repos/${REPO}/actions/runs/2001/jobs?per_page=100&page=2`
         ) {
           return {
+            total_count: 101,
             jobs: [{ id: 4001, name: 'rollback', status: 'in_progress' }],
           };
         }
@@ -2519,7 +2679,7 @@ describe('Self-Review Round 1: strict artifact manifest, hold-status, and cmdDep
     }
   });
 
-  it('cmdDeploy checks all 10 gate-watched paths when targetSha differs from gate HEAD', async () => {
+  it('cmdDeploy checks all gate-watched paths when targetSha differs from gate HEAD', async () => {
     const requestId = 'early-902-1-333333333333';
     const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
       bundleSubdir: 'deploy-bundle',
@@ -2578,6 +2738,7 @@ describe('Self-Review Round 1: strict artifact manifest, hold-status, and cmdDep
       '--',
       'wrangler.jsonc',
       'scripts/deploy-production.mjs',
+      'scripts/actions-list.mjs',
       'scripts/lib/deploy-gate.mjs',
       'scripts/lib/release-shared.mjs',
       'scripts/lib/dependabot-policy.mjs',

@@ -1402,6 +1402,103 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
 });
 
 describe('runDependabotAutoMerge: --emergency-stop mode', () => {
+  it.each([
+    {
+      name: 'short page',
+      pages: [{ total_count: 1, workflow_runs: [] }],
+      error: /total_count/,
+    },
+    {
+      name: 'overfilled count',
+      pages: [{ total_count: 0, workflow_runs: [{ id: 777 }] }],
+      error: /total_count/,
+    },
+    {
+      name: 'invalid count',
+      pages: [{ total_count: '0', workflow_runs: [] }],
+      error: /total_count/,
+    },
+    {
+      name: 'missing ID',
+      pages: [{ total_count: 1, workflow_runs: [{}] }],
+      error: /ID/,
+    },
+    {
+      name: 'invalid ID',
+      pages: [{ total_count: 1, workflow_runs: [{ id: 0 }] }],
+      error: /ID/,
+    },
+    {
+      name: 'duplicate self ID',
+      pages: [{ total_count: 2, workflow_runs: [{ id: 777 }, { id: 777 }] }],
+      error: /ID/,
+    },
+    {
+      name: 'repeated page',
+      pages: [1, 2].map(() => ({
+        total_count: 200,
+        workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+          id: 1000 + i,
+        })),
+      })),
+      error: /ID/,
+    },
+    {
+      name: 'count changed',
+      pages: [
+        {
+          total_count: 101,
+          workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+            id: 1000 + i,
+          })),
+        },
+        { total_count: 100, workflow_runs: [] },
+      ],
+      error: /total_count/,
+    },
+  ])('rejects incomplete Actions run list: $name', ({ pages, error }) => {
+    const outputs: Record<string, string> = {};
+    const summary: string[] = [];
+    expect(() =>
+      runDependabotAutoMerge({
+        argv: ['--emergency-stop'],
+        env: { GH_REPO: REPO, GITHUB_RUN_ID: '777' },
+        ghJson: (args) => {
+          const url = args[1] ?? '';
+          if (url.endsWith('/actions/workflows/dependabot-auto-merge.yml')) {
+            return { state: 'disabled_manually' };
+          }
+          if (url.includes('/actions/variables/')) return { value: 'true' };
+          if (args.join(' ').includes('ListOpenPullRequestsAutoMerge')) {
+            return {
+              data: {
+                repository: {
+                  pullRequests: {
+                    nodes: [],
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                  },
+                },
+              },
+            };
+          }
+          if (url.includes('status=in_progress')) {
+            const page = Number(url.match(/&page=(\d+)$/)?.[1]);
+            return pages[page - 1] ?? { workflow_runs: [] };
+          }
+          if (url.includes('runs?status='))
+            return { total_count: 0, workflow_runs: [] };
+          throw new Error(`Unexpected ghJson: ${args.join(' ')}`);
+        },
+        writeOutputs: (out) => Object.assign(outputs, out),
+        appendStepSummary: (lines) => summary.push(...lines),
+        warn: () => {},
+        log: () => {},
+      }),
+    ).toThrow(error);
+    expect(outputs).toEqual({});
+    expect(summary).toEqual([]);
+  });
+
   it('sweeps only genuine Dependabot PRs across pages, enforces strict live-disable -> pre-sweep runs -> sweep -> post-sweep runs -> read-back -> final live-disable order, and confirms stop excluding self run', () => {
     const disabledNodes: string[] = [];
     const scannedRunStatuses: string[] = [];
@@ -1553,10 +1650,11 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
           scannedRunStatuses.push(statusMatch[1]);
           if (statusMatch[1] === 'in_progress') {
             return {
+              total_count: 1,
               workflow_runs: [{ id: 777, status: 'in_progress' }],
             };
           }
-          return { workflow_runs: [] };
+          return { total_count: 0, workflow_runs: [] };
         }
         throw new Error(`Unexpected ghJson: ${joined}`);
       },

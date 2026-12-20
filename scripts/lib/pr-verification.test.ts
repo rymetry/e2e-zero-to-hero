@@ -2929,7 +2929,7 @@ describe('planVerificationGuide', () => {
     expect(
       planVerificationGuide({
         pr: basePr,
-        livePr: { baseSha: BASE_A, headSha: HEAD_2 },
+        livePr: { baseSha: BASE_A, headSha: HEAD_2, body: basePr.body },
         comments: [],
         evaluation: missingEval,
         impact: docImpact,
@@ -2939,12 +2939,44 @@ describe('planVerificationGuide', () => {
     expect(
       planVerificationGuide({
         pr: basePr,
-        livePr: { baseSha: BASE_B, headSha: HEAD_1 },
+        livePr: { baseSha: BASE_B, headSha: HEAD_1, body: basePr.body },
         comments: [],
         evaluation: missingEval,
         impact: docImpact,
       }),
     ).toEqual({ kind: 'noop', reason: 'stale-run' });
+  });
+
+  it('skips guide writes when the PR body changes without a SHA change', () => {
+    const pr = makePr({ body: makeV3PrBody() });
+    const evaluation = evaluateVerificationRecords({ pr, comments: [] });
+    const input = { pr, comments: [], evaluation, impact: docImpact };
+    const livePr = { baseSha: BASE_A, headSha: HEAD_1, body: pr.body };
+
+    expect(planVerificationGuide({ ...input, livePr }).kind).toBe('create');
+    expect(
+      planVerificationGuide({
+        ...input,
+        livePr: { ...livePr, body: makeV3PrBody({ decision: '公開保留' }) },
+      }),
+    ).toEqual({ kind: 'noop', reason: 'stale-run' });
+    expect(
+      planVerificationGuide({ ...input, livePr: { ...livePr, body: null } }),
+    ).toEqual({ kind: 'noop', reason: 'stale-run' });
+  });
+
+  it('treats a null and empty PR body as the same snapshot', () => {
+    const pr = makePr({ body: '' });
+    const evaluation = evaluateVerificationRecords({ pr, comments: [] });
+    expect(
+      planVerificationGuide({
+        pr,
+        livePr: { baseSha: BASE_A, headSha: HEAD_1, body: null },
+        comments: [],
+        evaluation,
+        impact: docImpact,
+      }).kind,
+    ).toBe('create');
   });
 
   it('keeps rendered comment body within GitHub COMMENT_BODY_LIMIT even on huge diffs', () => {
@@ -3288,6 +3320,7 @@ describe('planVerificationGuide', () => {
         livePr: {
           baseSha: BASE_A.toUpperCase(),
           headSha: HEAD_1.toUpperCase(),
+          body: basePr.body,
         },
         comments: [crlfBotComment],
         evaluation: missingEval,
