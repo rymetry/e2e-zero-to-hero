@@ -8,7 +8,6 @@ import {
   evaluateHoldIssue,
   evaluateMemoForRelease,
   extractRealCfDeploymentMeta,
-  findMemoSection,
   isSha40,
   isTrustedOwner,
   parseCanonicalPrMemo,
@@ -557,28 +556,15 @@ export function evaluateVerificationRecords({ pr, comments }) {
   return { ...result, status: isSha40(recorded) ? 'current' : 'missing' };
 }
 
-/** @param {string} body */
-function findReviewLines(body) {
-  // 案内の行番号は Markdown ソースを基準にする。
-  const visible = stripVisibleMarkdownIgnoredRegions(normalizeNewlines(body));
-  const section = findMemoSection(visible);
-  if (!section.ok) return [];
-  const warnings = [];
-  for (const [index, line] of section.lines.entries()) {
-    const row =
-      /^\s*\|\s*(確認結果・証跡リンク|影響範囲と選定理由|未検証の必須項目と理由)\s*\|(.+)/.exec(
-        line,
-      );
-    if (
-      row &&
+/** @param {import('./release-shared.mjs').ReviewRow[]} notes */
+function findReviewLines(notes) {
+  return notes
+    .filter(({ value }) =>
       /例[:：]|未記入|\bTBD\b|<(?!https?:\/\/)[^<>]+>|赤のまま|失敗|未実施|失効|不合格|未検証|未確認|\bfail(?:ed|ure|ures)?\b|exit\s+[1-9]/i.test(
-        row[2],
-      )
-    ) {
-      warnings.push(`PR 本文 ${section.firstLine + index} 行目（${row[1]}）`);
-    }
-  }
-  return warnings;
+        value,
+      ),
+    )
+    .map(({ line, label }) => `PR 本文 ${line} 行目（${label}）`);
 }
 
 /** @param {string} frontmatter */
@@ -1782,8 +1768,8 @@ export function renderVerificationGuide({
     statusRows.join('\n'),
   ];
 
-  if (memo) {
-    const warnings = findReviewLines(pr.body ?? '');
+  if (evaluation.parsedMemo.ok) {
+    const warnings = findReviewLines(evaluation.parsedMemo.notes);
     if (warnings.length > 0) {
       blocks.push(
         `> **記録の確認**　${warnings.join('、')} の説明と集計を照合してください。必須項目の不合格・未検証は \`公開前必須結果\` に反映し、公開を取り消すときは \`公開前判定\` を \`公開保留\` に変更してください。自由文は自動配信の判定に使いません。`,

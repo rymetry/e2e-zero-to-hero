@@ -1572,6 +1572,11 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
     const richParsed = parseCanonicalPrMemo(richBody, REPO);
     expect(richParsed).toEqual({
       ok: true,
+      notes: [
+        { label: '影響範囲と選定理由', value: '`a` と `b`', line: 8 },
+        { label: '確認結果・証跡リンク', value: '変更 `foo`', line: 9 },
+        { label: '未検証の必須項目と理由', value: 'なし', line: 10 },
+      ],
       memo: {
         lastDeployedSha: SHA_A,
         baseSha: SHA_A,

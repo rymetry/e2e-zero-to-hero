@@ -198,6 +198,56 @@ describe('visible release records', () => {
     },
   );
 
+  it.each([
+    ['公開前判定', '公開可能', '公開<!--旧版-->可能'],
+    ['公開前必須結果', '合格', '合<!--旧版-->格'],
+    [
+      'head SHA',
+      expected.headSha,
+      expected.headSha.replace(/^b/, 'b<!--旧版-->'),
+    ],
+    ['保留解除基準', expected.holdEventId, 'CE_<!--旧版-->2'],
+  ])(
+    'requires one literal machine value for %s',
+    (label, value, fragmented) => {
+      const replace = (body: string, next: string) =>
+        body.replace(`| ${label} | ${value} |`, `| ${label} | ${next} |`);
+      expect(check(replace(memo(), fragmented))).toEqual({
+        ok: false,
+        reason: 'INVALID_MEMO_TABLE',
+      });
+      for (const intact of [value, `\`${value}\``]) {
+        expect(
+          check(replace(memo(), `<!-- 記入例 --> ${intact} <!-- 説明 -->`)),
+        ).toEqual(ok);
+      }
+      if (proof.includes(`| ${label} |`)) {
+        expect(verifyEvidenceCommentBody(replace(proof, fragmented))).toEqual(
+          invalidProof,
+        );
+      }
+    },
+  );
+
+  it('keeps unrelated table comments separate from the release record', () => {
+    const other =
+      '\n\n## 参考\n\n| 状態 | 備考 |\n| --- | --- |\n| 例 | <!-- 手順 | 結果 --> 完了 |';
+    expect(check(memo() + other)).toEqual(ok);
+    expect(verifyEvidenceCommentBody(proof + other)).toEqual(ok);
+  });
+
+  it('does not synthesize a required label or heading by erasing comments', () => {
+    for (const body of [
+      memo().replace('差分検証メモ', '差分<!--旧-->検証メモ'),
+      memo().replace('公開前判定', '公開<!--旧-->前判定'),
+    ]) {
+      expect(check(body)).toEqual({ ok: false, reason: 'INVALID_MEMO_TABLE' });
+    }
+    expect(
+      verifyEvidenceCommentBody(proof.replace('head SHA', 'head <!--旧-->SHA')),
+    ).toEqual(invalidProof);
+  });
+
   it('requires the visible value and the source to belong to the same table cell', () => {
     const hidden = (text: string) =>
       text.replace('| 合格 |', '| <!-- 合格 | 不合格 -->合格 |');
