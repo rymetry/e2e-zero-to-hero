@@ -1566,7 +1566,6 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
       },
     });
 
-    // 表のない空メモセクションは 9 項目すべて空文字・証跡 0 件で返す
     expect(parseCanonicalPrMemo('### 差分検証メモ\n\nメモのみ', REPO)).toEqual({
       ok: true,
       memo: {
@@ -1585,7 +1584,6 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
       },
     });
 
-    // 公開判定と無関係な表の同一項目は重複扱いしない。
     const memoWithNotes = makePrBody().replace(
       '## 関連 Issue',
       '| --注記 | A |\n| --注記 | B |\n| 注記-- | A |\n| 注記-- | B |',
@@ -4903,7 +4901,6 @@ describe('self-review round 1 regressions', () => {
       inlineTripleTicks,
     );
 
-    // コードフェンスの内側にあるメモは参照しない。
     for (const fenced of [
       '```ts\n不合格: 例示\n```',
       '````markdown\n```\n不合格: 例示\n```\n````',
@@ -6816,7 +6813,6 @@ describe('Unverified items, evidence comments and page metadata', () => {
   });
 
   it('distinguishes an empty evidence comment from missing structured fields', () => {
-    // Empty or invisible-only comments -> EVIDENCE_COMMENT_EMPTY
     for (const emptyComment of [
       null as unknown as string,
       '',

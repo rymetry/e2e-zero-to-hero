@@ -2218,8 +2218,7 @@ export function createDeployProductionCli(overrides = {}) {
   }
 
   /**
-   * GraphQL と REST の反映時差で既存の成功を上書きしない。
-   * 正常な基準登録のステータスは未記録または 1 件だけなので、2 件以上なら先頭ページで拒否できる。
+   * GraphQL の最新状態だけでは、過去の成功ステータスの有無を判定できない。
    * @param {string} repo
    * @param {ReturnType<typeof fetchReleaseDeployments>} records
    */
@@ -2769,6 +2768,8 @@ export function createDeployProductionCli(overrides = {}) {
     if (!Number.isSafeInteger(issueNum) || issueNum < 1) return;
 
     const holdState = fetchHoldState(repo);
+    const requested = eventAction === 'reopened' && holdState.kind === 'OPEN';
+    if (requested) log('[hold-status] HOLD_REQUESTED');
     if (trigger === 'workflow_run' && holdState.kind === 'RELEASED') {
       log(
         `[hold-status] workflow_run: 保留管理 Issue #${issueNum} は RELEASED のためコメントせず終了します`,
@@ -2887,6 +2888,10 @@ export function createDeployProductionCli(overrides = {}) {
       }
     }
 
+    if (requested)
+      bodyLines.push(
+        '- 公開保留の要求 (HOLD_REQUESTED) を受け付けました。停止状況は上記の確認結果を参照してください。',
+      );
     if (bodyLines.length > 0) {
       ghSend('POST', `repos/${repo}/issues/${issueNum}/comments`, {
         body: bodyLines.join('\n'),
