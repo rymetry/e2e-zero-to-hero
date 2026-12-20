@@ -403,6 +403,7 @@ describe('workflow contracts', () => {
         issues: 'read',
         deployments: 'read',
         actions: 'read',
+        checks: 'read',
       },
       'check-all': {
         contents: 'read',
@@ -410,6 +411,7 @@ describe('workflow contracts', () => {
         issues: 'read',
         deployments: 'read',
         actions: 'read',
+        checks: 'read',
       },
       'auto-merge': {
         contents: 'write',

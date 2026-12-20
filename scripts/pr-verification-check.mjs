@@ -35,10 +35,10 @@ import {
   extractGhHttpStatus,
   isGhHttpStatus,
   isSha40,
-  matchesEvidenceComment,
   matchesEvidenceRun,
   parseStrictIsoMs,
   resolveNextGraphqlCursor,
+  verifyEvidenceComment,
 } from './lib/release-shared.mjs';
 
 const CHAPTERS_DIR = new URL('../src/content/chapters/', import.meta.url);
@@ -737,7 +737,7 @@ export function verifyPrEvidenceReferences({
         }
         continue;
       }
-      if (!matchesEvidenceComment(comment, { prNumber, headSha })) {
+      if (!verifyEvidenceComment(comment, { prNumber, headSha }).ok) {
         invalidReasons.push(
           '参照コメントの PR・head SHA・公開前必須結果が一致しません',
         );

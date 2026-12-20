@@ -552,10 +552,10 @@ export function resolveExplicitDecisionTimestamp({
  *     lastEditedAt: string | null,
  *     edits: readonly { editor: string | null, deletedAt: string | null, createdAt: string | null }[],
  *     editsTotalCount: number,
- *     body: string | null, issue_url?: string,
+ *     body: string | null, issue_url?: string, unavailable?: boolean,
  *   }>,
  *   prNumber: number, headSha: string,
- *   runsById: ReadonlyMap<number, { exists: boolean, status: string | null, conclusion: string | null, head_sha?: string, repository?: {full_name:string}, path?: string, event?: string, unavailable?: boolean }>,
+ *   runsById: ReadonlyMap<number, { exists: boolean, status: string | null, conclusion: string | null, head_sha?: string, repository?: {full_name?:string}, path?: string, event?: string, unavailable?: boolean }>,
  *   owners: readonly string[],
  *   mergedMs: number,
  * }} ctx
