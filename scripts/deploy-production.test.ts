@@ -59,6 +59,24 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+function makeReopenedHold() {
+  const response = makeHoldIssueResponse('OPEN');
+  return {
+    data: {
+      repository: {
+        nameWithOwner: REPO,
+        issue: {
+          ...response.data.repository.issue,
+          timelineItems: {
+            totalCount: 1,
+            nodes: [{ id: 'CE_NEW', createdAt: '2026-12-19T02:30:00Z' }],
+          },
+        },
+      },
+    },
+  };
+}
+
 function makeHoldIssueResponse(
   kind:
     | 'OPEN'
@@ -1588,6 +1606,51 @@ describe('cmdRollback pair verification, CF version check, and post-rollback liv
     };
   }
 
+  it('aborts rollback if a new hold begins after the stop check', async () => {
+    const gh = makeRollbackBaseGhJson();
+    const effects: string[] = [];
+    let queued = false;
+    const cli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        RELEASE_HOLD_ISSUE_NUMBER: '99',
+        TARGET_SHA: SHA_PREV,
+        ROLLBACK_VERSION_ID: CF_VER_PREV,
+        DEPLOY_REASON: 'Rollback test',
+        GITHUB_RUN_ID: '850',
+        SELF_JOB_NAME: 'rollback',
+      },
+      ghJson: (args) =>
+        queued && args.join(' ').includes('issue(number:')
+          ? makeReopenedHold()
+          : gh(args),
+      ghSend: (_method, path, payload) => {
+        if (path.endsWith('/deployments')) {
+          queued = true;
+          return { id: 600, sha: SHA_PREV };
+        }
+        effects.push(String((payload as { state: string }).state));
+        return {};
+      },
+      fetchCloudflareState: async () => ({
+        cfDeployments: [],
+        cfVersions: [
+          { id: CF_VER_PREV, tag: 'fwd-101' },
+          { id: CF_VER_LIVE, tag: 'fwd-102' },
+        ],
+      }),
+      execWrangler: () => {
+        effects.push('rollback');
+      },
+    });
+    await expect(cli.cmdRollback()).rejects.toThrow(/HOLD_EVENT_ID_MISMATCH/);
+    expect(effects).toContain('failure');
+    expect(effects).not.toContain('rollback');
+    expect(effects).not.toContain('in_progress');
+  });
+
   it('blocks rollback before contacting Cloudflare if a queued record cannot be identified', async () => {
     const effects: string[] = [];
     const gh = makeRollbackBaseGhJson();
@@ -2777,6 +2840,54 @@ describe('strict artifact manifest, hold-status, and cmdDeploy fail-closed guard
       await closeSocket();
     }
   });
+
+  it.each([
+    ['OPEN', 'STOP_CONFIRMED'],
+    ['RELEASED', 'NOT_ON_HOLD'],
+    ['UNAVAILABLE', 'STOP_INDETERMINATE'],
+    ['REOPENED', 'STOP_INDETERMINATE'],
+  ] as const)(
+    'checks the hold after reading jobs and deployments (%s)',
+    (end, expected) => {
+      let readDeployments = false;
+      const comments: string[] = [];
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          RELEASE_HOLD_ISSUE_NUMBER: '99',
+          RELEASE_OWNERS: 'rymetry',
+          HOLD_STATUS_TRIGGER: 'issues',
+          ISSUE_EVENT_ACTION: 'reopened',
+        },
+        ghJson: (args) => {
+          const query = args.join(' ');
+          if (query.includes('issue(number:')) {
+            if (!readDeployments) return makeHoldIssueResponse('OPEN');
+            return end === 'REOPENED'
+              ? makeReopenedHold()
+              : makeHoldIssueResponse(end);
+          }
+          if (query.includes('status=in_progress'))
+            return { workflow_runs: [] };
+          if (query.includes('deployments(')) {
+            readDeployments = true;
+            return makeDeploymentsGraphqlResponse([]);
+          }
+          throw new Error(query);
+        },
+        ghSend: (_method, _path, payload) => {
+          comments.push((payload as { body: string }).body);
+          return {};
+        },
+        log: () => {},
+      });
+      cli.cmdHoldStatus();
+      expect(comments).toHaveLength(1);
+      expect(comments[0]).toContain(expected);
+      if (end !== 'OPEN') expect(comments[0]).not.toContain('STOP_CONFIRMED');
+      if (end === 'RELEASED') expect(comments[0]).toContain('CE_HOLD_10');
+    },
+  );
 
   it('cmdHoldStatus on workflow_dispatch reports all 4 stop.status values accurately including NOT_ON_HOLD', () => {
     const runDispatch = (

@@ -1216,7 +1216,19 @@ export function runDependabotAutoMerge(deps = {}) {
     throw new Error(`PR_NUMBER が不正です: ${env.PR_NUMBER ?? ''}`);
   }
 
-  const pauseStatus = checkLivePausedStatus({ repo, envPaused, ghJson, warn });
+  /** @param {'initial' | 'pre-enable' | 'post-enable' | 'pre-merge'} phase */
+  function checkPrPause(phase) {
+    const status = checkLivePausedStatus({ repo, envPaused, ghJson, warn });
+    // 後続の PR 取得や予約解除も失敗し得るため、最初の原因を先に残す。
+    if (status.reason === 'PAUSE_STATUS_UNKNOWN') {
+      warn(
+        `[auto-merge] PR #${prNumber} (${phase}) ${status.reason}: ${status.detail}`,
+      );
+    }
+    return status;
+  }
+
+  const pauseStatus = checkPrPause('initial');
   if (pauseStatus.paused) {
     const lightPr = fetchLightweightPrMetadata(repo, prNumber);
     const policy = evaluateDependabotPolicy({
@@ -1417,12 +1429,7 @@ export function runDependabotAutoMerge(deps = {}) {
 
   // 承認・enablePullRequestAutoMerge 実行直前の停止フェンス
   // GITHUB_TOKEN では actions: read によるワークフロー無効化をライブ検知する（変数ライブ再取得は権限がある場合のみ）
-  const preEnablePause = checkLivePausedStatus({
-    repo,
-    envPaused,
-    ghJson,
-    warn,
-  });
+  const preEnablePause = checkPrPause('pre-enable');
   if (preEnablePause.paused) {
     let disabledAutoMerge = false;
     if (
@@ -1504,12 +1511,7 @@ export function runDependabotAutoMerge(deps = {}) {
 
   if (!cleanStatusFallback) {
     // 並行停止との競合を閉じる post-enable フェンス（GITHUB_TOKEN 下では actions: read のワークフロー無効化をライブ検知）
-    const postEnablePause = checkLivePausedStatus({
-      repo,
-      envPaused,
-      ghJson,
-      warn,
-    });
+    const postEnablePause = checkPrPause('post-enable');
     if (postEnablePause.paused) {
       let disabledAutoMerge = false;
       if (isDependabotRestAuthor(context.pr.user)) {
@@ -1597,12 +1599,7 @@ export function runDependabotAutoMerge(deps = {}) {
   }
 
   // 直接 squash マージ直前の停止フェンス（GITHUB_TOKEN 下では actions: read のワークフロー無効化をライブ検知）
-  const preMergePause = checkLivePausedStatus({
-    repo,
-    envPaused,
-    ghJson,
-    warn,
-  });
+  const preMergePause = checkPrPause('pre-merge');
   if (preMergePause.paused) {
     let disabledAutoMerge = false;
     if (

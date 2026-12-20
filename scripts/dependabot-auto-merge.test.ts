@@ -563,6 +563,108 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
     },
   );
 
+  it.each([
+    ['initial', 1],
+    ['pre-enable', 2],
+    ['post-enable', 3],
+    ['pre-merge', 3],
+  ] as const)(
+    'preserves the pause failure when the subsequent API call also fails at %s',
+    (phase, failure) => {
+      let checks = 0;
+      const events: string[] = [];
+      const reservation = { enabled_by: { login: 'github-actions[bot]' } };
+      expect(() =>
+        runDependabotAutoMerge({
+          argv: [],
+          env: { GH_REPO: REPO, PR_NUMBER: '101' },
+          fetchLiveDependabotPrContext: () =>
+            makeDependabotNpmContext({
+              autoMerge: phase === 'pre-enable' ? reservation : null,
+            }),
+          ghJson: (args) => {
+            const path = args[1];
+            const query = args.join(' ');
+            if (path.includes('/workflows/')) {
+              if (++checks === failure) throw makeHttpError(502, 'Bad Gateway');
+              return { state: 'active' };
+            }
+            if (path.includes('/variables/')) return { value: 'false' };
+            if (path.includes('/pulls/101/reviews'))
+              return [
+                {
+                  user: { login: 'github-actions[bot]' },
+                  commit_id: HEAD_SHA,
+                  state: 'APPROVED',
+                },
+              ];
+            if (query.includes('enablePullRequestAutoMerge')) {
+              if (phase === 'pre-merge')
+                return {
+                  errors: [{ message: 'Pull request is in clean status' }],
+                };
+              return {
+                data: {
+                  enablePullRequestAutoMerge: {
+                    pullRequest: { autoMergeRequest: reservation },
+                  },
+                },
+              };
+            }
+            if (path === `repos/${REPO}/pulls/101`)
+              return {
+                state: 'open',
+                merged: false,
+                draft: false,
+                base: { ref: 'main' },
+                head: { sha: HEAD_SHA },
+                user: { login: DEPENDABOT_LOGIN, type: 'Bot' },
+                auto_merge: reservation,
+              };
+            if (path.includes('/check-runs'))
+              return {
+                check_runs: [
+                  {
+                    id: 9001,
+                    name: DEFAULT_REQUIRED_CHECK_NAME,
+                    app: { id: GITHUB_ACTIONS_APP_ID },
+                    head_sha: HEAD_SHA,
+                    status: 'completed',
+                    conclusion: 'success',
+                  },
+                ],
+              };
+            if (
+              query.includes('ReadDependabotPrLightweightMeta') ||
+              query.includes('disablePullRequestAutoMerge')
+            ) {
+              events.push(
+                query.includes('disablePullRequestAutoMerge')
+                  ? 'disable'
+                  : 'read',
+              );
+              throw makeHttpError(503, 'Service Unavailable');
+            }
+            throw new Error(`Unexpected request: ${query}`);
+          },
+          ghSend: () => {
+            throw new Error('unexpected write');
+          },
+          log: () => {},
+          warn: (...args) => events.push(args.join(' ')),
+          appendStepSummary: () => {},
+        }),
+      ).toThrow(/503/);
+      expect(events).toEqual([
+        expect.stringContaining('PAUSE_STATUS_UNKNOWN'),
+        phase === 'initial' ? 'read' : 'disable',
+      ]);
+      expect(events[0]).toContain('502');
+      expect(events[0]).toContain('PR #101');
+      expect(events[0]).toContain(phase);
+    },
+  );
+
   it('never disables autoMerge on a human or non-Bot PR during paused fast-path or ineligible evaluation', () => {
     const calls: string[] = [];
 

@@ -2269,7 +2269,7 @@ export function createDeployProductionCli(overrides = {}) {
     }
 
     const selfJobId = resolveSelfJobId(repo, selfRunId, selfJobName);
-    const holdState = fetchHoldState(repo);
+    const holdState = fetchHoldState(repo, true);
     const activeJobs = fetchActiveDeployJobs(repo);
     const rawDeps = fetchGateDeployments(repo);
     const stopCheck = evaluateStopConfirmation({
@@ -2347,16 +2347,23 @@ export function createDeployProductionCli(overrides = {}) {
       description: `v1 phase=${PHASE_PRE_FENCE}`,
     });
 
-    // Phase 2 直前にもう一度保留状態が OPEN であることを検証
-    const recheckHold = fetchHoldState(repo);
-    if (recheckHold.kind !== 'OPEN') {
+    const recheckHold = fetchHoldState(repo, true);
+    if (
+      recheckHold.kind !== 'OPEN' ||
+      recheckHold.holdEventId !== holdState.holdEventId
+    ) {
       ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
         state: 'failure',
         auto_inactive: false,
-        description: 'ABORTED_HOLD_NOT_OPEN',
+        description:
+          recheckHold.kind === 'OPEN'
+            ? 'HOLD_EVENT_ID_MISMATCH'
+            : 'ABORTED_HOLD_NOT_OPEN',
       });
       throw new Error(
-        '切り戻し直前に保留管理 Issue が OPEN でなくなったため中止しました',
+        recheckHold.kind === 'OPEN'
+          ? 'HOLD_EVENT_ID_MISMATCH: 切り戻し直前に保留期間が変わりました'
+          : '切り戻し直前に保留管理 Issue が OPEN でなくなったため中止しました',
       );
     }
 
@@ -3075,7 +3082,7 @@ export function createDeployProductionCli(overrides = {}) {
       return;
     }
 
-    const holdState = fetchHoldState(repo);
+    let holdState = fetchHoldState(repo, true);
     const requested = eventAction === 'reopened' && holdState.kind === 'OPEN';
     if (requested) log('[hold-status] HOLD_REQUESTED');
     if (trigger === 'workflow_run' && holdState.kind === 'RELEASED') {
@@ -3127,13 +3134,19 @@ export function createDeployProductionCli(overrides = {}) {
       errorLog(error instanceof Error ? error.message : String(error));
     }
 
-    const stop = evaluateStopConfirmation({
-      holdState,
-      deployments,
-      deploymentsFetchError,
-      activeDeployJobs,
-      jobsFetchError,
-    });
+    // 一覧取得中に解除・再保留された場合、前の保留期間の観測で停止を確定しない。
+    const initialPeriod = holdState.holdEventId;
+    if (holdState.kind === 'OPEN') holdState = fetchHoldState(repo, true);
+    const stop =
+      holdState.kind === 'OPEN' && initialPeriod !== holdState.holdEventId
+        ? { status: 'STOP_INDETERMINATE', reason: 'HOLD_EVENT_ID_MISMATCH' }
+        : evaluateStopConfirmation({
+            holdState,
+            deployments,
+            deploymentsFetchError,
+            activeDeployJobs,
+            jobsFetchError,
+          });
     const nowIso = now();
 
     /** @type {string[]} */
@@ -3174,7 +3187,7 @@ export function createDeployProductionCli(overrides = {}) {
           '### 停止確認未確定 (STOP_INDETERMINATE)',
           `- 確認時刻: \`${nowIso}\``,
           `- 理由: \`${stop.reason}\``,
-          '- 自動配信は安全側で停止していますが、保留状態・実行中処理の取得を確認してください。',
+          '- 保留状態と実行中の処理を確認し、停止確認を再実行してください。',
         );
       }
     } else if (eventAction === 'closed') {
