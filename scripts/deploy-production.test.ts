@@ -1854,6 +1854,7 @@ describe('fetchActiveDeployJobs pagination and fail-closed cmdHoldStatus', () =>
 
     const jobsErrComments = postComments('jobs_error');
     expect(jobsErrComments).toHaveLength(1);
+    expect(jobsErrComments[0]).toContain('HOLD_REQUESTED');
     expect(jobsErrComments[0]).toContain('STOP_INDETERMINATE');
     expect(jobsErrComments[0]).toContain('STATE_FETCH_ERROR');
 
@@ -1864,6 +1865,7 @@ describe('fetchActiveDeployJobs pagination and fail-closed cmdHoldStatus', () =>
 
     const activeJobComments = postComments('page2_active_job');
     expect(activeJobComments).toHaveLength(1);
+    expect(activeJobComments[0]).toContain('HOLD_REQUESTED');
     expect(activeJobComments[0]).toContain('STOP_PENDING_IN_FLIGHT');
     expect(activeJobComments[0]).toContain('1 件');
   });
@@ -2450,6 +2452,7 @@ describe('strict artifact manifest, hold-status, and cmdDeploy fail-closed guard
 
     cli.cmdHoldStatus();
     expect(comments).toHaveLength(1);
+    expect(comments[0]).not.toContain('HOLD_REQUESTED');
     expect(comments[0]).toContain('### 公開可能状態 (NOT_ON_HOLD)');
     expect(comments[0]).not.toContain('STOP_INDETERMINATE');
   });
