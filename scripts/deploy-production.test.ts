@@ -7474,8 +7474,15 @@ describe('Forward release', () => {
       deployRequestId: requestId,
     });
     const config = {
-      fetchLiveDependabotPrContext: () => ({
+      fetchLiveDependabotPrContext: (_repo: string, number: number) => ({
+        resolvedTagShas: {},
         pr: {
+          number,
+          nodeId: `PR_${number}`,
+          headRef: 'dependabot/npm_and_yarn/astro-7.4.14',
+          autoMerge: null,
+          mergeableState: null,
+          changedFilesCount: 2,
           baseSha: SHA_LIVE,
           headSha: SHA_OTHER,
           state: 'closed',
