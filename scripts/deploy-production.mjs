@@ -46,7 +46,10 @@ import {
   validateStaticAssetsWranglerConfig,
   verifyArtifactManifestBinding,
 } from './lib/deploy-gate.mjs';
-import { resolveNextGraphqlCursor } from './lib/release-shared.mjs';
+import {
+  isGhHttpStatus,
+  resolveNextGraphqlCursor,
+} from './lib/release-shared.mjs';
 
 const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 const WRANGLER_BIN = '.gate/.github/wrangler/node_modules/.bin/wrangler';
@@ -103,6 +106,14 @@ function sha256Hex(text) {
 /** @param {Buffer} buf */
 function sha256Buf(buf) {
   return createHash('sha256').update(buf).digest('hex');
+}
+
+function commentsDigest({ commentsById }) {
+  return sha256Hex(
+    JSON.stringify(
+      Array.from(commentsById, ([id, comment]) => [id, comment.body]),
+    ),
+  );
 }
 
 /**
@@ -816,8 +827,12 @@ export function createDeployProductionCli(overrides = {}) {
               editor: e.editor?.login ?? null,
             })),
           });
-        } catch {
-          commentsById.set(ref.commentId, { exists: false, body: null });
+        } catch (error) {
+          commentsById.set(ref.commentId, {
+            exists: false,
+            body: null,
+            unavailable: !isGhHttpStatus(error, 404),
+          });
         }
         continue;
       }
@@ -827,18 +842,11 @@ export function createDeployProductionCli(overrides = {}) {
           'api',
           `repos/${owner}/${name}/actions/runs/${ref.runId}`,
         ]);
-        runsById.set(ref.runId, {
-          exists: true,
-          head_sha: run?.head_sha,
-          pull_requests: run?.pull_requests,
-          status: run?.status ?? null,
-          conclusion: run?.conclusion ?? null,
-        });
-      } catch {
+        runsById.set(ref.runId, { ...run, exists: true });
+      } catch (error) {
         runsById.set(ref.runId, {
           exists: false,
-          status: null,
-          conclusion: null,
+          unavailable: !isGhHttpStatus(error, 404),
         });
       }
     }
@@ -1545,6 +1553,10 @@ export function createDeployProductionCli(overrides = {}) {
         candidate_kind: selection.kind ?? '',
         hold_event_id: holdState.holdEventId ?? '',
         pr_body_sha256: prBodySha256,
+        comments_sha256:
+          selectedCtx?.kind === 'normal-pr'
+            ? commentsDigest(selectedCtx.evidenceContext)
+            : '',
         pre_release_decision: '公開可能',
       });
       appendSummary([
@@ -1800,10 +1812,7 @@ export function createDeployProductionCli(overrides = {}) {
       if (!livePr) {
         throw new Error(`PR #${prNumber} の直前再確認に失敗しました`);
       }
-      if (
-        expectedPrBodySha256 &&
-        sha256Hex(livePr.normalPr.body) !== expectedPrBodySha256
-      ) {
+      if (sha256Hex(livePr.normalPr.body) !== expectedPrBodySha256) {
         throw new Error(
           `PR #${prNumber} 本文が verify-and-build 後から変化したため中止します`,
         );
@@ -1824,6 +1833,13 @@ export function createDeployProductionCli(overrides = {}) {
           `### Production Deploy: 配信直前再確認で不適格 (\`${recheck.reason}\`)`,
         ]);
         return;
+      }
+      if (
+        commentsDigest(livePr.evidenceContext) !== env.EXPECTED_COMMENTS_SHA256
+      ) {
+        throw new Error(
+          `PR #${prNumber} 参照コメント本文が verify-and-build 後から変化したため中止します`,
+        );
       }
     }
 

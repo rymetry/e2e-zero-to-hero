@@ -7208,6 +7208,7 @@ describe('Forward release', () => {
         EXPECTED_HOLD_EVENT_ID: outputs.hold_event_id,
         EXPECTED_PR_BODY_SHA256:
           scenario === 'no-hash' ? '' : outputs.pr_body_sha256,
+        EXPECTED_COMMENTS_SHA256: outputs.comments_sha256,
         PR_NUMBER: outputs.pr_number,
         CANDIDATE_KIND: outputs.candidate_kind,
         PRE_RELEASE_DECISION: outputs.pre_release_decision,

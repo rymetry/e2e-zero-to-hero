@@ -1475,13 +1475,17 @@ export function matchesEvidenceComment(comment, target) {
   );
 }
 
-export function matchesEvidenceRun(run, target) {
+const EVIDENCE_WORKFLOWS = new Map([
+  ['.github/workflows/ci.yml', new Set(['pull_request', 'workflow_dispatch'])],
+]);
+
+// mutator-critical
+export function matchesEvidenceRun(run, repo, headSha) {
   return (
-    Number.isSafeInteger(target.prNumber) &&
-    isSha40(target.headSha) &&
-    run.head_sha === target.headSha &&
-    Array.isArray(run.pull_requests) &&
-    run.pull_requests.some((pr) => pr?.number === target.prNumber)
+    run.repository?.full_name?.toLowerCase() === repo.toLowerCase() &&
+    isSha40(headSha) &&
+    run.head_sha === headSha &&
+    EVIDENCE_WORKFLOWS.get(run.path)?.has(run.event) === true
   );
 }
 

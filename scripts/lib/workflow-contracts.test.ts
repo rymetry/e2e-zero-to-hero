@@ -347,6 +347,12 @@ describe('workflow contracts', () => {
         ghaExpr('needs.verify-and-build.outputs.pre_release_decision'),
       );
       if (deployStepId === 'deploy') {
+        expect(step?.env?.EXPECTED_COMMENTS_SHA256).toBe(
+          ghaExpr('needs.verify-and-build.outputs.comments_sha256'),
+        );
+        expect(build.outputs?.comments_sha256).toBe(
+          ghaExpr('steps.gate.outputs.comments_sha256'),
+        );
         expect(step?.env?.EXPECTED_PR_BODY_SHA256).toBe(
           ghaExpr('needs.verify-and-build.outputs.pr_body_sha256'),
         );

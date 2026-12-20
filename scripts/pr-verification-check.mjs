@@ -734,13 +734,13 @@ export function verifyPrEvidenceReferences({
         continue;
       }
 
-      if (
-        run.status !== 'completed' ||
-        run.conclusion !== 'success' ||
-        !matchesEvidenceRun(run, { prNumber, headSha })
-      ) {
+      if (run.status !== 'completed' || run.conclusion !== 'success') {
         invalidReasons.push(
           `参照 Actions run #${ref.runId} が成功完了していません (${run.status ?? 'unknown'}/${run.conclusion ?? 'none'})`,
+        );
+      } else if (!matchesEvidenceRun(run, apiRepo, headSha)) {
+        invalidReasons.push(
+          `参照 Actions run #${ref.runId} の対象が一致しません (EVIDENCE_RUN_TARGET_MISMATCH)`,
         );
       }
     }

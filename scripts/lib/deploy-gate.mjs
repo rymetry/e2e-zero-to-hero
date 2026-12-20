@@ -488,7 +488,7 @@ export function resolveExplicitDecisionTimestamp({
  *     body: string | null, issue_url?: string,
  *   }>,
  *   prNumber: number, headSha: string,
- *   runsById: ReadonlyMap<number, { exists: boolean, status: string | null, conclusion: string | null, head_sha?: string, pull_requests?: Array<{number:number}> }>,
+ *   runsById: ReadonlyMap<number, { exists: boolean, status: string | null, conclusion: string | null, head_sha?: string, repository?: {full_name:string}, path?: string, event?: string, unavailable?: boolean }>,
  *   owners: readonly string[],
  *   mergedMs: number,
  * }} ctx
@@ -497,6 +497,12 @@ export function verifyReferencedEvidence(refs, ctx) {
   for (const ref of refs) {
     if (ref.kind === 'comment') {
       const comment = ctx.commentsById.get(ref.commentId);
+      if (comment?.unavailable)
+        return {
+          ok: false,
+          reason: 'EVIDENCE_COMMENT_UNAVAILABLE',
+          detail: '参照コメントを取得できません',
+        };
       if (comment?.exists !== true || typeof comment.body !== 'string') {
         return {
           ok: false,
@@ -589,6 +595,12 @@ export function verifyReferencedEvidence(refs, ctx) {
     }
 
     const run = ctx.runsById.get(ref.runId);
+    if (run?.unavailable)
+      return {
+        ok: false,
+        reason: 'EVIDENCE_RUN_UNAVAILABLE',
+        detail: '参照 Actions run を取得できません',
+      };
     if (run?.exists !== true) {
       return {
         ok: false,
@@ -596,15 +608,18 @@ export function verifyReferencedEvidence(refs, ctx) {
         detail: `参照 Actions run #${ref.runId} が存在しません`,
       };
     }
-    if (
-      run.status !== 'completed' ||
-      run.conclusion !== 'success' ||
-      !matchesEvidenceRun(run, ctx)
-    ) {
+    if (run.status !== 'completed' || run.conclusion !== 'success') {
       return {
         ok: false,
         reason: 'EVIDENCE_RUN_NOT_SUCCESS',
         detail: `参照 Actions run #${ref.runId} が成功していません (${run.status}/${run.conclusion})`,
+      };
+    }
+    if (!matchesEvidenceRun(run, ref.repo, ctx.headSha)) {
+      return {
+        ok: false,
+        reason: 'EVIDENCE_RUN_TARGET_MISMATCH',
+        detail: '参照 Actions run の対象が一致しません',
       };
     }
   }
