@@ -9850,3 +9850,102 @@ describe('v3 releaseContext guide rendering, cumulative impact, and auto-deploy 
     }
   });
 });
+
+describe('canonical PR guide', () => {
+  const context: ReleaseContext = {
+    repoFullName: 'rymetry/e2e-zero-to-hero',
+    releaseOwners: ['rymetry'],
+    holdState: '公開可能',
+    holdEventId: HOLD_EVENT_1,
+    lastDeployedSha: DEPLOYED_A,
+    cumulativeDiffStatus: 'ok',
+  };
+  const render = (body: string, comments: PullRequestComment[] = []) => {
+    const pr = makePr({ body, user: { login: 'rymetry', type: 'User' } });
+    return renderVerificationGuide({
+      pr,
+      comments,
+      releaseContext: context,
+      evaluation: evaluateVerificationRecords({ pr, comments }),
+      impact: analyzeImpact({ prFiles: [], chapterOrder: CHAPTER_ORDER }),
+    });
+  };
+
+  it.each(['CI は赤のまま', '修正前に失敗し修正後に成功', 'pnpm test 不合格'])(
+    'shows the exact free text row for %s without changing the structured decision',
+    (result) => {
+      const body = makeV3PrBody({ extraBody: '<!--\nメモ\n-->', result });
+      const line =
+        body.split('\n').findIndex((value) => value.includes(result)) + 1;
+      const guide = render(body);
+      expect(guide).toContain('| 記録状態 | 有効な記録を確認済み |');
+      expect(guide).toContain('| マージ後の自動配信見込み | 自動配信対象（');
+      expect(guide).toContain(`PR 本文 ${line} 行目（確認結果・証跡リンク）`);
+      expect(guide).toContain('公開前必須結果');
+      expect(guide).not.toContain('記録なし');
+    },
+  );
+
+  it('never substitutes a legacy matrix, standalone comment, short SHA or update log for a canonical memo', () => {
+    const comments = [makeComment({ body: makeV3PrBody() })];
+    for (const body of [
+      '',
+      makeMatrixRecord(),
+      makePrTemplateBody(),
+      makeV3PrBody({ headSha: HEAD_1.slice(0, 7) }),
+      makeV3PrBody() + makeV3PrBody(),
+    ]) {
+      const guide = render(body, comments);
+      expect(guide).toContain('| 記録状態 | 記録なし |');
+      expect(guide).toContain('PR 本文の `### 差分検証メモ` を記入');
+      expect(guide).not.toContain(
+        '| マージ後の自動配信見込み | 自動配信対象（',
+      );
+    }
+    const stale = render(
+      makeV3PrBody({ headSha: HEAD_2 }) +
+        `#### 更新ログ\n| 日時 | 段階 | 対象 SHA | 内容 |\n| --- | --- | --- | --- |\n| 2026-12-19 | 追加コミット | ${HEAD_1} | 最新確認 |`,
+      comments,
+    );
+    expect(stale).toContain('| 記録状態 | 追加 push 後の旧記録 |');
+  });
+
+  it('distinguishes incomplete comparison data and failed commit lookups from an empty range', () => {
+    for (const compare of [
+      { status: 'ahead', files: [] },
+      { status: 'ahead', total_commits: 1, files: [], commits: [] },
+      {
+        status: 'ahead',
+        total_commits: 1,
+        files: [],
+        commits: [{ sha: BASE_A }],
+      },
+    ]) {
+      const result = fetchUndeployedCumulativeBestEffort(
+        DEPLOYED_A,
+        BASE_A,
+        (args) => (args[1].includes('/compare/') ? compare : []),
+      );
+      expect(result.cumulativeDiffStatus).toBe('truncated');
+      expect(result.cumulativeDiffErrorMessage).toMatch(/コミット|PR 照会/);
+    }
+    const failed = fetchUndeployedCumulativeBestEffort(
+      DEPLOYED_A,
+      BASE_A,
+      (args) => {
+        if (args[1].includes('/compare/'))
+          return {
+            status: 'ahead',
+            total_commits: 1,
+            files: [],
+            commits: [{ sha: BASE_A }],
+          };
+        throw new Error('private command (HTTP 403)');
+      },
+    );
+    expect(failed.cumulativeDiffStatus).toBe('truncated');
+    expect(failed.cumulativeDiffErrorMessage).toContain(BASE_A);
+    expect(failed.cumulativeDiffErrorMessage).toContain('HTTP 403');
+    expect(failed.cumulativeDiffErrorMessage).not.toContain('private command');
+  });
+});
