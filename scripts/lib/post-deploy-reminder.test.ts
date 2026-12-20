@@ -1310,11 +1310,11 @@ describe('planPostDeployReminders & renderReminderComment', () => {
   });
 
   it.each([
-    ['no label', TRACKING_ISSUE_MARKER + '\r\noperator note'],
-    ['leading blank', '\r\n' + renderTrackingIssueBody()],
-    ['trailing space', TRACKING_ISSUE_MARKER + ' \r\noperator note'],
-    ['operator note above', '記録を追記します\n' + renderTrackingIssueBody()],
-    ['operator note below', renderTrackingIssueBody() + '\n追記'],
+    ['no label', `${TRACKING_ISSUE_MARKER}\r\noperator note`],
+    ['leading blank', `\r\n${renderTrackingIssueBody()}`],
+    ['trailing space', `${TRACKING_ISSUE_MARKER} \r\noperator note`],
+    ['operator note above', `記録を追記します\n${renderTrackingIssueBody()}`],
+    ['operator note below', `${renderTrackingIssueBody()}\n追記`],
   ])(
     'preserves reminder history on later pages after an edit: %s',
     (_, body) => {
@@ -1382,13 +1382,13 @@ describe('planPostDeployReminders & renderReminderComment', () => {
     };
     expect(
       findTrackingIssueCandidates([
-        { ...issue, title: 'Release Watch', body: 'お知らせ\n' + issue.body },
-        { ...issue, body: '> ' + TRACKING_ISSUE_MARKER },
-        { ...issue, body: '追記\n' + issue.body, user: { login: 'reader' } },
+        { ...issue, title: 'Release Watch', body: `お知らせ\n${issue.body}` },
+        { ...issue, body: `> ${TRACKING_ISSUE_MARKER}` },
+        { ...issue, body: `追記\n${issue.body}`, user: { login: 'reader' } },
       ]),
     ).toEqual([]);
     for (const body of [
-      issue.body + '\n' + TRACKING_ISSUE_MARKER,
+      `${issue.body}\n${TRACKING_ISSUE_MARKER}`,
       issue.body.replace(TRACKING_ISSUE_MARKER, ''),
     ]) {
       expect(() => findTrackingIssueCandidates([{ ...issue, body }])).toThrow(
