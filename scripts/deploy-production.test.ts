@@ -380,6 +380,62 @@ describe('Finding 4: fetchCloudflareState validation', () => {
 });
 
 describe('Finding 4: cmdReconcile pagination, single-target override, and conflict protection', () => {
+  it.each(['queued', 'empty'])(
+    'keeps a dispatch observed in GraphQL unresolved when REST history is %s',
+    async (history) => {
+      const sent: unknown[] = [];
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const cli = createDeployProductionCli({
+        env: { GH_REPO: REPO },
+        ghJson: ([, url]) => {
+          if (url === 'graphql') {
+            return makeDeploymentsGraphqlResponse([
+              makeGraphqlDeploymentNode({
+                databaseId: 201,
+                sha: SHA_NEW,
+                latestState: 'IN_PROGRESS',
+                latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+                sourceRunId: 500,
+              }),
+            ]);
+          }
+          if (
+            url === `repos/${REPO}/deployments/201/statuses?per_page=100&page=1`
+          ) {
+            return history === 'empty'
+              ? []
+              : [
+                  {
+                    state: 'queued',
+                    description: `v1 phase=${PHASE_PRE_FENCE}`,
+                  },
+                ];
+          }
+          if (url === `repos/${REPO}/actions/runs/500`) {
+            return { status: 'completed' };
+          }
+          throw new Error(`Unexpected ghJson: ${url}`);
+        },
+        ghSend: (_method, _path, payload) => {
+          sent.push(payload);
+          return {};
+        },
+        fetchCloudflareState: async () => ({
+          cfDeployments: [],
+          cfVersions: [],
+        }),
+        writeOutputs: (out) => Object.assign(outputs, out),
+        appendSummary: (lines) => summary.push(...lines),
+      });
+
+      await expect(cli.cmdReconcile()).rejects.toThrow(/1 件残っている/);
+      expect(sent).toEqual([]);
+      expect(outputs.outcome).toBe('indeterminate');
+      expect(summary.join('\n')).toContain('DISPATCH_STARTED_OUTCOME_UNKNOWN');
+    },
+  );
+
   it('paginates all status pages and refuses pre-dispatch clear when dispatch marker appears on page 2', async () => {
     const sent: Array<{ method: string; path: string; payload: unknown }> = [];
     const outputs: Record<string, string> = {};
@@ -5092,6 +5148,66 @@ describe('Re-review P2-9: cmdSeedBaseline strict calendar date validation', () =
   });
 });
 
+describe('Cloudflare pagination without totals', () => {
+  const cf = {
+    accountId: 'acc-1',
+    apiToken: 'tok-1',
+    workerName: 'e2e-zero-to-hero',
+  };
+
+  it.each([
+    { length: 9, pages: [1] },
+    { length: 10, pages: [1, 2] },
+    { length: 11, pages: [1, 2] },
+  ])(
+    'reads $length versions without result_info',
+    async ({ length, pages }) => {
+      const versions = Array.from({ length }, (_, i) => ({ id: `ver-${i}` }));
+      const requested: number[] = [];
+      const cli = createDeployProductionCli({
+        fetchImpl: async (href) => {
+          const url = new URL(String(href));
+          if (url.pathname.endsWith('/deployments')) {
+            return makeJsonResponse({
+              success: true,
+              result: { deployments: [] },
+            });
+          }
+          const page = Number(url.searchParams.get('page') ?? 1);
+          requested.push(page);
+          return makeJsonResponse({
+            success: true,
+            result: { items: versions.slice((page - 1) * 10, page * 10) },
+          });
+        },
+      });
+      const state = await cli.fetchCloudflareState(cf);
+      expect(requested).toEqual(pages);
+      expect(state.cfVersions).toEqual(
+        versions.map(({ id }) => ({ id, tag: null })),
+      );
+    },
+  );
+
+  it('rejects repeated full pages even when deduplication stops increasing the total', async () => {
+    const cli = createDeployProductionCli({
+      fetchImpl: async (href) => {
+        if (String(href).endsWith('/versions')) {
+          return makeJsonResponse({ success: true, result: { items: [] } });
+        }
+        return makeJsonResponse({
+          success: true,
+          result: { deployments: [{ id: 'a' }, { id: 'b' }] },
+          result_info: { per_page: 2 },
+        });
+      },
+    });
+    await expect(cli.fetchCloudflareState(cf)).rejects.toThrow(
+      /CLOUDFLARE_PAGINATION_INCOMPLETE.*MAX_PAGES_EXCEEDED, page=100, fetched=2/,
+    );
+  });
+});
+
 describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /deployments and /versions', () => {
   it('enforces cross-page result_info presence, omitted-total continuation, monotonic totals, and unique ID counts on /deployments during cmdReconcile', async () => {
     const requestId = 'fwd-1301-1-333333333333';
@@ -5133,6 +5249,7 @@ describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /dep
     type DepPaginationCase = {
       name: string;
       preDispatchOnly?: boolean;
+      page1ResultInfo?: Record<string, unknown> | null;
       page2ResultInfo?: Record<string, unknown>;
       page2Items?: Array<Record<string, unknown>>;
       page3Items?: Array<Record<string, unknown>>;
@@ -5143,6 +5260,32 @@ describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /dep
     };
 
     const cases: DepPaginationCase[] = [
+      {
+        name: 'no-totals-conflict-on-eleventh-deployment',
+        page1ResultInfo: { page: 1, per_page: 10, count: 10 },
+        page2ResultInfo: { page: 2, per_page: 10, count: 1 },
+        page2Items: [page3MatchDep],
+        expectPage3Requested: false,
+        expectedSummaryToken: 'CONFLICT_MULTIPLE_MATCHES',
+        expectedErrorToken: null,
+      },
+      {
+        name: 'no-result-info-conflict-on-eleventh-deployment',
+        page1ResultInfo: null,
+        page2Items: [page3MatchDep],
+        expectPage3Requested: false,
+        expectedSummaryToken: 'CONFLICT_MULTIPLE_MATCHES',
+        expectedErrorToken: null,
+      },
+      {
+        name: 'no-totals-blocks-pre-dispatch-clear-on-page-two-error',
+        preDispatchOnly: true,
+        page1ResultInfo: { page: 1, per_page: 10, count: 10 },
+        page2ResultInfo: undefined,
+        expectPage3Requested: false,
+        expectedSummaryToken: 'CF_API_ERROR',
+        expectedErrorToken: 'RESULT_INFO_DROPPED',
+      },
       {
         name: 'page2-drops-result-info',
         page2ResultInfo: undefined,
@@ -5306,13 +5449,16 @@ describe('Re-review P1-3: cross-page Cloudflare pagination completeness for /dep
               return makeJsonResponse({
                 success: true,
                 result: { deployments: p1Items },
-                result_info: {
-                  page: 1,
-                  per_page: 10,
-                  count: 10,
-                  total_pages: 3,
-                  total_count: 21,
-                },
+                result_info:
+                  tc.page1ResultInfo === null
+                    ? undefined
+                    : (tc.page1ResultInfo ?? {
+                        page: 1,
+                        per_page: 10,
+                        count: 10,
+                        total_pages: 3,
+                        total_count: 21,
+                      }),
               });
             }
             if (page === '2') {

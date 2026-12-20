@@ -7042,6 +7042,60 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
     });
   });
 
+  it('uses the raw page length only when totals and cursors are absent', () => {
+    const input = {
+      resultInfo: {
+        page: 2,
+        perPage: 3,
+        totalPages: null,
+        totalCount: null,
+        cursor: null,
+      },
+      currentPage: 2,
+      fetchedCount: 5,
+      maxPages: 3,
+      pageItemCount: 3,
+    };
+    expect(decideNextCloudflarePage(input)).toEqual({
+      hasMore: true,
+      nextPage: 3,
+    });
+    expect(decideNextCloudflarePage({ ...input, pageItemCount: 2 })).toEqual({
+      hasMore: false,
+    });
+    expect(decideNextCloudflarePage({ ...input, maxPages: 2 })).toEqual({
+      hasMore: false,
+      incompleteReason: 'MAX_PAGES_EXCEEDED',
+    });
+    expect(decideNextCloudflarePage({ ...input, usedCursor: true })).toEqual({
+      hasMore: false,
+    });
+    expect(
+      decideNextCloudflarePage({ ...input, expectedTotalCount: 5 }),
+    ).toEqual({ hasMore: false });
+    expect(
+      decideNextCloudflarePage({ ...input, expectedTotalPages: 2 }),
+    ).toEqual({ hasMore: false });
+  });
+
+  it.each([undefined, -1, 1.5])(
+    'rejects an unknown or invalid page length of %s without totals',
+    (pageItemCount) => {
+      expect(
+        decideNextCloudflarePage({
+          resultInfo: null,
+          currentPage: 1,
+          fetchedCount: 0,
+          maxPages: 10,
+          pageItemCount,
+        }),
+      ).toEqual({
+        hasMore: false,
+        incompleteReason: 'INVALID_PAGINATION_INPUT',
+      });
+    },
+  );
+
   it('Item 5 (P1-2): parseCloudflareApiPage validates result_info and decideNextCloudflarePage enforces pagination termination and completeness', () => {
     // Valid pages: omitted result_info, nested fieldName, array result, full result_info, zero counts, empty/null cursor
     expect(
@@ -7159,11 +7213,12 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
       ).toThrow();
     }
 
-    // decideNextCloudflarePage: no resultInfo -> stop cleanly
+    // result_info がなく、既定のページサイズに満たない場合
     expect(
       decideNextCloudflarePage({
         resultInfo: null,
         currentPage: 1,
+        pageItemCount: 5,
         fetchedCount: 5,
         maxPages: 10,
       }),
@@ -7316,6 +7371,7 @@ describe('PR #78 re-review fixes (Wave 1-A)', () => {
           cursor: null,
         },
         currentPage: 2,
+        pageItemCount: 15,
         fetchedCount: 35,
         maxPages: 2,
       }),
