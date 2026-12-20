@@ -2970,15 +2970,19 @@ export function createDeployProductionCli(overrides = {}) {
     let liveState = deriveLiveDeploymentState(records);
     let publicSha = await probePublicBuildSha(siteUrl);
     let inFlight = false;
+    let changedDuringCheck = false;
     if (
       publicSha &&
       liveState.lastDeployed &&
       publicSha !== liveState.lastDeployed.sha
     ) {
+      const observedDeployment = liveState.lastDeployed.databaseId;
+      publicSha = await probePublicBuildSha(siteUrl);
       const jobs = fetchActiveDeployJobs(repo);
       records = fetchReleaseDeployments(repo);
       liveState = deriveLiveDeploymentState(records);
-      publicSha = await probePublicBuildSha(siteUrl);
+      changedDuringCheck =
+        observedDeployment !== liveState.lastDeployed?.databaseId;
       inFlight =
         liveState.unresolved.some(
           (dep) =>
@@ -3017,7 +3021,11 @@ export function createDeployProductionCli(overrides = {}) {
         liveState.lastDeployed?.sha &&
         publicSha !== liveState.lastDeployed.sha,
     );
-    if (liveShaDrift && inFlight) {
+    if (liveShaDrift && changedDuringCheck) {
+      lines.push(
+        '照合中に稼働版の配信記録が変わりました。次回の定期照合で稼働 SHA を再照合します。',
+      );
+    } else if (liveShaDrift && inFlight) {
       lines.push(
         '配信ジョブが実行中、または未確定の Deployment があります。完了または復旧後に稼働 SHA を再照合します。',
       );
@@ -3042,7 +3050,7 @@ export function createDeployProductionCli(overrides = {}) {
     }
     appendSummary(lines);
     log(lines.join('\n'));
-    if (liveShaDrift && !inFlight) {
+    if (liveShaDrift && !inFlight && !changedDuringCheck) {
       throw new Error(
         'LIVE_SHA_DRIFT: 公開 URL と GitHub 配信記録が一致しません',
       );

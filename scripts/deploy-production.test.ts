@@ -7838,6 +7838,71 @@ describe('Manual early deployment freshness', () => {
 });
 
 describe('Periodic reconciliation alerts', () => {
+  it.each(['in-progress', 'completed', 'completed-after-observation'])(
+    'recognizes a deployment that begins between public SHA observations (%s)',
+    async (phase) => {
+      const summary: string[] = [];
+      let probes = 0;
+      const writes: unknown[] = [];
+      const cli = createDeployProductionCli({
+        env: { GH_REPO: REPO, SITE_URL: 'https://example.test' },
+        ghJson: (args) => {
+          const url = args[1];
+          if (url === 'graphql') {
+            return makeDeploymentsGraphqlResponse([
+              makeGraphqlDeploymentNode({
+                databaseId: probes >= 2 && phase !== 'in-progress' ? 101 : 100,
+                sha:
+                  probes >= 2 && phase !== 'in-progress' ? SHA_NEW : SHA_LIVE,
+              }),
+            ]);
+          }
+          if (url.includes('/actions/runs?')) {
+            return {
+              workflow_runs:
+                probes >= 2 && phase === 'in-progress'
+                  ? [
+                      {
+                        id: 801,
+                        path: '.github/workflows/deploy-production.yml',
+                      },
+                    ]
+                  : [],
+            };
+          }
+          if (url.includes('/actions/runs/801/jobs?'))
+            return {
+              jobs: [{ id: 802, name: 'deploy', status: 'in_progress' }],
+            };
+          throw new Error(`Unexpected request: ${url}`);
+        },
+        ghSend: (...args) => {
+          writes.push(args);
+          return {};
+        },
+        fetchImpl: async () => {
+          probes += 1;
+          return makeJsonResponse({
+            sha:
+              probes === 1
+                ? SHA_OTHER
+                : phase === 'completed-after-observation'
+                  ? SHA_LIVE
+                  : SHA_NEW,
+          });
+        },
+        appendSummary: (lines) => summary.push(...lines),
+        log: () => {},
+      });
+      await cli.cmdReadonlyReconcile();
+      const text = summary.join('\n');
+      expect(text).not.toMatch(/rollback|保留管理 Issue を再オープン/);
+      if (phase !== 'completed') expect(text).toContain('再照合');
+      else expect(text).toContain(`GitHub 記録の最新稼働 SHA: \`${SHA_NEW}\``);
+      expect(writes).toEqual([]);
+    },
+  );
+
   it.each(['automatic', 'manual', 'unresolved', 'completed'])(
     'rechecks a mismatch during a deployment without suggesting rollback (%s)',
     async (phase) => {

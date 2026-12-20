@@ -2577,7 +2577,14 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
     expect(summary.join(' ')).not.toContain('sensitive-error-detail');
   });
 
-  it.each(['before-runs', 'after-runs', 'initial-prs', 'final-prs'] as const)(
+  it.each([
+    'before-runs',
+    'after-runs',
+    'initial-prs',
+    'final-prs',
+    'final-null-node',
+    'final-no-reservation-field',
+  ] as const)(
     'continues possible emergency-stop checks after %s fails without exposing the error',
     (failure) => {
       const outputs: Record<string, string> = {};
@@ -2634,7 +2641,13 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
                   repository: {
                     pullRequests: {
                       pageInfo: { hasNextPage: false, endCursor: null },
-                      nodes: disabled ? [] : [node],
+                      nodes: !disabled
+                        ? [node]
+                        : failure === 'final-null-node'
+                          ? [null]
+                          : failure === 'final-no-reservation-field'
+                            ? [{ id: node.id, number: 10, author: node.author }]
+                            : [],
                     },
                   },
                 },
@@ -2672,6 +2685,121 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
       expect(workflowScans).toBe(2);
       expect([...summary, ...warnings].join(' ')).not.toContain(secret);
       expect([...summary, ...warnings].join(' ')).toContain('取得失敗');
+    },
+  );
+
+  it.each(['partial-retry', 'complete-retry', 'dry-run'] as const)(
+    'uses only confirmed reservations from paginated emergency-stop lookup (%s)',
+    (scenario) => {
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const disabled: string[] = [];
+      const reservation = {
+        enabledAt: '2026-12-19T01:00:00Z',
+        mergeMethod: 'SQUASH',
+      };
+      const node = (number: number, reserved = true, human = false) => ({
+        id: `PR_${number}`,
+        number,
+        author: human
+          ? { __typename: 'User', login: 'owner' }
+          : { __typename: 'Bot', login: 'dependabot' },
+        autoMergeRequest: reserved ? reservation : null,
+      });
+      let scans = 0;
+      const dryRun = scenario === 'dry-run';
+      expect(() =>
+        runDependabotAutoMerge({
+          argv: dryRun
+            ? ['--emergency-stop', '--dry-run']
+            : ['--emergency-stop'],
+          env: { GH_REPO: REPO, DEPENDABOT_AUTO_MERGE_PAUSED: 'true' },
+          ghJson: (args) => {
+            const joined = args.join(' ');
+            if (
+              args[1]?.endsWith('/actions/workflows/dependabot-auto-merge.yml')
+            )
+              return { state: 'disabled_manually' };
+            if (args[1]?.includes('/actions/variables/'))
+              return { value: 'true' };
+            if (args[1]?.includes('runs?status='))
+              return { workflow_runs: [], total_count: 0 };
+            if (joined.includes('ListOpenPullRequestsAutoMerge')) {
+              if (args.includes('cursor=NEXT'))
+                throw makeHttpError(503, 'Service Unavailable');
+              scans += 1;
+              const nodes =
+                scans === 1
+                  ? [node(10), node(11), node(15), node(14, true, true)]
+                  : scans === 2
+                    ? [node(11), node(10, false), node(12)]
+                    : [node(11, false), node(12, false), node(13)];
+              const hasNextPage = !(
+                scans === 2 && scenario === 'complete-retry'
+              );
+              // 完結しないページ列でも、そのページで読めた予約は解除対象になる。
+              return {
+                data: {
+                  repository: {
+                    pullRequests: {
+                      nodes,
+                      pageInfo: {
+                        hasNextPage,
+                        endCursor: hasNextPage ? 'NEXT' : null,
+                      },
+                    },
+                  },
+                },
+              };
+            }
+            if (joined.includes('disablePullRequestAutoMerge')) {
+              const id = args.find((arg) => arg.startsWith('pullRequestId='));
+              if (!id) throw new Error('missing pullRequestId');
+              disabled.push(id);
+              return { data: { disablePullRequestAutoMerge: {} } };
+            }
+            if (joined.includes('ReadDependabotAutoMergeState')) {
+              const number = args
+                .find((arg) => arg.startsWith('prNumber='))
+                ?.split('=')[1];
+              expect(disabled).toContain(`pullRequestId=PR_${number}`);
+              return {
+                data: {
+                  repository: {
+                    pullRequest: { id: `PR_${number}`, autoMergeRequest: null },
+                  },
+                },
+              };
+            }
+            throw new Error(`Unexpected ghJson: ${joined}`);
+          },
+          writeOutputs: (out) => Object.assign(outputs, out),
+          appendStepSummary: (lines) => summary.push(...lines),
+          log: () => {},
+          warn: () => {},
+        }),
+      ).toThrow(/stopStatus=STOP_INDETERMINATE/);
+      const expectedNumbers =
+        scenario === 'complete-retry' ? [11, 12] : [11, 15, 12];
+      expect(disabled).toEqual(
+        dryRun
+          ? []
+          : expectedNumbers.map((number) => `pullRequestId=PR_${number}`),
+      );
+      expect(outputs.stop_status).toBe('STOP_INDETERMINATE');
+      expect(outputs.disabled_pr_numbers).toBe(
+        dryRun ? '' : expectedNumbers.join(','),
+      );
+      expect(outputs.would_disable_pr_numbers).toBe(
+        dryRun ? expectedNumbers.join(',') : '',
+      );
+      expect(outputs.remaining_auto_merge_count).toBe('unknown');
+      expect(scans).toBe(dryRun ? 2 : 3);
+      if (!dryRun) {
+        expect(summary.join('\n')).toContain(
+          'read-back 後の残存 auto-merge 予約件数: 不明 (#13)',
+        );
+      }
     },
   );
 

@@ -799,11 +799,13 @@ export function runDependabotAutoMerge(deps = {}) {
   /**
    * GraphQL ページネーションでオープンな全 Dependabot PR と autoMergeRequest を取得する。
    * @param {string} targetRepo
+   * @param {Map<number, { id: string, number: number, author: unknown, autoMergeRequest: unknown }>} observedPrs
    */
-  function listOpenDependabotPrs(targetRepo) {
+  function listOpenDependabotPrs(targetRepo, observedPrs) {
     const [owner, name] = targetRepo.split('/');
     /** @type {Array<{ id: string, number: number, author: unknown, autoMergeRequest: unknown }>} */
     const prs = [];
+    let incomplete = false;
     let cursor = null;
     /** @type {Set<string>} */
     const seenCursors = new Set();
@@ -829,13 +831,34 @@ export function runDependabotAutoMerge(deps = {}) {
         throw new Error('オープン PR 一覧の GraphQL 応答形式が不正です');
       }
       for (const node of conn.nodes) {
-        if (isDependabotGraphqlAuthor(node?.author)) {
-          prs.push({
-            id: typeof node.id === 'string' ? node.id : '',
-            number: Number(node.number),
+        if (
+          !node ||
+          node.autoMergeRequest === undefined ||
+          (node.autoMergeRequest !== null &&
+            (!node.author?.login || !node.author?.__typename))
+        ) {
+          incomplete = true;
+          continue;
+        }
+        if (isDependabotGraphqlAuthor(node.author)) {
+          if (
+            typeof node.id !== 'string' ||
+            !node.id.trim() ||
+            !Number.isSafeInteger(node.number) ||
+            node.number <= 0
+          ) {
+            incomplete = true;
+            continue;
+          }
+          const pr = {
+            id: node.id,
+            number: node.number,
             author: node.author,
-            autoMergeRequest: node.autoMergeRequest ?? null,
-          });
+            autoMergeRequest: node.autoMergeRequest,
+          };
+          prs.push(pr);
+          // 途中のページが取得できなくても、確認できた予約を解除対象に残す。
+          observedPrs.set(pr.number, pr);
         }
       }
       const nextCursor = resolveNextGraphqlCursor(
@@ -846,6 +869,8 @@ export function runDependabotAutoMerge(deps = {}) {
       if (nextCursor === null) break;
       cursor = nextCursor;
     }
+    if (incomplete)
+      throw new Error('オープン PR の識別情報または予約状態を取得できません');
     return prs;
   }
 
@@ -945,11 +970,12 @@ export function runDependabotAutoMerge(deps = {}) {
     const activeRunsBeforeSweep = beforeRuns ?? [];
 
     // Step 3: オープン Dependabot PR の自動マージ予約スイープ（ワークフロー active でもベストエフォートで解除）
-    const readPrs = () => listOpenDependabotPrs(repo);
+    const observedPrs = new Map();
+    const readPrs = () => listOpenDependabotPrs(repo, observedPrs);
     const initialPrs =
       readList('スイープ対象 PR 一覧', readPrs) ??
       readList('スイープ対象 PR 一覧の再取得', readPrs);
-    const openPrs = initialPrs ?? [];
+    const openPrs = initialPrs ?? [...observedPrs.values()];
     /** @type {number[]} */
     const disabledPrNumbers = [];
     /** @type {number[]} */
@@ -1059,8 +1085,13 @@ export function runDependabotAutoMerge(deps = {}) {
       fetchOtherActiveWorkflowRuns(repo, selfRunId),
     );
     const activeRunsAfterSweep = afterRuns ?? [];
-    const verifiedPrs = readList('スイープ後の PR 一覧', readPrs);
-    const remainingAutoMergePrs = (verifiedPrs ?? [])
+    const observedRemainingPrs = new Map();
+    const verifiedPrs = readList('スイープ後の PR 一覧', () =>
+      listOpenDependabotPrs(repo, observedRemainingPrs),
+    );
+    const remainingAutoMergePrs = (
+      verifiedPrs ?? [...observedRemainingPrs.values()]
+    )
       .filter((pr) => pr.autoMergeRequest !== null)
       .map((pr) => pr.number);
     const finalWorkflowState = fetchLiveWorkflowState({ repo, ghJson });

@@ -198,6 +198,63 @@ describe('visible release records', () => {
     },
   );
 
+  it('requires the visible value and the source to belong to the same table cell', () => {
+    const hidden = (text: string) =>
+      text.replace('| 合格 |', '| <!-- 合格 | 不合格 -->合格 |');
+    expect(check(hidden(memo()))).toMatchObject({ ok: false });
+    expect(verifyEvidenceCommentBody(hidden(proof))).toEqual(invalidProof);
+    expect(
+      check(
+        memo().replace(
+          '| 公開可能 |',
+          '| <!-- 公開保留 | 公開可能 --> 公開可能 |',
+        ),
+      ),
+    ).toMatchObject({ ok: false });
+    expect(
+      check(
+        memo().replace('| 合格 |', '| 合格 <!-- 選択肢は合格 / 不合格 --> |'),
+      ),
+    ).toEqual(ok);
+    expect(
+      check(memo().replace('| 公開可能 |', '| <!--\\|--> 公開可能 |')),
+    ).toEqual(ok);
+  });
+
+  it.each([' ', '<br>', '<br />'])(
+    'checks local summaries on either side of a link separated by %s',
+    (separator) => {
+      const link = '[CI](https://github.com/owner/site/actions/runs/123)';
+      for (const text of ['pnpm test [PASS]', '[PASS] pnpm test']) {
+        for (const evidence of [
+          [text, link],
+          [link, text],
+        ]) {
+          const body = memo(evidence.join(separator));
+          expect(check(body), body).toEqual(ok);
+          expect(check(`${body}\n\n[pass]: https://example.com`)).toEqual({
+            ok: false,
+            reason: 'EVIDENCE_REFERENCE_INVALID',
+          });
+        }
+      }
+    },
+  );
+
+  it('keeps quoted code scoped to its block even with empty lines and varying quote spacing', () => {
+    const quoted = '\n\n> ~~~\n>\n>| 公開前判定 | 公開保留 |\n> ~~~';
+    expect(check(memo() + quoted)).toEqual(ok);
+    expect(verifyEvidenceCommentBody(proof + quoted)).toEqual(ok);
+    expect(
+      check(`${memo() + quoted}\n| 公開前判定 | 公開保留 |`),
+    ).toMatchObject({ ok: false });
+    expect(
+      verifyEvidenceCommentBody(
+        `${proof}\n\n> ~~~\n>\n| 公開前判定 | 公開保留 |`,
+      ),
+    ).toEqual(invalidProof);
+  });
+
   it('distinguishes a local result from an unrelated reference label', () => {
     for (const prefix of ['', '- ', '> ']) {
       const other = `\n\n## 参考\n\n${prefix}[CI]: https://github.com/owner/site/actions/runs/123\n\n[CI]`;
