@@ -2,18 +2,15 @@
 // 外部 I/O（gh / git / fs / process / fetch）を持たず、入口スクリプトから受け取ったデータだけで決定論的に判定する。
 
 import {
-  classifyUnverifiedItems,
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
   evaluateHoldIssue,
   evaluateMemoForRelease,
   extractRealCfDeploymentMeta,
-  hasEvidenceFailureSignal,
   isNoneOrEmptyValue,
   isPlaceholderText,
   isSha40,
   isTrustedOwner,
-  matchesEvidenceComment,
   matchesEvidenceRun,
   parseCanonicalPrMemo,
   parseDeploymentPayload,
@@ -22,16 +19,15 @@ import {
   stripVisibleMarkdownIgnoredRegions,
   TEMPLATE_PLACEHOLDER_PATTERN,
   validateCanonicalMemoContent,
+  verifyEvidenceComment,
   verifyEvidenceCommentBody,
 } from './release-shared.mjs';
 
 export {
-  classifyUnverifiedItems,
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
   evaluateHoldIssue,
   extractRealCfDeploymentMeta,
-  hasEvidenceFailureSignal,
   isNoneOrEmptyValue,
   isPlaceholderText,
   isSha40,
@@ -569,26 +565,14 @@ export function verifyReferencedEvidence(refs, ctx) {
           detail: `参照証跡コメント #issuecomment-${ref.commentId} がマージ後に作成されています`,
         };
       }
-      const commentBodyCheck = verifyEvidenceCommentBody(comment.body);
-      if (!commentBodyCheck.ok) {
-        if (commentBodyCheck.reason === 'EVIDENCE_COMMENT_EMPTY') {
-          return {
-            ok: false,
-            reason: 'EVIDENCE_COMMENT_EMPTY',
-            detail: `参照証跡コメント #issuecomment-${ref.commentId} に可視本文がありません`,
-          };
-        }
+      const check = verifyEvidenceComment(comment, ctx);
+      if (!check.ok) {
         return {
-          ok: false,
-          reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
-          detail: `参照証跡コメント #issuecomment-${ref.commentId} に不合格・失効または公開前必須の未検証が含まれます`,
-        };
-      }
-      if (!matchesEvidenceComment(comment, ctx)) {
-        return {
-          ok: false,
-          reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
-          detail: '参照コメントの PR・head SHA・公開前必須結果が一致しません',
+          ...check,
+          detail:
+            check.reason === 'EVIDENCE_COMMENT_EMPTY'
+              ? `参照証跡コメント #issuecomment-${ref.commentId} に可視本文がありません`
+              : `参照証跡コメント #issuecomment-${ref.commentId} の PR・head SHA・公開前必須結果・公開前判定を確認してください`,
         };
       }
       continue;
