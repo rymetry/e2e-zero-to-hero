@@ -197,6 +197,77 @@ export function formatSuccessStatusDescription({
 }
 
 /**
+ * 初回登録だけは成功履歴がないため、稼働版の導出で除外される失敗・不明レコードも全件検査する。
+ * @param {readonly {
+ *   databaseId: number, environment: string, sha: string,
+ *   payload: Record<string, any> | null,
+ *   latestState: string | null, latestDescription: string | null,
+ * }[]} records
+ */
+export function selectPendingBaseline(records) {
+  const ids = new Set();
+  let pending = null;
+  for (const record of records) {
+    const { databaseId, sha, payload, latestState, latestDescription } = record;
+    const deployed = parseStrictIsoMs(payload?.cfDeployedAt);
+    const claimed = parseStrictIsoMs(payload?.claimedAt);
+    const validVerification =
+      payload?.baselineShaVerification === 'public-build-info'
+        ? payload.legacyBaselineBuildId === undefined &&
+          payload.legacyBuildInfoEvidence === undefined &&
+          payload.reason === undefined
+        : payload?.baselineShaVerification === 'legacy-build-record' &&
+          typeof payload.legacyBaselineBuildId === 'string' &&
+          /^[A-Za-z0-9_-]+$/.test(payload.legacyBaselineBuildId) &&
+          ['http-404', 'root-html'].includes(payload.legacyBuildInfoEvidence) &&
+          typeof payload.reason === 'string' &&
+          payload.reason.trim().length > 0;
+    if (
+      record.environment !== DEPLOY_RECORD_ENVIRONMENT ||
+      !Number.isSafeInteger(databaseId) ||
+      databaseId <= 0 ||
+      ids.has(databaseId) ||
+      !isSha40(sha) ||
+      payload?.schema !== DEPLOY_RECORD_SCHEMA ||
+      payload.deployMode !== 'baseline' ||
+      payload.targetSha !== sha ||
+      payload.deployRequestId !== `baseline-${sha.slice(0, 12)}` ||
+      payload.baseDeployedSha !== null ||
+      payload.preReleaseDecision !== '未確認' ||
+      payload.notifyPostDeploy !== false ||
+      !Number.isSafeInteger(payload.sourceRunId) ||
+      payload.sourceRunId <= 0 ||
+      deployed === null ||
+      claimed === null ||
+      deployed > claimed ||
+      ![payload.cfDeploymentId, payload.cfVersionId].every(
+        (id) => typeof id === 'string' && /^\S+$/.test(id),
+      ) ||
+      !validVerification
+    ) {
+      throw new Error(
+        'BASELINE_ALREADY_REGISTERED: 基準登録以外または不正な履歴があります',
+      );
+    }
+    ids.add(databaseId);
+    if (
+      latestState === 'FAILURE' &&
+      /^v1 reconciled=baseline-not-registered run=[1-9]\d*$/.test(
+        latestDescription ?? '',
+      )
+    )
+      continue;
+    if (latestState !== null || pending !== null) {
+      throw new Error(
+        'BASELINE_ALREADY_REGISTERED: 成功済み、複数の未確定、または不明な状態の履歴があります',
+      );
+    }
+    pending = record;
+  }
+  return pending;
+}
+
+/**
  * 明示的な配信記録（production-release）から現在の稼働 SHA・最新切り戻し・未確定配信を算出する。
  * 稼働版の順序は Cloudflare 実配信時刻（cfDeployedAt）のみを使い、GitHub 登録時刻で代用しない。
  * @param {readonly {

@@ -24,6 +24,7 @@ import {
   formatSuccessStatusDescription,
   PHASE_CF_DISPATCH_STARTED,
   PHASE_PRE_FENCE,
+  selectPendingBaseline,
 } from './lib/deploy-gate.mjs';
 
 const REPO = 'rymetry/e2e-zero-to-hero';
@@ -5523,9 +5524,20 @@ describe('Initial production baseline', () => {
   it.each([
     { schema: 'unknown' },
     { sourceRunId: null },
+    { sourceRunId: 0 },
+    { claimedAt: 'bad' },
+    { claimedAt: '2024-02-29T11:59:59Z' },
+    { baseDeployedSha: SHA_PREV },
+    { preReleaseDecision: '公開可能' },
+    { legacyBaselineBuildId: 'orphan' },
+    { legacyBuildInfoEvidence: 'http-404' },
+    { reason: '旧版の記録が混入' },
     { targetSha: SHA_NEW },
     { cfDeployedAt: 'bad' },
     { cfVersionId: '' },
+    { cfVersionId: 21 },
+    { cfVersionId: ' v' },
+    { cfDeploymentId: 'd ' },
     { notifyPostDeploy: true },
     { deployMode: 'forward' },
     { deployRequestId: 'other' },
@@ -5550,6 +5562,80 @@ describe('Initial production baseline', () => {
       expect(retry.sent).toEqual([]);
     },
   );
+
+  it('accepts only confirmed failures plus at most one statusless baseline across the history', async () => {
+    const { record } = await interruptedBaseline();
+    const [pending] = seed({ records: [record] }).cli.fetchReleaseDeployments(
+      REPO,
+    );
+    const failed = {
+      ...pending,
+      databaseId: 88,
+      latestState: 'FAILURE',
+      latestDescription: 'v1 reconciled=baseline-not-registered run=701',
+      payload: { ...pending.payload, claimedAt: deployedAt },
+    };
+    expect(selectPendingBaseline([failed, pending])).toEqual(pending);
+    const invalid = [
+      { ...pending, databaseId: 88 },
+      { ...pending, databaseId: 87 },
+      { ...failed, databaseId: 0 },
+      { ...failed, databaseId: 1.2 },
+      { ...failed, environment: 'other' },
+      { ...failed, payload: null },
+      { ...failed, latestState: 'SUCCESS' },
+      { ...failed, latestDescription: null },
+      { ...failed, latestDescription: `x${failed.latestDescription}` },
+      { ...failed, latestDescription: `${failed.latestDescription}x` },
+      {
+        ...failed,
+        sha: SHA_LIVE.slice(0, 39),
+        payload: { ...failed.payload, targetSha: SHA_LIVE.slice(0, 39) },
+      },
+    ];
+    expect(invalid.length).toBeGreaterThan(0);
+    for (const item of invalid) {
+      expect(() => selectPendingBaseline([pending, item])).toThrow(
+        /BASELINE_ALREADY_REGISTERED/,
+      );
+    }
+    expect(() => selectPendingBaseline([failed, failed])).toThrow(
+      /BASELINE_ALREADY_REGISTERED/,
+    );
+  });
+
+  it('requires legacy evidence for failed attempts before retrying a new baseline', async () => {
+    const html = '<html>旧版</html>';
+    const { record } = await interruptedBaseline({
+      input: legacyInput,
+      fetchImpl: async () =>
+        new Response(html, { headers: { 'content-type': 'text/html' } }),
+    });
+    const [pending] = seed({ records: [record] }).cli.fetchReleaseDeployments(
+      REPO,
+    );
+    const failed = {
+      ...pending,
+      latestState: 'FAILURE',
+      latestDescription: 'v1 reconciled=baseline-not-registered run=701',
+    };
+    expect(selectPendingBaseline([failed])).toBeNull();
+    for (const invalid of [
+      { baselineShaVerification: 'unknown' },
+      { legacyBaselineBuildId: 123 },
+      { legacyBaselineBuildId: '.id' },
+      { legacyBaselineBuildId: 'id.' },
+      { legacyBuildInfoEvidence: 'network' },
+      { reason: null },
+      { reason: ' ' },
+    ]) {
+      expect(() =>
+        selectPendingBaseline([
+          { ...failed, payload: { ...failed.payload, ...invalid } },
+        ]),
+      ).toThrow(/BASELINE_ALREADY_REGISTERED/);
+    }
+  });
 
   it('refuses to resolve multiple interrupted baselines or a mixed release history', async () => {
     const { record } = await interruptedBaseline();

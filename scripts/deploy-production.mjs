@@ -42,6 +42,7 @@ import {
   parseStructuredKeyValues,
   REQUIRED_CHECK_NAME,
   selectHighestEligibleCommit,
+  selectPendingBaseline,
   validateRollbackTarget,
   validateStaticAssetsWranglerConfig,
   verifyArtifactManifestBinding,
@@ -630,6 +631,12 @@ export function createDeployProductionCli(overrides = {}) {
         throw new Error('GitHub Deployments の GraphQL 取得に失敗しました');
       }
       for (const node of conn.nodes) {
+        if (
+          node.latestStatus !== null &&
+          typeof node.latestStatus?.state !== 'string'
+        ) {
+          throw new Error('GitHub Deployment の最新ステータスが不明です');
+        }
         const payload = parseDeploymentPayload(node.payload);
         all.push({
           databaseId: node.databaseId,
@@ -1430,8 +1437,8 @@ export function createDeployProductionCli(overrides = {}) {
     };
     try {
       const response = await fetchImpl(`${baseUrl}/build-info.json`, options);
-      if (response.status === 404) return { sha: null, legacy: true };
-      if (!response.ok) return { sha: null, legacy: false };
+      if (response.status === 404) return { sha: null, legacy: 'http-404' };
+      if (response.status !== 200) return { sha: null, legacy: null };
       if (
         response.headers
           .get('content-type')
@@ -1441,19 +1448,19 @@ export function createDeployProductionCli(overrides = {}) {
         const html = await response.text();
         const root = await fetchImpl(`${baseUrl}/`, options);
         const sameLegacyHtml =
-          root.ok &&
+          root.status === 200 &&
           root.headers
             .get('content-type')
             ?.toLowerCase()
             .startsWith('text/html') &&
           /<html[\s>]/i.test(html) &&
           html === (await root.text());
-        return { sha: null, legacy: sameLegacyHtml === true };
+        return { sha: null, legacy: sameLegacyHtml ? 'root-html' : null };
       }
       const json = await response.json();
-      return { sha: isSha40(json?.sha) ? json.sha : null, legacy: false };
+      return { sha: isSha40(json?.sha) ? json.sha : null, legacy: null };
     } catch {
-      return { sha: null, legacy: false };
+      return { sha: null, legacy: null };
     }
   }
 
@@ -2210,40 +2217,42 @@ export function createDeployProductionCli(overrides = {}) {
     appendSummary(summaryLines);
   }
 
-  async function cmdSeedBaseline() {
-    const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
-    const targetSha = (env.TARGET_SHA ?? '').trim();
-    const cfDeployedAt = (env.CF_DEPLOYED_AT ?? '').trim();
-    const cfVersionId = (env.CF_VERSION_ID ?? '').trim();
-    const cfDeploymentId = (env.CF_DEPLOYMENT_ID ?? '').trim();
+  /**
+   * GraphQL と REST の反映時差で既存の成功を上書きしない。
+   * 正常な基準登録のステータスは未記録または 1 件だけなので、2 件以上なら先頭ページで拒否できる。
+   * @param {string} repo
+   * @param {ReturnType<typeof fetchReleaseDeployments>} records
+   */
+  function checkBaselineHistory(repo, records) {
+    const pending = selectPendingBaseline(records);
+    for (const record of records) {
+      const statuses = ghJson([
+        'api',
+        `repos/${repo}/deployments/${record.databaseId}/statuses?per_page=2&page=1`,
+      ]);
+      if (
+        !Array.isArray(statuses) ||
+        (record === pending
+          ? statuses.length !== 0
+          : statuses.length !== 1 ||
+            statuses[0]?.state !== 'failure' ||
+            statuses[0].description !== record.latestDescription)
+      ) {
+        throw new Error(
+          'BASELINE_ALREADY_REGISTERED: 基準登録のステータス履歴を確認できません',
+        );
+      }
+    }
+    return pending;
+  }
+
+  async function readLiveBaseline() {
     const accountId = (env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
     const apiToken = (env.CLOUDFLARE_API_TOKEN ?? '').trim();
     const siteUrl = (env.SITE_URL ?? '').trim();
-    const requestedMs = parseStrictIsoMs(cfDeployedAt);
-
-    if (!isSha40(targetSha) || requestedMs === null) {
-      throw new Error(
-        'seed-baseline には 40 桁 target_sha と ISO 形式 cf_deployed_at が必須です',
-      );
-    }
-    const records = fetchReleaseDeployments(repo);
-    const existing = records[0];
-    if (
-      records.length > 1 ||
-      (existing &&
-        (existing.latestState !== null ||
-          existing.environment !== DEPLOY_RECORD_ENVIRONMENT ||
-          existing.sha !== targetSha ||
-          !Number.isSafeInteger(existing.databaseId) ||
-          existing.databaseId <= 0))
-    ) {
-      throw new Error(
-        'BASELINE_ALREADY_REGISTERED: production-release に既存の配信記録があります',
-      );
-    }
     if (!accountId || !apiToken || !siteUrl) {
       throw new Error(
-        'seed-baseline には CLOUDFLARE_ACCOUNT_ID・CLOUDFLARE_API_TOKEN・SITE_URL が必要です',
+        '基準登録の照合には CLOUDFLARE_ACCOUNT_ID・CLOUDFLARE_API_TOKEN・SITE_URL が必要です',
       );
     }
     const { cfDeployments, cfVersions } = await fetchCloudflareState({
@@ -2252,24 +2261,58 @@ export function createDeployProductionCli(overrides = {}) {
       workerName: EXPECTED_WORKER_NAME,
       targetDeployRequestIds: [],
     });
-    const candidates = cfDeployments.filter((dep) => dep.id === cfDeploymentId);
-    const current = candidates[0];
+    const times = cfDeployments.map((dep) => parseStrictIsoMs(dep.createdOn));
+    const latest = Math.max(...times.map((time) => time ?? NaN));
+    const current = cfDeployments[times.indexOf(latest)];
+    const version = current?.versions?.[0];
     const nowMs = parseStrictIsoMs(now());
     if (
-      candidates.length !== 1 ||
-      parseStrictIsoMs(current.createdOn) !== requestedMs ||
+      !current ||
       nowMs === null ||
-      requestedMs > nowMs ||
-      cfDeployments.some((dep) => {
-        if (dep === current) return false;
-        const deployedMs = parseStrictIsoMs(dep.createdOn);
-        return deployedMs === null || deployedMs >= requestedMs;
-      }) ||
+      latest > nowMs ||
+      times.lastIndexOf(latest) !== times.indexOf(latest) ||
+      cfDeployments.filter((dep) => dep.id === current.id).length !== 1 ||
       !Array.isArray(current.versions) ||
       current.versions.length !== 1 ||
-      current.versions[0].versionId !== cfVersionId ||
-      current.versions[0].percentage !== 100 ||
-      !cfVersions.some((version) => version.id === cfVersionId)
+      version?.percentage !== 100 ||
+      ![current.id, version.versionId].every(
+        (id) => typeof id === 'string' && /^\S+$/.test(id),
+      ) ||
+      !cfVersions.some((v) => v.id === version.versionId)
+    ) {
+      throw new Error(
+        'BASELINE_CF_DEPLOYMENT_MISMATCH: Cloudflare の最新 100% 配信を一意に確認できません',
+      );
+    }
+    const publicBuild = await readBaselinePublicSha(siteUrl);
+    return { current, version, publicBuild };
+  }
+
+  async function cmdSeedBaseline() {
+    const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
+    const targetSha = (env.TARGET_SHA ?? '').trim();
+    const cfDeployedAt = (env.CF_DEPLOYED_AT ?? '').trim();
+    const cfVersionId = (env.CF_VERSION_ID ?? '').trim();
+    const cfDeploymentId = (env.CF_DEPLOYMENT_ID ?? '').trim();
+    const requestedMs = parseStrictIsoMs(cfDeployedAt);
+    const sourceRunId = Number(env.GITHUB_RUN_ID ?? '');
+
+    if (
+      !isSha40(targetSha) ||
+      requestedMs === null ||
+      !Number.isSafeInteger(sourceRunId) ||
+      sourceRunId <= 0
+    ) {
+      throw new Error(
+        'seed-baseline には 40 桁 target_sha と ISO 形式 cf_deployed_at、実行元 run ID が必須です',
+      );
+    }
+    const existing = checkBaselineHistory(repo, fetchReleaseDeployments(repo));
+    const { current, version, publicBuild } = await readLiveBaseline();
+    if (
+      current.id !== cfDeploymentId ||
+      version.versionId !== cfVersionId ||
+      parseStrictIsoMs(current.createdOn) !== requestedMs
     ) {
       throw new Error(
         'BASELINE_CF_DEPLOYMENT_MISMATCH: 入力された Deployment ID・Version ID・実配信時刻は Cloudflare の最新 100% 配信と一致しません',
@@ -2280,16 +2323,12 @@ export function createDeployProductionCli(overrides = {}) {
       cfVersionId,
       cfDeploymentId,
     });
-    const publicBuild = await readBaselinePublicSha(siteUrl);
     const legacyBaselineBuildId = (env.LEGACY_BASELINE_BUILD_ID ?? '').trim();
     const legacyReason = (env.DEPLOY_REASON ?? '').trim();
-    const sourceRunId = Number(env.GITHUB_RUN_ID ?? '');
     const legacyVerified =
-      publicBuild.legacy &&
+      publicBuild.legacy !== null &&
       /^[A-Za-z0-9_-]+$/.test(legacyBaselineBuildId) &&
-      legacyReason.length > 0 &&
-      Number.isSafeInteger(sourceRunId) &&
-      sourceRunId > 0;
+      legacyReason.length > 0;
     if (publicBuild.sha !== targetSha && !legacyVerified) {
       throw new Error(
         'BASELINE_PUBLIC_SHA_MISMATCH: 公開 URL の稼働 SHA が取得できないか、入力された SHA が一致しません。旧版に限り確認済みの Workers Builds ID と理由を指定してください',
@@ -2311,7 +2350,11 @@ export function createDeployProductionCli(overrides = {}) {
       cfDeploymentId,
       baselineShaVerification,
       ...(legacyVerified
-        ? { legacyBaselineBuildId, reason: legacyReason }
+        ? {
+            legacyBaselineBuildId,
+            legacyBuildInfoEvidence: publicBuild.legacy,
+            reason: legacyReason,
+          }
         : {}),
     };
     let deploymentId;
@@ -2321,11 +2364,7 @@ export function createDeployProductionCli(overrides = {}) {
         !payload ||
         Object.entries(baselineIdentity).some(
           ([key, value]) => payload[key] !== value,
-        ) ||
-        parseStrictIsoMs(payload.claimedAt) === null ||
-        (legacyVerified &&
-          (!Number.isSafeInteger(payload.sourceRunId) ||
-            payload.sourceRunId <= 0))
+        )
       ) {
         throw new Error(
           'BASELINE_ALREADY_REGISTERED: 中断した基準登録の内容が一致しません',
@@ -2342,12 +2381,17 @@ export function createDeployProductionCli(overrides = {}) {
         payload: {
           ...baselineIdentity,
           claimedAt: now(),
-          ...(legacyVerified ? { sourceRunId } : {}),
+          sourceRunId,
         },
       });
       if (created?.sha !== targetSha) {
         throw new Error(
           `GitHub Deployment 登録 SHA 不一致: expected=${targetSha}, actual=${created?.sha}`,
+        );
+      }
+      if (!Number.isSafeInteger(created.id) || created.id <= 0) {
+        throw new Error(
+          'BASELINE_INVALID_DEPLOYMENT_ID: GitHub Deployment ID が不正です',
         );
       }
       deploymentId = created.id;
@@ -2383,6 +2427,56 @@ export function createDeployProductionCli(overrides = {}) {
     );
 
     const rawDeps = fetchReleaseDeployments(repo);
+    // 基準登録は配信を行わない。通常配信の「Cloudflare 一致 0 件」は未成立の証明にならない。
+    if (
+      rawDeps.some(
+        (dep) =>
+          (dep.payload?.deployMode === 'baseline' ||
+            dep.payload?.deployRequestId?.startsWith?.('baseline-')) &&
+          (dep.databaseId === targetDeploymentId ||
+            !['SUCCESS', 'FAILURE'].includes(dep.latestState)),
+      )
+    ) {
+      const pending = checkBaselineHistory(repo, rawDeps);
+      if (
+        !pending ||
+        pending.databaseId !== targetDeploymentId ||
+        !overrideReason ||
+        !/^[1-9]\d*$/.test(selfRunId)
+      ) {
+        throw new Error(
+          'BASELINE_RECONCILE_REQUIRED: 同じ入力で seed-baseline を再実行するか、基準登録の未成立を確認して target_deployment_id と根拠を含む reason を指定してください',
+        );
+      }
+      const sourceRunId = pending.payload.sourceRunId;
+      const run = ghJson(['api', `repos/${repo}/actions/runs/${sourceRunId}`]);
+      if (run?.id !== sourceRunId || run.status !== 'completed') {
+        throw new Error(
+          'BASELINE_SOURCE_RUN_PENDING: 基準登録の実行元が終了したことを確認できません',
+        );
+      }
+      const { current, version, publicBuild } = await readLiveBaseline();
+      if (!publicBuild.sha && !publicBuild.legacy) {
+        throw new Error(
+          'BASELINE_PUBLIC_SHA_MISMATCH: 公開 URL の稼働版を確認できません',
+        );
+      }
+      ghSend(
+        'POST',
+        `repos/${repo}/deployments/${pending.databaseId}/statuses`,
+        {
+          state: 'failure',
+          auto_inactive: false,
+          description: `v1 reconciled=baseline-not-registered run=${selfRunId}`,
+        },
+      );
+      appendSummary([
+        `- 基準登録 #${pending.databaseId} は実行元 run ${sourceRunId} が completed で、ステータス履歴が空のため未成立と確認しました。理由: ${overrideReason}`,
+        `- 稼働版: Deployment ${current.id}, Version ${version.versionId}, ${current.createdOn}, 公開 SHA または旧版の根拠: ${publicBuild.sha ?? publicBuild.legacy}`,
+      ]);
+      writeGithubOutputs({ outcome: 'cleared' });
+      return;
+    }
     const liveState = deriveLiveDeploymentState(rawDeps);
     const corruptSuccessSummaryLines = !liveState.ok
       ? [
@@ -2602,10 +2696,25 @@ export function createDeployProductionCli(overrides = {}) {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const siteUrl = (env.SITE_URL ?? '').trim();
     const holdState = fetchHoldState(repo);
-    const rawDeps = fetchReleaseDeployments(repo);
-    const liveState = deriveLiveDeploymentState(rawDeps);
-
-    const publicSha = await probePublicBuildSha(siteUrl);
+    let liveState = deriveLiveDeploymentState(fetchReleaseDeployments(repo));
+    let publicSha = await probePublicBuildSha(siteUrl);
+    let inFlight = false;
+    if (
+      publicSha &&
+      liveState.lastDeployed &&
+      publicSha !== liveState.lastDeployed.sha
+    ) {
+      const jobs = fetchActiveDeployJobs(repo);
+      liveState = deriveLiveDeploymentState(fetchReleaseDeployments(repo));
+      publicSha = await probePublicBuildSha(siteUrl);
+      inFlight =
+        liveState.unresolved.length > 0 ||
+        jobs.some(
+          (job) =>
+            DEPLOY_MUTATING_JOB_NAMES.includes(job.jobName) &&
+            job.status === 'in_progress',
+        );
+    }
 
     const liveShaLabel = !liveState.ok
       ? `取得不可 (${liveState.reason})`
@@ -2627,7 +2736,11 @@ export function createDeployProductionCli(overrides = {}) {
         liveState.lastDeployed?.sha &&
         publicSha !== liveState.lastDeployed.sha,
     );
-    if (liveShaDrift) {
+    if (liveShaDrift && inFlight) {
+      lines.push(
+        '配信ジョブが実行中、または未確定の Deployment があります。完了または復旧後に稼働 SHA を再照合します。',
+      );
+    } else if (liveShaDrift) {
       lines.push(
         '> 警告: 公開 URL の稼働 SHA と GitHub 配信記録が一致していません。保留管理 Issue を再オープンし、Cloudflare Dashboard の実配信 ID・Version・時刻と GitHub の配信記録を照合してください。未確定 Deployment がない場合、reconcile では修復されません。未確定がないことを確認し、承認付き `rollback` で記録済みの SHA・Version ID へ復帰させるか、実配信履歴を個別に確認して復旧してください。',
       );
@@ -2639,7 +2752,7 @@ export function createDeployProductionCli(overrides = {}) {
     }
     appendSummary(lines);
     log(lines.join('\n'));
-    if (liveShaDrift) {
+    if (liveShaDrift && !inFlight) {
       throw new Error(
         'LIVE_SHA_DRIFT: 公開 URL と GitHub 配信記録が一致しません',
       );
