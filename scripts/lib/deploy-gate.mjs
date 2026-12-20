@@ -1590,7 +1590,7 @@ function maxNonNull(a, b) {
 
 /**
  * Cloudflare REST API のページネーション継続・終了・不完全終了を純粋関数で判定する。
- * `fetchedCount` は現在ページまでの累計取得件数を渡す。
+ * `fetchedCount` は累計の一意な ID 数、`pageItemCount` は重複を除く前の現在ページの件数。
  * `usedCursor` が `true` の場合はカーソル遷移時の既定 `page: 1` 応答をページ不一致とみなさない。
  * ページ間状態（`hadResultInfo`・`expectedTotalPages`・`expectedTotalCount`）が渡された場合は、
  * 途中ページでの `result_info` 消失（`RESULT_INFO_DROPPED`）や総ページ数・総件数の縮小（`TOTAL_PAGES_SHRANK` / `TOTAL_COUNT_SHRANK`）を検出し、
@@ -1598,6 +1598,7 @@ function maxNonNull(a, b) {
  * 静かに打ち切らず `incompleteReason` を返す。
  * @param {{
  *   resultInfo: CloudflareResultInfo | null | undefined,
+ *   pageItemCount?: number,
  *   currentPage: number,
  *   fetchedCount: number,
  *   maxPages: number,
@@ -1615,6 +1616,7 @@ function maxNonNull(a, b) {
  */
 export function decideNextCloudflarePage({
   resultInfo,
+  pageItemCount,
   currentPage,
   fetchedCount,
   maxPages,
@@ -1646,7 +1648,13 @@ export function decideNextCloudflarePage({
     ) {
       return { hasMore: false, incompleteReason: 'RESULT_INFO_DROPPED' };
     }
-    return { hasMore: false };
+    resultInfo = {
+      page: null,
+      perPage: null,
+      totalPages: null,
+      totalCount: null,
+      cursor: null,
+    };
   }
 
   if (
@@ -1720,22 +1728,26 @@ export function decideNextCloudflarePage({
   }
 
   if (targetTotalCount !== null) {
-    if (fetchedCount > targetTotalCount) {
+    if (fetchedCount === targetTotalCount) return { hasMore: false };
+    if (fetchedCount === 0 || fetchedCount > targetTotalCount) {
       return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
     }
-    if (fetchedCount < targetTotalCount) {
-      if (fetchedCount === 0) {
-        return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
-      }
-      if (currentPage >= maxPages) {
-        return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
-      }
-      return { hasMore: true, nextPage: currentPage + 1 };
+  } else {
+    // Deployments と Versions は既定で 10 件。総数がなければ満杯の次のページまで確かめる。
+    if (
+      pageItemCount === undefined ||
+      !Number.isInteger(pageItemCount) ||
+      pageItemCount < 0
+    ) {
+      return { hasMore: false, incompleteReason: 'INVALID_PAGINATION_INPUT' };
     }
-    return { hasMore: false };
+    if (pageItemCount < (resultInfo.perPage ?? 10)) return { hasMore: false };
   }
 
-  return { hasMore: false };
+  if (currentPage >= maxPages) {
+    return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
+  }
+  return { hasMore: true, nextPage: currentPage + 1 };
 }
 
 /**

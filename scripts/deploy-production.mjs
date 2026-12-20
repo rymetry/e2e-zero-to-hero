@@ -1111,6 +1111,7 @@ export function createDeployProductionCli(overrides = {}) {
 
       const decision = decideNextCloudflarePage({
         resultInfo: parsed.resultInfo,
+        pageItemCount: parsed.items.length,
         currentPage,
         fetchedCount: seenIds.size,
         maxPages,
@@ -2215,6 +2216,13 @@ export function createDeployProductionCli(overrides = {}) {
       const payload = dep.payload ?? {};
       /** @type {Array<{ state: string, description: string | null }>} */
       let statusHistory = [];
+      // REST の履歴にまだ反映されていない配信開始も判定に含める。
+      if (dep.latestState !== null) {
+        statusHistory.push({
+          state: dep.latestState,
+          description: dep.latestDescription ?? null,
+        });
+      }
       let statusHistoryFetchError = false;
       try {
         for (let page = 1; ; page += 1) {
