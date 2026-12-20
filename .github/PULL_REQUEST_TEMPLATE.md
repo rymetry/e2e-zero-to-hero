@@ -10,7 +10,7 @@
 
 確認手順と公開可否の基準は [docs/release-checklist.md](https://github.com/rymetry/e2e-zero-to-hero/blob/main/docs/release-checklist.md)、記録様式は [docs/curriculum-verification-matrix.md](https://github.com/rymetry/e2e-zero-to-hero/blob/main/docs/curriculum-verification-matrix.md)、公開制御と本番配信の運用は [docs/release-gate-operations.md](https://github.com/rymetry/e2e-zero-to-hero/blob/main/docs/release-gate-operations.md) を参照します。マージ前の PR 単位の公開判定と取消は下の `### 差分検証メモ` を唯一の正本とします。公開前必須がすべて合格した場合だけ `公開前必須結果` を `合格` にします。
 
-`確認結果・証跡リンク` 欄はローカル検証のテキスト要約だけでも記入できます。リンクで参照する場合は、同じ PR に許可オーナーが投稿したコメント（`head SHA` と `公開前必須結果` の行が必須）、または同一リポジトリで対象 PR と head SHA が一致して成功した Actions run を使います。詳細な証跡は本文からコメント ID（`#issuecomment-<id>`）で参照します。別 PR・別 SHA・別リポジトリやサンドボックス、PR と関連付かない run の参考 URL は `## 参考` などメモ外へ記載します。
+`確認結果・証跡リンク` にはローカル検証の要約、同じ PR の許可オーナーの証跡コメント（`#issuecomment-<id>` または URL）、または同一リポジトリの `.github/workflows/ci.yml` で、`pull_request` または `workflow_dispatch` により最終 PR head と同じ SHA で起動し、成功した run の URL を使います。それ以外の run（`push` を含む）や別 PR のコメント、外部・隔離環境の URL はメモ外の `## 参考` に置きます。参照コメントには、本文と同じ `head SHA` と `公開前必須結果` の行を入れます。公開前判定も書く場合は本文とそろえます。公開前必須が全件合格したときだけ `公開前必須結果` を `合格` にします。不合格や未検証があれば結果欄に反映し、`公開前判定` は `公開保留` にします。理由や未検証項目の説明は人が確認します。自由文の追記だけでは公開判定は変わりません。
 
 - [ ] `pnpm check`・`pnpm test`・`pnpm build` の成功を確認した
 - [ ] `src/lib/` または `scripts/lib/` を変更した場合は `pnpm mutate` を確認した

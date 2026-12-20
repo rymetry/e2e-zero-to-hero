@@ -88,5 +88,5 @@ description: PR の影響範囲の判定と差分検証記録の運用手順。P
 - CI 以外の確認（ローカル動作確認、実環境通し検証、公開環境確認）には、第三者が再実行できる再現コマンドまたは操作手順を添える。
 - PR 本文 `### 差分検証メモ` の `確認結果・証跡リンク` 欄はローカル検証のテキスト要約だけでも記入できる。長い記録は [PR コメント用テンプレート](../../../docs/curriculum-verification-matrix.md#pr-コメント用テンプレート) で同じ PR に投稿し、本文からコメント ID（`#issuecomment-<id>`）で参照する。
 - 参照証跡コメントの作成者・編集者は許可オーナーであり、コメント自身に `| head SHA | 40 桁完全 SHA |` と `| 公開前必須結果 | 合格 |` の行が必要。head SHA は本文および最終 PR head と一致させる。作成・編集はマージ前に済ませる。別 PR のコメント、削除済みコメント、取得不能な編集履歴は有効な証跡にならない。
-- Actions run URL を使う場合は同一リポジトリ、`status: completed`、`conclusion: success`、`head_sha` が対象 PR の head と一致し、run の `pull_requests` に対象 PR 番号が含まれることを確認する。PR と関連付かない run、別 SHA・別リポジトリやサンドボックスの参考 URL は `## 参考` などメモ外に記載する。
+- Actions run URL は同一リポジトリの `.github/workflows/ci.yml` で、`pull_request` または `workflow_dispatch` により最終 PR head と同じ SHA で起動し、成功した run に限る。対象外の run、外部・隔離環境の URL はメモ外の `## 参考` に置く。
 - 詳細な自由記述の検証結果は人が確認し、`公開前必須結果` はその確認に基づいて記入する。証跡コメントの投稿だけで PR の公開判定を確定・取消することはできない。
