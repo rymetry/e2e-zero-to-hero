@@ -1759,6 +1759,7 @@ export function decideNextCloudflarePage({
  *   holdState: ReturnType<typeof evaluateHoldIssue>,
  * }} input
  */
+// mutator-critical
 export function evaluateManualDeployHoldGate({ mode, holdState }) {
   if (mode === 'early-deploy') {
     if (holdState.kind !== 'OPEN') {

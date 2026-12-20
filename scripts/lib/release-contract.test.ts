@@ -190,6 +190,8 @@ describe('release evidence contract', () => {
     for (const [change, reason] of [
       [{}, 'OK'],
       [{ event: 'workflow_dispatch' }, 'OK'],
+      [{ repository: undefined }, 'EVIDENCE_RUN_TARGET_MISMATCH'],
+      [{ repository: {} }, 'EVIDENCE_RUN_TARGET_MISMATCH'],
       [
         { repository: { full_name: 'other/repo' } },
         'EVIDENCE_RUN_TARGET_MISMATCH',
