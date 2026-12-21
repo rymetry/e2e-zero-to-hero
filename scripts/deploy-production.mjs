@@ -2347,6 +2347,11 @@ export function createDeployProductionCli(overrides = {}) {
       ]);
       return;
     }
+    const confirm = env.CONFIRM_NOT_DEPLOYED_ON_CLOUDFLARE === 'true';
+    if (confirm && (kind === 'exclude-failed' || !plan.live))
+      throw new Error(
+        'RECOVERY_CONFIRM: 失敗記録の除外と基準登録の復旧では confirm_not_deployed_on_cloudflare を false にしてください',
+      );
     const { target, peer } = plan;
     const self = Number(env.GITHUB_RUN_ID);
     const reason = env.DEPLOY_REASON?.trim();
@@ -2374,7 +2379,7 @@ export function createDeployProductionCli(overrides = {}) {
       deploymentId: env.CF_DEPLOYMENT_ID?.trim(),
       versionId: env.CF_VERSION_ID?.trim(),
       deployedAt: env.CF_DEPLOYED_AT?.trim(),
-      confirm: env.CONFIRM_NOT_DEPLOYED_ON_CLOUDFLARE === 'true',
+      confirm,
       legacyBuildId: env.LEGACY_BASELINE_BUILD_ID?.trim() ?? '',
     });
 
