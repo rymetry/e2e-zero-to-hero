@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import {
   checkLivePausedStatus,
   ensureAutoMergeDisabled,
@@ -448,6 +448,26 @@ describe('ensureAutoMergeDisabled', () => {
     ).toThrow(/autoMergeRequest が残存/);
   });
 
+  it('rejects a null reservation read back from a different PR', () => {
+    expect(() =>
+      ensureAutoMergeDisabled({
+        repo: REPO,
+        prNumber: 101,
+        nodeId: PR_NODE_ID,
+        ghJson: (args) =>
+          args.join(' ').includes('disablePullRequestAutoMerge')
+            ? {}
+            : {
+                data: {
+                  repository: {
+                    pullRequest: { id: 'PR_OTHER', autoMergeRequest: null },
+                  },
+                },
+              },
+      }),
+    ).toThrow(/PR #101.*read-back.*識別情報/);
+  });
+
   it('succeeds idempotently when mutation reports auto-merge is not enabled and read-back confirms null', () => {
     const res = ensureAutoMergeDisabled({
       repo: REPO,
@@ -554,6 +574,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
       } else {
         const result = check();
         expect(result.action).toBe('skipped');
+        assert('disabledStaleAutoMerge' in result);
         expect(result.disabledStaleAutoMerge).toBe(true);
       }
       expect(fullContextCalled).toBe(false);
@@ -665,6 +686,53 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
     },
   );
 
+  it.each([
+    { number: 102, autoMergeRequest: { mergeMethod: 'SQUASH' } },
+    { autoMergeRequest: undefined },
+    { author: null, autoMergeRequest: { mergeMethod: 'SQUASH' } },
+    { state: undefined, autoMergeRequest: { mergeMethod: 'SQUASH' } },
+  ])(
+    'rejects incomplete or mismatched metadata for a paused PR (%j)',
+    (invalid) => {
+      const writes: string[] = [];
+      expect(() =>
+        runDependabotAutoMerge({
+          argv: [],
+          env: {
+            GH_REPO: REPO,
+            PR_NUMBER: '101',
+            DEPENDABOT_AUTO_MERGE_PAUSED: 'true',
+          },
+          ghJson: (args) => {
+            if (args.join(' ').includes('ReadDependabotPrLightweightMeta')) {
+              return {
+                data: {
+                  repository: {
+                    pullRequest: {
+                      id: PR_NODE_ID,
+                      number: 101,
+                      state: 'OPEN',
+                      merged: false,
+                      headRefOid: HEAD_SHA,
+                      author: { __typename: 'Bot', login: 'dependabot' },
+                      ...invalid,
+                    },
+                  },
+                },
+              };
+            }
+            writes.push(args.join(' '));
+            return {};
+          },
+          ghSend: () => writes.push('write'),
+          appendStepSummary: () => {},
+          log: () => {},
+        }),
+      ).toThrow(/PR #101.*(?:識別情報|予約状態)/);
+      expect(writes).toEqual([]);
+    },
+  );
+
   it('never disables autoMerge on a human or non-Bot PR during paused fast-path or ineligible evaluation', () => {
     const calls: string[] = [];
 
@@ -710,6 +778,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
       log: () => {},
     });
     expect(pausedHuman.action).toBe('skipped');
+    assert('disabledStaleAutoMerge' in pausedHuman);
     expect(pausedHuman.disabledStaleAutoMerge).toBe(false);
 
     // 2) Paused fast-path with spoofed non-Bot actor using dependabot[bot] login
@@ -754,6 +823,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
       log: () => {},
     });
     expect(pausedSpoofed.action).toBe('skipped');
+    assert('disabledStaleAutoMerge' in pausedSpoofed);
     expect(pausedSpoofed.disabledStaleAutoMerge).toBe(false);
 
     // 3) Active evaluation on a human PR passed accidentally via workflow_dispatch
@@ -787,6 +857,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
     });
     expect(activeHuman.action).toBe('skipped');
     expect(activeHuman.policy?.reasonCode).toBe('PR_AUTHOR_NOT_DEPENDABOT');
+    assert('disabledStaleAutoMerge' in activeHuman);
     expect(activeHuman.disabledStaleAutoMerge).toBe(false);
 
     // 4) Active evaluation on spoofed User with login dependabot[bot] (type !== 'Bot')
@@ -820,6 +891,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
     });
     expect(activeSpoofed.action).toBe('skipped');
     expect(activeSpoofed.policy?.reasonCode).toBe('PR_AUTHOR_NOT_DEPENDABOT');
+    assert('disabledStaleAutoMerge' in activeSpoofed);
     expect(activeSpoofed.disabledStaleAutoMerge).toBe(false);
 
     // 5) Paused fast-path skips disable when PR is already closed/merged or autoMergeRequest is null
@@ -861,6 +933,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
     });
     expect(pausedNoAutoMerge.action).toBe('skipped');
     expect(pausedNoAutoMerge.pauseStatus.reason).toBe('WORKFLOW_DISABLED');
+    assert('disabledStaleAutoMerge' in pausedNoAutoMerge);
     expect(pausedNoAutoMerge.disabledStaleAutoMerge).toBe(false);
 
     // 6) Paused fast-path skips disable when Dependabot PR is already closed/merged
@@ -905,6 +978,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
       log: () => {},
     });
     expect(pausedClosed.action).toBe('skipped');
+    assert('disabledStaleAutoMerge' in pausedClosed);
     expect(pausedClosed.disabledStaleAutoMerge).toBe(false);
 
     // 7) Active evaluation rejects REST Bot login without [bot] suffix
@@ -940,6 +1014,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
     expect(activeNonExactBot.policy?.reasonCode).toBe(
       'PR_AUTHOR_NOT_DEPENDABOT',
     );
+    assert('disabledStaleAutoMerge' in activeNonExactBot);
     expect(activeNonExactBot.disabledStaleAutoMerge).toBe(false);
 
     expect(calls).toEqual([]);
@@ -1106,6 +1181,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
     });
 
     expect(result.action).toBe('skipped');
+    assert('disabledStaleAutoMerge' in result);
     expect(result.disabledStaleAutoMerge).toBe(true);
     expect(result.policy?.reasonCode).toBe('MAJOR_NPM_UPDATE');
     expect(calls).toEqual(['disable', 'read-back']);
@@ -1158,6 +1234,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
 
     expect(pauseChecks).toBe(2);
     expect(result.action).toBe('aborted_paused');
+    assert('phase' in result);
     expect(result.phase).toBe('pre-enable');
     expect(calls).toEqual([]);
   });
@@ -1228,9 +1305,56 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
     });
 
     expect(result.action).toBe('aborted_paused');
+    assert('phase' in result);
     expect(result.phase).toBe('pre-enable');
     expect(result.disabledAutoMerge).toBe(true);
     expect(calls).toEqual(['disable', 'read-back']);
+  });
+
+  it('cleans up an already enabled reservation when pause changes during approval', () => {
+    const effects: string[] = [];
+    let paused = false;
+    const result = runDependabotAutoMerge({
+      argv: [],
+      env: { GH_REPO: REPO, PR_NUMBER: '101' },
+      fetchLiveDependabotPrContext: () =>
+        makeDependabotNpmContext({ autoMerge: { mergeMethod: 'SQUASH' } }),
+      ghJson: (args) => {
+        if (args[1]?.includes('/workflows/'))
+          return { state: paused ? 'disabled_manually' : 'active' };
+        if (args[1]?.includes('/variables/')) return { value: 'false' };
+        if (args[1]?.includes('/reviews')) return [];
+        if (args.join(' ').includes('disablePullRequestAutoMerge')) {
+          effects.push('disable');
+          return {};
+        }
+        if (args.join(' ').includes('ReadDependabotAutoMergeState')) {
+          effects.push('read-back');
+          return {
+            data: {
+              repository: {
+                pullRequest: { id: PR_NODE_ID, autoMergeRequest: null },
+              },
+            },
+          };
+        }
+        throw new Error(`Unexpected request: ${args.join(' ')}`);
+      },
+      ghSend: (method, path) => {
+        effects.push(`${method} ${path}`);
+        paused = true;
+      },
+      appendStepSummary: () => {},
+      log: () => {},
+    });
+    expect(result.action).toBe('aborted_paused');
+    assert('phase' in result);
+    expect(result.disabledAutoMerge).toBe(true);
+    expect(effects).toEqual([
+      `POST repos/${REPO}/pulls/101/reviews`,
+      'disable',
+      'read-back',
+    ]);
   });
 
   it('immediately disables auto-merge and reads back null when pause flips true right after enablePullRequestAutoMerge', () => {
@@ -1314,6 +1438,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
 
     expect(pauseChecks).toBe(3);
     expect(result.action).toBe('aborted_paused');
+    assert('phase' in result);
     expect(result.phase).toBe('post-enable');
     expect(result.disabledAutoMerge).toBe(true);
     expect(calls).toEqual(['enable', 'disable', 'read-back']);
@@ -1393,6 +1518,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
 
     expect(pauseChecks).toBe(3);
     expect(result.action).toBe('aborted_paused');
+    assert('phase' in result);
     expect(result.phase).toBe('pre-merge');
     expect(sent).toEqual([]);
   });
@@ -1880,10 +2006,14 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
           };
         }
         if (joined.includes('ReadDependabotAutoMergeState')) {
+          phases.push('read-back');
+          const number = args
+            .find((arg) => arg.startsWith('prNumber='))
+            ?.split('=')[1];
           return {
             data: {
               repository: {
-                pullRequest: { id: 'PR', autoMergeRequest: null },
+                pullRequest: { id: `PR_DEP_${number}`, autoMergeRequest: null },
               },
             },
           };
@@ -1930,13 +2060,16 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
       'runs',
       'list-sweep',
       'disable',
+      'read-back',
       'disable',
+      'read-back',
       'runs',
       'list-readback',
       'workflow',
     ]);
     expect(warnings).toEqual([]);
     expect(result.action).toBe('emergency_stop');
+    assert('stopStatus' in result);
     expect(result.stopStatus).toBe('STOP_CONFIRMED');
     expect(result.stopConfirmed).toBe(true);
     expect(result.disabledPrNumbers).toEqual([11, 13]);
@@ -2629,6 +2762,69 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
     expect(race4Outputs.stop_status).toBe('STOP_PENDING');
     expect(race4Outputs.other_active_runs_count).toBe('1');
   });
+
+  it.each(['workflow', 'variable'])(
+    'reports an indeterminate dry-run with known reservations when the %s lookup fails',
+    (failure) => {
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const writes: string[] = [];
+      expect(() =>
+        runDependabotAutoMerge({
+          argv: ['--emergency-stop', '--dry-run'],
+          env: { GH_REPO: REPO },
+          ghJson: (args) => {
+            if (
+              args[1]?.endsWith('/actions/workflows/dependabot-auto-merge.yml')
+            ) {
+              if (failure === 'workflow')
+                throw makeHttpError(503, 'Service Unavailable');
+              return { state: 'active' };
+            }
+            if (args[1]?.includes('/actions/variables/')) {
+              if (failure === 'variable')
+                throw makeHttpError(503, 'Service Unavailable');
+              return { value: 'true' };
+            }
+            if (args[1]?.includes('runs?status=')) return { workflow_runs: [] };
+            if (args.join(' ').includes('ListOpenPullRequestsAutoMerge'))
+              return {
+                data: {
+                  repository: {
+                    pullRequests: {
+                      nodes: [
+                        {
+                          id: 'PR_10',
+                          number: 10,
+                          author: { __typename: 'Bot', login: 'dependabot' },
+                          autoMergeRequest: {
+                            enabledAt: '2026-12-19T01:00:00Z',
+                          },
+                        },
+                      ],
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                    },
+                  },
+                },
+              };
+            writes.push(args.join(' '));
+            return {};
+          },
+          ghSend: () => writes.push('write'),
+          writeOutputs: (out) => Object.assign(outputs, out),
+          appendStepSummary: (lines) => summary.push(...lines),
+          warn: () => {},
+          log: () => {},
+        }),
+      ).toThrow(/stopStatus=STOP_INDETERMINATE/);
+      expect(writes).toEqual([]);
+      expect(outputs.stop_status).toBe('STOP_INDETERMINATE');
+      expect(outputs.pause_reason).toBe('PAUSE_STATUS_UNKNOWN');
+      expect(outputs.would_disable_pr_numbers).toBe('10');
+      expect(outputs.disabled_pr_numbers).toBe('');
+      expect(summary.join(' ')).toContain('503');
+    },
+  );
 
   it('reports an indeterminate dry-run without changing reservations when the run list fails', () => {
     const outputs: Record<string, string> = {};
@@ -3776,6 +3972,7 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
 
     expect(mutationCalls).toEqual([]);
     expect(result.action).toBe('emergency_stop');
+    assert('stopStatus' in result);
     expect(result.stopStatus).toBe('DRY_RUN');
     expect(result.stopConfirmed).toBe(false);
     expect(result.disabledPrNumbers).toEqual([]);
@@ -3861,6 +4058,7 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
     });
 
     expect(result.action).toBe('emergency_stop');
+    assert('stopStatus' in result);
     expect(result.stopStatus).toBe('DRY_RUN');
     expect(result.stopConfirmed).toBe(false);
     expect(result.disabledPrNumbers).toEqual([]);
