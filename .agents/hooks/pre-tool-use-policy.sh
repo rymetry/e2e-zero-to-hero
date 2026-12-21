@@ -114,6 +114,37 @@ unquoted=${command_line//\"/}
 branch_changed=0
 split_reason='Blocked: ブランチ切り替え後の宛先を確認できません。切り替えと force push を別々に実行してください。'
 
+# Git は設定の各 refspec を宛先側から逆にたどり、得た送信元が除外指定に一致すると設定の変換を使わない。
+excluded() {
+  local ref="$1" settings="$2" spec src key part sources=()
+  while IFS= read -r spec; do
+    spec=${spec#+}
+    case "$spec" in
+      ''|^*) continue ;;
+      :) sources+=("$ref"); continue ;;
+    esac
+    src=${spec%:*}
+    if [[ $src == *'*'* ]]; then
+      key=$src
+      if [[ $spec == *:?* ]]; then key=${spec##*:}; fi
+      [[ $ref == $key ]] || continue
+      part=${ref#"${key%%\**}"}
+      part=${part%"${key#*\*}"}
+      sources+=("${src/\*/$part}")
+    elif [[ $ref == "$src" ]]; then
+      sources+=("$src")
+    fi
+  done <<<"$settings"
+  (( ${#sources[@]} )) || return 1
+  while IFS= read -r spec; do
+    [[ $spec == ^* ]] || continue
+    for src in "${sources[@]}"; do
+      if [[ $src == ${spec#^} ]]; then return 0; fi
+    done
+  done <<<"$settings"
+  return 1
+}
+
 # 送信元だけが指定された場合、Git は完全な参照名で最初に一致する設定を使う。
 map_source() {
   local word="$1" settings="$2" mode="$3" ref spec src dst part branch upstream remote_name
@@ -126,6 +157,7 @@ map_source() {
         ref="refs/tags/$word"
       fi ;;
   esac
+  if excluded "$ref" "$settings"; then settings=; fi
   while IFS= read -r spec; do
     [[ $spec == *:* && $spec != : && $spec != +: ]] || continue
     src=${spec#+}
@@ -221,7 +253,7 @@ may_force_after_switch() {
 }
 
 check_command() {
-  local state=start force=0 remote= repo_option= bulk= word destination current_branch=
+  local state=start force=0 delete=0 remote= repo_option= bulk= word destination current_branch= i
   local refspecs=() query=(git -C "$cwd")
   for word in "$@"; do
     case "$state" in
@@ -275,6 +307,7 @@ check_command() {
           --all|--branches) bulk='refs/heads/*' ;;
           --mirror) refspecs+=('+refs/*') ;;
           --tags) bulk='refs/tags/*' ;;
+          --delete) delete=1 ;;
           --repo) state=repo_value ;;
           --repo=*) repo_option="${word#*=}" ;;
           -o|--push-option|--recurse-submodules|--exec|--receive-pack) state=push_option_value ;;
@@ -282,6 +315,7 @@ check_command() {
           # -fo は次の引数を、-ofoo は foo を push オプションの値にする。
           -*)
             case "${word%%o*}" in *f*) force=1 ;; esac
+            case "${word%%o*}" in *d*) delete=1 ;; esac
             if [ -z "${word#*o}" ]; then state=push_option_value; fi
             ;;
           *)
@@ -295,6 +329,12 @@ check_command() {
 
   [ "$state" = push ] || return
   remote=${remote:-$repo_option}
+  # --delete では、Git は引数を送信元として変換せず、そのまま削除先にする。
+  if [ "$delete" = 1 ]; then
+    for i in "${!refspecs[@]}"; do
+      case "${refspecs[i]}" in *:*) ;; *) refspecs[i]=":${refspecs[i]}" ;; esac
+    done
+  fi
   if [[ $branch_changed == 1 && ${#refspecs[@]} == 0 ]]; then
     if [[ $force == 1 && -z $bulk ]] || { [ -z "$remote" ] && may_force_after_switch 2>/dev/null; }; then
       deny "$split_reason"
