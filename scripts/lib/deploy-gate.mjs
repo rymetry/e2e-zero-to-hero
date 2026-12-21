@@ -60,6 +60,42 @@ export const DEPLOY_WORKFLOW_PATHS = Object.freeze([
 export const DEPLOY_MUTATING_JOB_NAMES = Object.freeze(['deploy', 'rollback']);
 
 const STATUS_DESCRIPTION_MAX_LENGTH = 140;
+const FAILED_STATES = ['FAILURE', 'ERROR', 'INACTIVE'];
+const PENDING_STATES = ['queued', 'pending', 'in_progress'];
+const GRAPHQL_PENDING_STATES = [
+  null,
+  ...PENDING_STATES.map((state) => state.toUpperCase()),
+];
+const RECOVERY_KINDS = ['exclude-failed', 'missing-run', 'duplicate'];
+const LEGACY_BUILD_ID = /^[A-Za-z0-9_-]+$/;
+
+/** @param {string | null} state */
+function isPendingState(state) {
+  return state === null || PENDING_STATES.includes(state.toLowerCase());
+}
+
+/** @param {number} id */
+function isPositiveId(id) {
+  return Number.isSafeInteger(id) && id > 0;
+}
+
+/** @param {unknown} id */
+function isDeploymentToken(id) {
+  return typeof id === 'string' && /^\S+$/.test(id);
+}
+
+/** @param {{environment: string, payload?: {schema?: string} | null}} record */
+function isReleaseRecord(record) {
+  return (
+    record.environment === DEPLOY_RECORD_ENVIRONMENT &&
+    record.payload?.schema === DEPLOY_RECORD_SCHEMA
+  );
+}
+
+/** @param {Parameters<typeof deriveLiveDeploymentState>[0][number]} record */
+function hasMatchingTarget(record) {
+  return isSha40(record.sha) && record.payload?.targetSha === record.sha;
+}
 
 /**
  * 保留要求と停止確認を 4 状態で区別する。
@@ -135,17 +171,7 @@ export function evaluateStopConfirmation({
   }
 
   const unresolvedDeploymentIds = deployments
-    .filter((d) => {
-      if (d.environment !== DEPLOY_RECORD_ENVIRONMENT) return false;
-      if (d.payload?.schema !== DEPLOY_RECORD_SCHEMA) return false;
-      const st = d.latestState === null ? null : d.latestState.toLowerCase();
-      return (
-        st === null ||
-        st === 'in_progress' ||
-        st === 'queued' ||
-        st === 'pending'
-      );
-    })
+    .filter((d) => isReleaseRecord(d) && isPendingState(d.latestState))
     .map((d) => d.databaseId);
 
   const otherActiveJobs = activeDeployJobs.filter((job) => {
@@ -192,21 +218,13 @@ export function formatSuccessStatusDescription({
   if (parseStrictIsoMs(cfDeployedAt) === null) {
     throw new Error(`無効な cfDeployedAt です: ${cfDeployedAt}`);
   }
-  if (
-    typeof cfVersionId !== 'string' ||
-    cfVersionId.trim().length === 0 ||
-    /\s/.test(cfVersionId)
-  ) {
+  if (!isDeploymentToken(cfVersionId)) {
     throw new Error(`無効な cfVersionId です: ${cfVersionId}`);
   }
-  if (
-    typeof cfDeploymentId !== 'string' ||
-    cfDeploymentId.trim().length === 0 ||
-    /\s/.test(cfDeploymentId)
-  ) {
+  if (!isDeploymentToken(cfDeploymentId)) {
     throw new Error(`無効な cfDeploymentId です: ${cfDeploymentId}`);
   }
-  const text = `v1 at=${cfDeployedAt.trim()} ver=${cfVersionId.trim()} dep=${cfDeploymentId.trim()}`;
+  const text = `v1 at=${cfDeployedAt.trim()} ver=${cfVersionId} dep=${cfDeploymentId}`;
   if (text.length > STATUS_DESCRIPTION_MAX_LENGTH) {
     throw new Error(
       `Deployment Status description が 140 文字上限を超えました (${text.length} 文字)`,
@@ -228,8 +246,6 @@ export function selectPendingBaseline(records) {
   let pending = null;
   for (const record of records) {
     const { databaseId, sha, payload, latestState, latestDescription } = record;
-    const deployed = parseStrictIsoMs(payload?.cfDeployedAt);
-    const claimed = parseStrictIsoMs(payload?.claimedAt);
     const validVerification =
       payload?.baselineShaVerification === 'public-build-info'
         ? payload.legacyBaselineBuildId === undefined &&
@@ -237,31 +253,24 @@ export function selectPendingBaseline(records) {
           payload.reason === undefined
         : payload?.baselineShaVerification === 'legacy-build-record' &&
           typeof payload.legacyBaselineBuildId === 'string' &&
-          /^[A-Za-z0-9_-]+$/.test(payload.legacyBaselineBuildId) &&
+          LEGACY_BUILD_ID.test(payload.legacyBaselineBuildId) &&
           ['http-404', 'root-html'].includes(payload.legacyBuildInfoEvidence) &&
           typeof payload.reason === 'string' &&
           payload.reason.trim().length > 0;
     if (
-      record.environment !== DEPLOY_RECORD_ENVIRONMENT ||
-      !Number.isSafeInteger(databaseId) ||
-      databaseId <= 0 ||
+      !isPositiveId(databaseId) ||
       ids.has(databaseId) ||
-      !isSha40(sha) ||
-      payload?.schema !== DEPLOY_RECORD_SCHEMA ||
-      payload.deployMode !== 'baseline' ||
-      payload.targetSha !== sha ||
+      !isReleaseRecord(record) ||
+      !hasMatchingTarget(record) ||
+      payload?.deployMode !== 'baseline' ||
       payload.deployRequestId !== `baseline-${sha.slice(0, 12)}` ||
       payload.baseDeployedSha !== null ||
       payload.preReleaseDecision !== '未確認' ||
       payload.notifyPostDeploy !== false ||
-      !Number.isSafeInteger(payload.sourceRunId) ||
-      payload.sourceRunId <= 0 ||
-      deployed === null ||
-      claimed === null ||
-      compareStrictIso(payload.cfDeployedAt, payload.claimedAt) > 0 ||
-      ![payload.cfDeploymentId, payload.cfVersionId].every(
-        (id) => typeof id === 'string' && /^\S+$/.test(id),
-      ) ||
+      !isPositiveId(payload.sourceRunId) ||
+      (compareStrictIso(payload.cfDeployedAt, payload.claimedAt) ?? 1) > 0 ||
+      !isDeploymentToken(payload.cfDeploymentId) ||
+      !isDeploymentToken(payload.cfVersionId) ||
       !validVerification
     ) {
       throw new Error(
@@ -294,17 +303,25 @@ export function selectPendingBaseline(records) {
  * @param {{databaseId:number,latestState:string|null,latestDescription?:string|null}} record
  */
 export function recoveryReceipt(record) {
+  const { latestDescription, latestState, databaseId } = record;
+  if (
+    latestState !== 'FAILURE' ||
+    !latestDescription ||
+    latestDescription.length > STATUS_DESCRIPTION_MAX_LENGTH
+  )
+    return null;
   const match =
-    /^v1 recovery=(exclude-failed|missing-run|duplicate) target=([1-9]\d*) run=([1-9]\d*) reason=\S.*$/u.exec(
-      record.latestDescription ?? '',
+    /^v1 recovery=(\S+) target=([1-9]\d*) run=([1-9]\d*) reason=\S.*$/u.exec(
+      latestDescription,
     );
-  return record.latestState === 'FAILURE' &&
-    match &&
-    match[2] === String(record.databaseId) &&
-    Number.isSafeInteger(Number(match[3])) &&
-    record.latestDescription?.length <= STATUS_DESCRIPTION_MAX_LENGTH
-    ? { kind: match[1], run: match[3] }
-    : null;
+  if (
+    !match ||
+    !RECOVERY_KINDS.includes(match[1]) ||
+    match[2] !== String(databaseId) ||
+    !isPositiveId(Number(match[3]))
+  )
+    return null;
+  return { kind: match[1], run: match[3] };
 }
 
 /**
@@ -348,17 +365,18 @@ export function assertRecoveryStatuses(record, statuses, kind, repo) {
     if (kind !== 'missing-run' || prior.length !== 0) throw new Error(invalid);
     return;
   }
-  const phases = prior
-    .map((s) =>
-      s?.state === 'queued' && s.description === `v1 phase=${PHASE_PRE_FENCE}`
-        ? 'Q'
-        : s?.state === 'in_progress' &&
-            s.description === `v1 phase=${PHASE_CF_DISPATCH_STARTED}`
-          ? 'D'
-          : '?',
-    )
-    .join('');
-  if (!/^D?Q?$/.test(phases)) throw new Error(invalid);
+  // REST は新しい順。配信開始と事前待機が各 1 件までで、逆順や重複は認めない。
+  const dispatched =
+    prior[0]?.state === 'in_progress' &&
+    prior[0].description === `v1 phase=${PHASE_CF_DISPATCH_STARTED}`;
+  const remaining = dispatched ? prior.slice(1) : prior;
+  if (
+    remaining.length &&
+    (remaining.length !== 1 ||
+      remaining[0]?.state !== 'queued' ||
+      remaining[0].description !== `v1 phase=${PHASE_PRE_FENCE}`)
+  )
+    throw new Error(invalid);
 }
 
 /**
@@ -368,13 +386,13 @@ export function assertRecoveryStatuses(record, statuses, kind, repo) {
  * @param {string} kind
  */
 export function planDeploymentRecovery(records, id, kind) {
-  const target = records.find((d) => d.databaseId === id);
+  const targets = records.filter((d) => d.databaseId === id);
+  const target = targets[0];
   if (
     id === null ||
-    !target ||
+    targets.length !== 1 ||
     target.environment !== DEPLOY_RECORD_ENVIRONMENT ||
-    !['exclude-failed', 'missing-run', 'duplicate'].includes(kind) ||
-    records.filter((d) => d.databaseId === id).length !== 1
+    !RECOVERY_KINDS.includes(kind)
   ) {
     throw new Error(
       'RECOVERY_TARGET: recovery_kind と対象の GitHub Deployment ID を確認してください',
@@ -387,39 +405,30 @@ export function planDeploymentRecovery(records, id, kind) {
   }
   const others = records.filter((d) => d !== target);
   assertDeploymentRecords(others);
-  const live = deriveLiveDeploymentState(others);
+  const history = deriveLiveDeploymentState(others);
   const payload = target.payload;
   const conflict =
     'RECOVERY_CONFLICT: 実行元、対象版、稼働履歴または重複記録を一意に照合できません';
-  if (receipt || !live.ok) throw new Error(conflict);
+  if (receipt || !history.ok) throw new Error(conflict);
+  const { lastDeployed: live, succeeded: successes, unresolved } = history;
   const baseline =
-    live.lastDeployed?.deployMode === 'baseline'
-      ? others.find((d) => d.databaseId === live.lastDeployed.databaseId)
-          ?.payload
+    live?.deployMode === 'baseline'
+      ? others.find((d) => d.databaseId === live.databaseId)?.payload
       : null;
   if (kind === 'exclude-failed') {
     if (
-      !['FAILURE', 'ERROR', 'INACTIVE'].includes(target.latestState) ||
-      !live.lastDeployed ||
-      live.unresolved.length ||
-      (payload?.schema === DEPLOY_RECORD_SCHEMA &&
-        payload.targetSha === target.sha &&
-        isSha40(target.sha))
+      !FAILED_STATES.includes(target.latestState) ||
+      !live ||
+      unresolved.length ||
+      (isReleaseRecord(target) && hasMatchingTarget(target))
     )
       throw new Error(conflict);
-    return {
-      target,
-      live: live.lastDeployed,
-      baseline,
-      peer: null,
-      successes: live.succeeded,
-    };
+    return { target, live, baseline, peer: null, successes };
   }
   assertDeploymentRecords([target]);
   if (
     !payload ||
-    !Number.isSafeInteger(payload.sourceRunId) ||
-    payload.sourceRunId < 1 ||
+    !isPositiveId(payload.sourceRunId) ||
     ![null, 'QUEUED', 'IN_PROGRESS'].includes(target.latestState)
   )
     throw new Error(conflict);
@@ -431,21 +440,19 @@ export function planDeploymentRecovery(records, id, kind) {
   const peers = others.filter(
     (d) =>
       d.payload?.deployRequestId === payload.deployRequestId &&
-      !['FAILURE', 'ERROR', 'INACTIVE'].includes(d.latestState),
+      !FAILED_STATES.includes(d.latestState),
   );
   const peer = peers[0] ?? null;
   if (
-    !live.lastDeployed ||
-    typeof payload.deployRequestId !== 'string' ||
-    !/^\S+$/.test(payload.deployRequestId) ||
+    !live ||
+    !isDeploymentToken(payload.deployRequestId) ||
     parseStrictIsoMs(payload.claimedAt) === null ||
-    !Number.isSafeInteger(payload.sourceJobId) ||
-    payload.sourceJobId < 1 ||
+    !isPositiveId(payload.sourceJobId) ||
     !['forward', 'catch-up', 'early-deploy', 'rollback'].includes(
       payload.deployMode,
     ) ||
     peers.length !== (kind === 'duplicate' ? 1 : 0) ||
-    live.unresolved.some((d) => d !== peer) ||
+    unresolved.some((d) => d !== peer) ||
     (peer &&
       (peer.sha !== target.sha ||
         [
@@ -458,13 +465,7 @@ export function planDeploymentRecovery(records, id, kind) {
         ].some((key) => peer.payload?.[key] !== payload[key])))
   )
     throw new Error(conflict);
-  return {
-    target,
-    live: live.lastDeployed,
-    baseline,
-    peer,
-    successes: live.succeeded,
-  };
+  return { target, live, baseline, peer, successes };
 }
 
 /**
@@ -481,18 +482,22 @@ export function assertRecoveryObservation(
   const payload = target.payload;
   const needsBackfill =
     peer && peer.latestState !== 'SUCCESS' && !input.confirm;
+  /** @param {{cfDeploymentId?: string | null, cfVersionId?: string | null, cfDeployedAt?: string | null}} record */
+  const matchesCurrent = (record) =>
+    record.cfDeploymentId === current.id &&
+    record.cfVersionId === version.versionId &&
+    compareStrictIso(record.cfDeployedAt, current.createdOn) === 0;
+
   // 初回配信が中断した時点では、稼働中の旧版にまだ build-info.json がない。
   const legacy =
     publicBuild.legacy &&
-    /^[A-Za-z0-9_-]+$/.test(input.legacyBuildId) &&
+    LEGACY_BUILD_ID.test(input.legacyBuildId) &&
     (!live ||
       (!needsBackfill &&
         baseline?.baselineShaVerification === 'legacy-build-record' &&
         baseline.legacyBaselineBuildId === input.legacyBuildId &&
         baseline.legacyBuildInfoEvidence === publicBuild.legacy &&
-        baseline.cfDeploymentId === current.id &&
-        baseline.cfVersionId === version.versionId &&
-        compareStrictIso(baseline.cfDeployedAt, current.createdOn) === 0));
+        matchesCurrent(baseline)));
   if (
     !isSha40(input.sha) ||
     current.id !== input.deploymentId ||
@@ -502,18 +507,17 @@ export function assertRecoveryObservation(
     (publicBuild.sha !== input.sha && !legacy) ||
     (live &&
       !needsBackfill &&
-      (live.sha !== input.sha ||
-        live.cfDeploymentId !== current.id ||
-        live.cfVersionId !== version.versionId ||
-        compareStrictIso(live.cfDeployedAt, current.createdOn) !== 0))
+      (live.sha !== input.sha || !matchesCurrent(live)))
   ) {
     throw new Error(
       'RECOVERY_LIVE_MISMATCH: 入力、Cloudflare の稼働版、公開 SHA、GitHub 記録を再確認してください',
     );
   }
-  if (!live || ['FAILURE', 'ERROR', 'INACTIVE'].includes(target.latestState))
-    return;
+  if (!live || FAILED_STATES.includes(target.latestState)) return;
   const request = payload.deployRequestId;
+  const baseMatches =
+    payload.baseDeployedSha === live.sha &&
+    compareStrictIso(live.cfDeployedAt, payload.claimedAt) === -1;
   const conflict =
     'RECOVERY_CF_CONFLICT: 未配信または既存の成功記録との同一性を証明できません';
   if (peer && !input.confirm) {
@@ -532,9 +536,7 @@ export function assertRecoveryObservation(
       result.cfVersionId !== version.versionId ||
       cfDeployments.filter((d) => d.message?.includes(request)).length !== 1 ||
       (needsBackfill
-        ? recorded.length > 0 ||
-          payload.baseDeployedSha !== live.sha ||
-          compareStrictIso(live.cfDeployedAt, payload.claimedAt) !== -1
+        ? recorded.length > 0 || !baseMatches
         : recorded.length !== 1 || peer.databaseId !== live.databaseId)
     )
       throw new Error(conflict);
@@ -544,8 +546,7 @@ export function assertRecoveryObservation(
   if (
     !input.confirm ||
     peer?.latestState === 'SUCCESS' ||
-    payload.baseDeployedSha !== live.sha ||
-    compareStrictIso(current.createdOn, payload.claimedAt) !== -1 ||
+    !baseMatches ||
     cfDeployments.some((d) => d.message?.includes(request)) ||
     cfVersions.some((v) => v.tag === request)
   )
@@ -569,12 +570,8 @@ export function parseDeploymentState(latestStatus) {
 export function assertDeploymentRecords(records, { pendingOnly = false } = {}) {
   const ids = new Set();
   for (const record of records) {
-    const { databaseId, environment, payload, latestState, sha } = record;
-    if (
-      !Number.isSafeInteger(databaseId) ||
-      databaseId < 1 ||
-      ids.has(databaseId)
-    ) {
+    const { databaseId, environment, latestState } = record;
+    if (!isPositiveId(databaseId) || ids.has(databaseId)) {
       throw new Error(
         'production-release の配信記録が不正です（ID の重複または欠損）',
       );
@@ -585,26 +582,13 @@ export function assertDeploymentRecords(records, { pendingOnly = false } = {}) {
       recoveryReceipt(record)?.kind === 'exclude-failed'
     )
       continue;
+    const terminal =
+      latestState === 'SUCCESS' || FAILED_STATES.includes(latestState);
+    if (pendingOnly && terminal) continue;
     if (
-      pendingOnly &&
-      ['SUCCESS', 'FAILURE', 'ERROR', 'INACTIVE'].includes(latestState)
-    )
-      continue;
-    if (
-      environment !== DEPLOY_RECORD_ENVIRONMENT ||
-      payload?.schema !== DEPLOY_RECORD_SCHEMA ||
-      !isSha40(sha) ||
-      payload.targetSha !== sha ||
-      (latestState !== null &&
-        ![
-          'QUEUED',
-          'PENDING',
-          'IN_PROGRESS',
-          'SUCCESS',
-          'FAILURE',
-          'ERROR',
-          'INACTIVE',
-        ].includes(latestState))
+      !isReleaseRecord(record) ||
+      !hasMatchingTarget(record) ||
+      (!terminal && !GRAPHQL_PENDING_STATES.includes(latestState))
     ) {
       throw new Error(
         '配信と停止確認に必要な production-release の配信記録が不正です',
@@ -636,32 +620,20 @@ export function assertDeploymentRecords(records, { pendingOnly = false } = {}) {
  * }[]} deployments
  */
 export function deriveLiveDeploymentState(deployments) {
-  const validRecords = deployments.filter(
-    (d) =>
-      d.environment === DEPLOY_RECORD_ENVIRONMENT &&
-      d.payload?.schema === DEPLOY_RECORD_SCHEMA,
-  );
-
   const unresolved = [];
   const succeeded = [];
   /** @type {'INVALID_SUCCESS_DEPLOYMENT_SHA' | 'MISSING_OR_INVALID_CF_DEPLOYED_AT' | null} */
   let invalidReason = null;
 
-  for (const dep of validRecords) {
-    const state =
-      dep.latestState === null ? null : dep.latestState.toLowerCase();
-    if (
-      state === null ||
-      state === 'in_progress' ||
-      state === 'queued' ||
-      state === 'pending'
-    ) {
+  for (const dep of deployments) {
+    if (!isReleaseRecord(dep)) continue;
+    if (isPendingState(dep.latestState)) {
       unresolved.push(dep);
       continue;
     }
-    if (state !== 'success') continue;
+    if (dep.latestState?.toLowerCase() !== 'success') continue;
 
-    if (!isSha40(dep.sha) || dep.payload?.targetSha !== dep.sha) {
+    if (!hasMatchingTarget(dep)) {
       if (invalidReason === null) {
         invalidReason = 'INVALID_SUCCESS_DEPLOYMENT_SHA';
       }
