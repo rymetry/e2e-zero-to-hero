@@ -1152,10 +1152,42 @@ describe('cmdReconcile pagination, single-target override, and conflict protecti
   });
 });
 
+it('reports a sanitized hold API failure and denies automatic deployment', async () => {
+  const errors: string[] = [];
+  const outputs: Record<string, string> = {};
+  const writes: unknown[] = [];
+  await createDeployProductionCli({
+    env: { GH_REPO: REPO, RELEASE_HOLD_ISSUE_NUMBER: '99' },
+    ghJson: (args) => {
+      if (args.join(' ').includes('issue(number:')) {
+        throw Object.assign(new Error('private response'), {
+          stderr: 'gh: Bad Gateway (HTTP 502)',
+        });
+      }
+      if (args.join(' ').includes('deployments('))
+        return makeDeploymentsGraphqlResponse([]);
+      throw new Error(args.join(' '));
+    },
+    git: () => SHA_NEW,
+    writeOutputs: (out) => Object.assign(outputs, out),
+    ghSend: (...args) => writes.push(args),
+    appendSummary: () => {},
+    errorLog: (message) => errors.push(String(message)),
+  }).cmdVerifyAndBuild();
+  expect(outputs.should_deploy).toBe('false');
+  expect(writes).toEqual([]);
+  expect(errors).toEqual(['保留管理 Issue #99 の取得失敗（HTTP 502）']);
+});
+
 describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () => {
-  it.each(['early-deploy', 'catch-up'])(
-    'refuses a main side branch without the live version in %s',
-    async (mode) => {
+  it.each([
+    ['early-deploy', false],
+    ['early-deploy', null],
+    ['catch-up', false],
+    ['catch-up', null],
+  ] as const)(
+    'requires proven live ancestry for %s at selection (%j)',
+    async (mode, ancestor) => {
       const cli = createDeployProductionCli({
         env: {
           GH_REPO: REPO,
@@ -1178,7 +1210,7 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
         },
         git: () => SHA_OTHER,
         checkIsAncestor: (a: string, b: string) =>
-          a === SHA_NEW && b === SHA_OTHER,
+          a === SHA_NEW && b === SHA_OTHER ? true : ancestor,
         writeOutputs: () => {},
         appendSummary: () => {},
       });
@@ -5995,7 +6027,7 @@ describe('Cloudflare pagination & completeness guarantee', () => {
 describe('catch-up deployment after approval', () => {
   const released = makeHoldIssueResponse('RELEASED');
   async function deploy({
-    includesLive = true,
+    includesLive = true as boolean | null,
     before = released,
     after = released,
     baseSha = SHA_PREV,
@@ -6079,7 +6111,7 @@ describe('catch-up deployment after approval', () => {
       },
       git: () => SHA_NEW,
       checkIsAncestor: (a: string, b: string) =>
-        includesLive && a === SHA_LIVE && b === SHA_NEW,
+        a === SHA_LIVE && b === SHA_NEW ? includesLive : false,
       execWrangler: (args) => wrangler.push(args),
       fetchCloudflareState: async (query) => {
         cfReads.push(query);
@@ -6114,14 +6146,17 @@ describe('catch-up deployment after approval', () => {
     ).rejects.toThrow('未対応の DEPLOY_MODE です: rollback');
   });
 
-  it('stops catch-up if the live version changed to a different branch during approval', async () => {
-    const result = await deploy({ includesLive: false });
-    expect(result.outputs).toEqual({ outcome: 'aborted' });
-    expect(result.summary).toContain('MANUAL_TARGET_NOT_FORWARD');
-    expect(result.sent).toEqual([]);
-    expect(result.wrangler).toEqual([]);
-    expect(result.cfReads).toEqual([]);
-  });
+  it.each([false, null])(
+    'requires proven live ancestry after approval (%j)',
+    async (includesLive) => {
+      const result = await deploy({ includesLive });
+      expect(result.outputs).toEqual({ outcome: 'aborted' });
+      expect(result.summary).toContain('MANUAL_TARGET_NOT_FORWARD');
+      expect(result.sent).toEqual([]);
+      expect(result.wrangler).toEqual([]);
+      expect(result.cfReads).toEqual([]);
+    },
+  );
 
   it.each([SHA_PREV, ''])(
     'records the latest live SHA and preserves the selected base when supplied (%s)',

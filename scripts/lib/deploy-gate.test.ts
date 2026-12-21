@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   DEPLOY_MUTATING_JOB_NAMES,
@@ -227,12 +228,34 @@ describe('parseStrictIsoMs / isSha40 / parseStructuredKeyValues', () => {
     expect(parseDeploymentPayload('{invalid')).toBeNull();
   });
 
+  it('binds the configured Worker to the independently pinned destination', () => {
+    const worker = 'e2e-zero-to-hero';
+    const config = JSON.parse(
+      readFileSync(
+        new URL('../../wrangler.jsonc', import.meta.url),
+        'utf8',
+      ).replace(/^\s*\/\/.*$/gm, ''),
+    );
+    expect(EXPECTED_WORKER_NAME).toBe(worker);
+    expect(config.name).toBe(worker);
+    expect(validateStaticAssetsWranglerConfig(config)).toEqual({
+      ok: true,
+      reason: 'OK',
+    });
+    expect(
+      validateStaticAssetsWranglerConfig(
+        { ...config, name: 'e2e-zero-to-hero' },
+        'e2e-zero-to-hero-gate-sandbox',
+      ),
+    ).toEqual({ ok: false, reason: 'WORKER_NAME_MISMATCH' });
+  });
+
   it('exports stable release-gate protocol constants', () => {
     expect(DEPLOY_RECORD_ENVIRONMENT).toBe('production-release');
     expect(DEPLOY_RECORD_SCHEMA).toBe('deploy-record-v2');
     expect(REQUIRED_CHECK_NAME).toBe('check');
     expect(GITHUB_ACTIONS_APP_ID).toBe(15368);
-    expect(EXPECTED_WORKER_NAME).toBe('e2e-zero-to-hero');
+
     expect(PHASE_PRE_FENCE).toBe('pre-fence');
     expect(PHASE_CF_DISPATCH_STARTED).toBe('cf-dispatch-started');
     expect(DEPLOY_WORKFLOW_PATHS).toEqual([
