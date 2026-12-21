@@ -14,6 +14,7 @@ import {
   isSha40,
   isTrustedOwner,
   matchesEvidenceRun,
+  mayContainReleaseDecision,
   parseCanonicalPrMemo,
   parseDeploymentPayload,
   parseStrictIsoMs,
@@ -480,18 +481,21 @@ export function deriveLiveDeploymentState(deployments) {
 function compareDecisionTuple(body, repoFullName, expected) {
   const parsed = parseCanonicalPrMemo(body, repoFullName);
   if (!parsed.ok) {
-    // 見出しの誤字などで判定行だけが残る場合、メモの新規記入とは断定できない。
-    if (
-      parsed.reason === 'EMPTY_PR_BODY' ||
-      (parsed.reason === 'MISSING_MEMO_SECTION' &&
-        !/^ {0,3}\|\s*公開前判定\s*\|/m.test(
-          stripVisibleMarkdownIgnoredRegions(body),
-        ))
-    )
-      return false;
-    return null;
+    // 不完全な下書きにも判定が残っていれば、修正を新規記入とは断定できない。
+    const previous =
+      parsed.reason === 'MISSING_MEMO_SECTION'
+        ? stripVisibleMarkdownIgnoredRegions(body)
+        : body;
+    return mayContainReleaseDecision(previous) ? null : false;
   }
   const { memo } = parsed;
+  if (
+    memo.decision &&
+    memo.decision !== '公開可能' &&
+    !memo.decision.startsWith('公開保留') &&
+    !isPlaceholderText(memo.decision)
+  )
+    return null;
   return (
     memo.decision === '公開可能' &&
     memo.holdEventId === expected.holdEventId &&
@@ -620,7 +624,7 @@ export function resolveExplicitDecisionTimestamp({
       expectedTuple,
     );
     if (matches === null)
-      return { ok: false, reason: 'UNPROVABLE_EDIT_HISTORY' };
+      return { ok: false, reason: 'AMBIGUOUS_DECISION_HISTORY' };
     if (!matches) break;
     firstMatchingIndex -= 1;
   }

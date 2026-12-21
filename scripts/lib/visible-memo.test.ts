@@ -59,6 +59,18 @@ describe('visible release records', () => {
     },
   );
 
+  it.each(['文書のみ', 'pnpm test 成功', 'なし'])(
+    'keeps an inline comment opener within its note cell (%s)',
+    (value) => {
+      const body = memo().replace(value, 'テンプレートの <!-- を消した');
+      expect(check(body)).toEqual(ok);
+      expect(check(`${body}\n| 公開前判定 | 公開保留 |`)).toEqual({
+        ok: false,
+        reason: 'DUPLICATE_MEMO_ROW',
+      });
+    },
+  );
+
   it('rejects an extra plain row and hidden columns even in a free text field', () => {
     expect(check(`${memo()}\n| 備考 | 追記 |`)).toEqual({
       ok: false,
@@ -532,9 +544,10 @@ describe('visible release records', () => {
     expect(verifyEvidenceCommentBody(intro + proof)).toEqual(ok);
   });
 
-  it('refuses a competing decision in a multiline HTML cell', () => {
-    const row =
-      '\n\n<table><tr><td>\n公開前判定\n</td><td>公開保留</td></tr></table>';
+  it.each([
+    '\n\n<table><tr><td>\n公開前判定\n</td><td>公開保留</td></tr></table>',
+    '\n\n<table><tr><td>公開前判定<td>公開保留</tr></table>',
+  ])('refuses a competing decision in an HTML cell (%#)', (row) => {
     expect(check(memo() + row)).toEqual({
       ok: false,
       reason: 'DUPLICATE_MEMO_ROW',

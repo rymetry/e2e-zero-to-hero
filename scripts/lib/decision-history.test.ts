@@ -50,9 +50,16 @@ function resolveHistory(prior: string, body = memo, audit = {}) {
 
 describe('explicit decision history', () => {
   it.each([
+    ['repairing a misspelled permission', memo.replace('公開可能', '公開可')],
     ['closing a gap between rows', memo.replace('| base SHA', '\n| base SHA')],
     ['removing a caption', memo.replace('| 項目', '補足\n| 項目')],
     ['restoring a label', memo.replace('head SHA', 'head　SHA')],
+    [
+      'repairing a decorated decision',
+      memo
+        .replace('### 差分検証メモ', '')
+        .replace('公開前判定 | 公開可能', '公**開前判**定 | 公**開可**能'),
+    ],
     ['closing a fence after the record', memo.slice(0, -1)],
     ['closing a comment after the record', `${memo}\n<!--`],
     ['correcting the heading', memo.replace('差分検証メモ', '差分検証メ')],
@@ -74,6 +81,10 @@ describe('explicit decision history', () => {
     ['a malformed draft without a decision', '### 差分検証メモ\n\n準備中'],
     ['an empty body', ''],
     ['a draft without a record', '準備中'],
+    [
+      'a note about the release process',
+      '公開手順を確認しました。判定はこれからです。',
+    ],
     ['a quoted example', `\n~~~~markdown\n${memo}\n~~~~`],
     ['a hold', memo.replace('公開可能', '公開保留')],
     ['an earlier release', memo.replace(tuple.holdEventId, 'CE_RELEASE_1')],

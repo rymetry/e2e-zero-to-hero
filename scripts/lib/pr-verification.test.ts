@@ -7692,6 +7692,14 @@ describe('canonical PR guide', () => {
     );
   });
 
+  it('shows the line of a non-binding label outside the record', () => {
+    const guide = render(
+      makeV3PrBody({ extraBody: '| head SHA の一致 | 確認済み |' }),
+    );
+    expect(guide).toContain('PR 本文 5 行目（表の外）');
+    expect(guide).toContain('| マージ後の自動配信見込み | 自動配信対象');
+  });
+
   it('points to hold requests in notes and outside the memo without stopping deployment', () => {
     const guide = render(
       makeV3PrBody({

@@ -1518,7 +1518,7 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
         ok: false,
         reason: 'MULTIPLE_MEMO_SECTIONS',
         diagnostic:
-          'PR 本文 30 行目の見出しが重複しています。差分検証メモを一つにまとめてください',
+          'PR 本文 29 行目の見出しが重複しています。差分検証メモを一つにまとめてください',
       });
     },
   );
