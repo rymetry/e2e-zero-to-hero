@@ -42,6 +42,8 @@ const ok = { ok: true, reason: 'OK' };
 describe('visible release records', () => {
   it.each([
     '`git rev-parse HEAD | cut -c1-40` で head SHA を確認',
+    'head SHA | 以下に説明する',
+    '## 差分検証メモの書き方',
     '| head SHA の一致 | 合格 |',
     '| head SHA 以降の追加コミット | - | 差分確認 | なし | 合格 | EV-0004 |',
     '| 公開前必須の全観点（結果の集計） | X-01 | 合格 |',
@@ -58,6 +60,20 @@ describe('visible release records', () => {
       expect(verifyEvidenceCommentBody(`${line}\n\n${proof}`)).toEqual(ok);
     },
   );
+
+  it.each([
+    `head SHA | ${'d'.repeat(40)}`,
+    '公開前判定 | 公開保留',
+    '項目 | 内容\n--- | ---\nhead SHA | 別の値',
+  ])('rejects a competing record without outer pipes (%s)', (line) => {
+    expect(check(`${memo()}\n\n${line}`)).toEqual({
+      ok: false,
+      reason: 'DUPLICATE_MEMO_ROW',
+    });
+    expect(verifyEvidenceCommentBody(`${proof}\n\n${line}`)).toEqual(
+      invalidProof,
+    );
+  });
 
   it.each(['文書のみ', 'pnpm test 成功', 'なし'])(
     'keeps an inline comment opener within its note cell (%s)',
@@ -87,6 +103,7 @@ describe('visible release records', () => {
     '<details><summary>取消済み</summary> 古い記録です。',
     '前回の記録です。<details>',
     '<details>取消済み',
+    '<details/>',
   ])('rejects a record in a disclosure with inline text (%s)', (start) => {
     const wrap = (body: string) => `${start}\n\n${body}\n\n</details>`;
     expect(check(wrap(memo()))).toEqual({
@@ -117,6 +134,16 @@ describe('visible release records', () => {
       expect(check(memo(`pnpm test 成功 ${ref}`))).toEqual({
         ok: false,
         reason: 'EVIDENCE_REFERENCE_INVALID',
+      });
+      const log = `pnpm test のログ \`${ref}\` が表示された`;
+      expect(check(memo(log))).toEqual(ok);
+      expect(check(memo(`${log} ${ref}`))).toEqual({
+        ok: false,
+        reason: 'EVIDENCE_REFERENCE_INVALID',
+      });
+      expect(check(memo(`${log} [詳細](https://example.org)`))).toEqual({
+        ok: false,
+        reason: 'EXTERNAL_EVIDENCE_URL_NOT_VERIFIABLE',
       });
       expect(check(`${memo()}\n\n## 参考\n\n${ref}`)).toEqual(ok);
     },

@@ -162,8 +162,13 @@ describe('formatReminderMarker & parseReminderMarker', () => {
   });
 });
 
+const htmlContainers = ['div', 'section', 'article', 'figure'].map(
+  (tag) => [tag, (text: string) => `<${tag}>\n\n${text}\n\n</${tag}>`] as const,
+);
+
 describe('reminder markers in examples', () => {
   it.each([
+    ...htmlContainers,
     ['preformatted HTML', (text: string) => `<pre>\n${text}\n</pre>`],
     [
       'HTML blockquote',
@@ -1547,6 +1552,7 @@ ${TRACKING_ISSUE_MARKER}
   });
 
   it.each([
+    ...htmlContainers,
     ['preformatted HTML', (text: string) => `<pre>\n${text}\n</pre>`],
     [
       'HTML blockquote',
