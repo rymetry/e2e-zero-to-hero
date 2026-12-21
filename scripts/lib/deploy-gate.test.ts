@@ -5067,6 +5067,9 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     );
     const releasedHold = makeReleasedHold();
     expect(
+      evaluateDeployHoldGate({ mode: 'rollback', holdState: releasedHold }),
+    ).toEqual({ ok: false, reason: 'HOLD_RELEASED' });
+    expect(
       evaluateDeployHoldGate({ mode: 'unknown', holdState: releasedHold }),
     ).toEqual({ ok: false, reason: 'INVALID_DEPLOY_MODE' });
     expect(
