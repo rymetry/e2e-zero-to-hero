@@ -167,6 +167,10 @@ expect_both deny 'git push origin'
 git -C "$repository" config --add remote.origin.push '^refs/heads/main'
 expect_both allow 'git push origin'
 git -C "$repository" config --unset-all remote.origin.push
+# --tags を取り消しても、先に指定した --all は残る。
+expect_both deny 'git push -f --all --tags --no-tags origin'
+expect_both deny 'git push -f --branches --tags --no-tags origin'
+expect_both allow 'git push -f --tags --no-tags origin'
 
 git -C "$repository" config branch.feature.remote origin
 git -C "$repository" config branch.feature.merge refs/heads/main
