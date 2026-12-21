@@ -17,6 +17,7 @@ import { fetchCompleteActionsList } from './actions-list.mjs';
 import { fetchLiveDependabotPrContext as defaultFetchLiveDependabotPrContext } from './dependabot-fetch.mjs';
 import { evaluateDependabotPolicy } from './lib/dependabot-policy.mjs';
 import {
+  assertDeploymentRecords,
   DEPLOY_MUTATING_JOB_NAMES,
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
@@ -40,6 +41,7 @@ import {
   parseCanonicalPrMemo,
   parseCloudflareApiPage,
   parseDeploymentPayload,
+  parseDeploymentState,
   parseHoldIssueGraphqlResponse,
   parseStrictIsoMs,
   parseStructuredKeyValues,
@@ -588,12 +590,6 @@ export function createDeployProductionCli(overrides = {}) {
         throw new Error('GitHub Deployments の GraphQL 取得に失敗しました');
       }
       for (const node of conn.nodes) {
-        if (
-          node.latestStatus !== null &&
-          typeof node.latestStatus?.state !== 'string'
-        ) {
-          throw new Error('GitHub Deployment の最新ステータスが不明です');
-        }
         const payload = parseDeploymentPayload(node.payload);
         all.push({
           databaseId: node.databaseId,
@@ -601,7 +597,7 @@ export function createDeployProductionCli(overrides = {}) {
           sha: node.commit?.oid ?? '',
           createdAt: node.createdAt ?? null,
           payload,
-          latestState: node.latestStatus?.state ?? null,
+          latestState: parseDeploymentState(node.latestStatus),
           latestDescription: node.latestStatus?.description ?? null,
         });
       }
@@ -621,53 +617,6 @@ export function createDeployProductionCli(overrides = {}) {
     const records = fetchReleaseDeployments(repo);
     assertDeploymentRecords(records);
     return records;
-  }
-
-  /**
-   * 復旧時だけは別の確定済み記録の破損を理由に、有効な未確定記録の照合を止めない。
-   * @param {ReturnType<typeof fetchReleaseDeployments>} records
-   * @param {{ pendingOnly?: boolean }} options
-   */
-  function assertDeploymentRecords(records, { pendingOnly = false } = {}) {
-    const ids = new Set();
-    for (const record of records) {
-      const { databaseId, environment, payload, latestState, sha } = record;
-      if (
-        !Number.isSafeInteger(databaseId) ||
-        databaseId < 1 ||
-        ids.has(databaseId)
-      ) {
-        throw new Error(
-          'production-release の配信記録が不正です（ID の重複または欠損）',
-        );
-      }
-      ids.add(databaseId);
-      if (
-        pendingOnly &&
-        ['SUCCESS', 'FAILURE', 'ERROR', 'INACTIVE'].includes(latestState)
-      )
-        continue;
-      if (
-        environment !== DEPLOY_RECORD_ENVIRONMENT ||
-        payload?.schema !== DEPLOY_RECORD_SCHEMA ||
-        !isSha40(sha) ||
-        payload.targetSha !== sha ||
-        (latestState !== null &&
-          ![
-            'QUEUED',
-            'PENDING',
-            'IN_PROGRESS',
-            'SUCCESS',
-            'FAILURE',
-            'ERROR',
-            'INACTIVE',
-          ].includes(latestState))
-      ) {
-        throw new Error(
-          '配信と停止確認に必要な production-release の配信記録が不正です',
-        );
-      }
-    }
   }
 
   /**

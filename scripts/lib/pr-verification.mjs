@@ -1076,17 +1076,20 @@ export function parseDeployStatusDescription(description) {
   };
 }
 
+/** @param {ProductionReleaseDeploymentNode} dep */
+export function toGuideDeploymentRecord(dep) {
+  return {
+    ...dep,
+    databaseId: dep.id,
+    payload: parseDeploymentPayload(dep.payload),
+  };
+}
+
 /**
  * @param {readonly ProductionReleaseDeploymentNode[]} deployments
  */
 export function deriveGuideDeploymentState(deployments) {
-  return deriveLiveDeploymentState(
-    deployments.map((dep) => ({
-      ...dep,
-      databaseId: dep.id,
-      payload: parseDeploymentPayload(dep.payload),
-    })),
-  );
+  return deriveLiveDeploymentState(deployments.map(toGuideDeploymentRecord));
 }
 
 /**

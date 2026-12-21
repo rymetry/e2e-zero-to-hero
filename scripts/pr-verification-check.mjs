@@ -15,8 +15,10 @@ import { fetchCompleteActionsList } from './actions-list.mjs';
 import { fetchLiveDependabotPrContext } from './dependabot-fetch.mjs';
 import { evaluateDependabotPolicy } from './lib/dependabot-policy.mjs';
 import {
+  assertDeploymentRecords,
   GITHUB_ACTIONS_APP_ID,
   HOLD_ISSUE_QUERY,
+  parseDeploymentState,
   parseHoldIssueGraphqlResponse,
   REQUIRED_CHECK_NAME,
   resolveExplicitDecisionTimestamp,
@@ -31,6 +33,7 @@ import {
   extractChapterMetadata,
   isDependabotPr,
   planVerificationGuide,
+  toGuideDeploymentRecord,
   validateReferencedEvidenceComment,
 } from './lib/pr-verification.mjs';
 import {
@@ -239,7 +242,7 @@ export function fetchProductionDeploymentsGraphql(owner, name, ghFn = gh) {
         id: node.databaseId,
         sha: node.commitOid,
         environment: node.environment,
-        latestState: node.latestStatus?.state ?? null,
+        latestState: parseDeploymentState(node.latestStatus),
         latestDescription: node.latestStatus?.description ?? null,
         latestStatusCreatedAt: node.latestStatus?.createdAt ?? null,
         payload: node.payload ?? null,
@@ -257,6 +260,7 @@ export function fetchProductionDeploymentsGraphql(owner, name, ghFn = gh) {
     cursor = nextCursor;
   }
 
+  assertDeploymentRecords(deployments.map(toGuideDeploymentRecord));
   return deployments;
 }
 

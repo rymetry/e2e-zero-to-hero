@@ -414,6 +414,62 @@ export function selectPendingBaseline(records) {
   return pending;
 }
 
+/** @param {{ state?: unknown } | null | undefined} latestStatus */
+export function parseDeploymentState(latestStatus) {
+  if (latestStatus === null) return null;
+  if (typeof latestStatus?.state !== 'string') {
+    throw new Error('GitHub Deployment の最新ステータスが不明です');
+  }
+  return latestStatus.state;
+}
+
+/**
+ * 復旧時だけは別の確定済み記録の破損を理由に、有効な未確定記録の照合を止めない。
+ * @param {Parameters<typeof deriveLiveDeploymentState>[0]} records
+ * @param {{ pendingOnly?: boolean }} options
+ */
+export function assertDeploymentRecords(records, { pendingOnly = false } = {}) {
+  const ids = new Set();
+  for (const record of records) {
+    const { databaseId, environment, payload, latestState, sha } = record;
+    if (
+      !Number.isSafeInteger(databaseId) ||
+      databaseId < 1 ||
+      ids.has(databaseId)
+    ) {
+      throw new Error(
+        'production-release の配信記録が不正です（ID の重複または欠損）',
+      );
+    }
+    ids.add(databaseId);
+    if (
+      pendingOnly &&
+      ['SUCCESS', 'FAILURE', 'ERROR', 'INACTIVE'].includes(latestState)
+    )
+      continue;
+    if (
+      environment !== DEPLOY_RECORD_ENVIRONMENT ||
+      payload?.schema !== DEPLOY_RECORD_SCHEMA ||
+      !isSha40(sha) ||
+      payload.targetSha !== sha ||
+      (latestState !== null &&
+        ![
+          'QUEUED',
+          'PENDING',
+          'IN_PROGRESS',
+          'SUCCESS',
+          'FAILURE',
+          'ERROR',
+          'INACTIVE',
+        ].includes(latestState))
+    ) {
+      throw new Error(
+        '配信と停止確認に必要な production-release の配信記録が不正です',
+      );
+    }
+  }
+}
+
 /**
  * 明示的な配信記録（production-release）から現在の稼働 SHA・最新切り戻し・未確定配信を算出する。
  * 稼働版の順序は Cloudflare 実配信時刻（cfDeployedAt）のみを使い、GitHub 登録時刻で代用しない。
