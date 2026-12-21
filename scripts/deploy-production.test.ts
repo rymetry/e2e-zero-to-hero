@@ -9461,6 +9461,12 @@ describe('approved single-record recovery', () => {
     const options = {
       running: true,
       otherJob: false,
+      activeRunId: self.id,
+      activeWorkflow: self.path,
+      activeJobName: 'deploy',
+      sourceRunId: 500,
+      sourceJobId: 510,
+      sourceJobRunId: 500,
       sourceCode: kind === 'missing-run' ? 404 : 200,
       sourceStatus: 'completed',
       sourceVisible: false,
@@ -9550,7 +9556,12 @@ describe('approved single-record recovery', () => {
           );
         }
         if (url.includes('/actions/runs?status=')) {
-          const runs = options.running ? [self] : [];
+          const activeRun = {
+            ...self,
+            id: options.activeRunId,
+            path: options.activeWorkflow,
+          };
+          const runs = options.running ? [activeRun] : [];
           if (options.missingActiveCount === 'workflow_runs')
             return { workflow_runs: runs };
           return { total_count: runs.length, workflow_runs: runs };
@@ -9569,16 +9580,22 @@ describe('approved single-record recovery', () => {
           if (options.nullRun) return null;
           if (options.sourceCode !== 200)
             throw new Error(`HTTP ${options.sourceCode}`);
-          return { id: 500, status: options.sourceStatus };
+          return { id: options.sourceRunId, status: options.sourceStatus };
         }
         if (url.endsWith('/actions/jobs/510')) {
           if (options.jobRunning)
             return { id: 510, run_id: 500, status: 'in_progress' };
           if (options.sourceCode === 404) throw new Error('HTTP 404');
-          return { id: 510, run_id: 500, status: 'completed' };
+          return {
+            id: options.sourceJobId,
+            run_id: options.sourceJobRunId,
+            status: 'completed',
+          };
         }
-        if (url.includes('/actions/runs/900/jobs?')) {
-          const jobs = [{ id: 910, name: 'deploy', status: 'in_progress' }];
+        if (url.includes(`/actions/runs/${options.activeRunId}/jobs?`)) {
+          const jobs = [
+            { id: 910, name: options.activeJobName, status: 'in_progress' },
+          ];
           if (options.otherJob)
             jobs.push({ ...jobs[0], id: 911, name: 'rollback' });
           if (options.missingActiveCount === 'jobs') return { jobs };
@@ -9740,17 +9757,30 @@ describe('approved single-record recovery', () => {
     expect(sent).toEqual([]);
   });
 
-  it.each([{ sourceStatus: 'in_progress' }, { sourceCode: 404 }])(
-    'requires a completed source run when recovering a duplicate deployment %j',
-    async (patch) => {
-      const { cli, options, sent } = scenario('duplicate', [
+  it.each([
+    [{ sourceStatus: 'in_progress' }, 'RECOVERY_SOURCE_RUN'],
+    [{ sourceCode: 404 }, 'RECOVERY_SOURCE_RUN'],
+    [{ sourceRunId: 501 }, 'RECOVERY_SOURCE_RUN'],
+    [{ sourceJobId: 511 }, 'RECOVERY_SOURCE_JOB'],
+    [{ sourceJobRunId: 501 }, 'RECOVERY_SOURCE_JOB'],
+    [{ activeRunId: 901 }, 'RECOVERY_ACTIVE_JOB'],
+    [{ activeJobName: 'rollback' }, 'RECOVERY_ACTIVE_JOB'],
+    [
+      { activeWorkflow: '.github/workflows/deploy-production.yml' },
+      'RECOVERY_ACTIVE_JOB',
+    ],
+  ] as const)(
+    'requires the completed source and the active manual deploy for duplicate recovery %j',
+    async (patch, error) => {
+      const { cli, options, sent, wrangler } = scenario('duplicate', [
         pending(),
         { ...pending(), databaseId: 202 },
         live(),
       ]);
       Object.assign(options, patch);
-      await expect(cli.run('reconcile')).rejects.toThrow('RECOVERY_SOURCE_RUN');
+      await expect(cli.run('reconcile')).rejects.toThrow(error);
       expect(sent).toEqual([]);
+      expect(wrangler).toEqual([]);
     },
   );
 
