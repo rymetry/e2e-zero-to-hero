@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   fetchProductionReleaseDeployments,
-  fetchTrackingIssues,
+  fetchTrackingHistory,
 } from '../post-deploy-remind.mjs';
 import {
   classifyPostDeployObservation,
@@ -1342,6 +1342,11 @@ describe('planPostDeployReminders & renderReminderComment', () => {
     ]).toEqual([`deploy-run-50:${SHA_C}`]);
   });
 
+  const trackingInput = {
+    allowedAuthors: [POST_DEPLOY_BOT_LOGIN],
+    targets: [{ deployEventId: 'deploy-run-1', targetSha: SHA_A }],
+  };
+
   it.each([
     ['no label', `${TRACKING_ISSUE_MARKER}\r\noperator note`],
     ['leading blank', `\r\n${renderTrackingIssueBody()}`],
@@ -1360,7 +1365,16 @@ describe('planPostDeployReminders & renderReminderComment', () => {
         state: 'open',
       };
       const unrelated = { ...unlabelled, number: 78, body: 'unrelated' };
-      const result = fetchTrackingIssues([POST_DEPLOY_BOT_LOGIN], (args) => {
+      const history = fetchTrackingHistory(trackingInput, (args) => {
+        if (args[1].includes('/issues/79/comments?'))
+          return args[1].endsWith('page=1')
+            ? [
+                {
+                  user: unlabelled.user,
+                  body: `operator note\n${formatReminderMarker('deploy-run-1', SHA_A)} \t\r\n`,
+                },
+              ]
+            : [];
         const query = new URL(args[1], 'https://api.github.com').searchParams;
         const page = query.get('page');
         expect(query.get('state')).toBe('all');
@@ -1370,7 +1384,9 @@ describe('planPostDeployReminders & renderReminderComment', () => {
             ? [unlabelled]
             : [];
       });
+      const result = history.openTrackingIssues;
       expect(result).toEqual([unlabelled]);
+      expect(history.unnotifiedTargets).toEqual([]);
       const targets = collectActualDeploymentTargets({
         githubDeployments: [
           {
@@ -1389,12 +1405,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
         planPostDeployReminders({
           targets,
           trackingIssueCandidates: result,
-          allTrackingIssueComments: [
-            {
-              user: { login: POST_DEPLOY_BOT_LOGIN },
-              body: `operator note\n${formatReminderMarker('deploy-run-1', SHA_A)} \t\r\n`,
-            },
-          ],
+          allTrackingIssueComments: history.allTrackingIssueComments,
         }),
       ).toEqual([]);
       expect(
@@ -1441,10 +1452,10 @@ describe('planPostDeployReminders & renderReminderComment', () => {
         }
         return path.endsWith('page=1') ? [issue] : [];
       };
-      expect(() => fetchTrackingIssues([user.login], fetch)).toThrow(
+      expect(() => fetchTrackingHistory(trackingInput, fetch)).toThrow(
         '追跡 Issue #10 の識別行を確認してください',
       );
-      expect(() => fetchTrackingIssues([user.login], fetch)).toThrow(
+      expect(() => fetchTrackingHistory(trackingInput, fetch)).toThrow(
         TRACKING_ISSUE_MARKER,
       );
     },
@@ -1456,7 +1467,7 @@ describe('planPostDeployReminders & renderReminderComment', () => {
     const issue = { number: 10, title: '記録', body: '', user, comments: 2 };
     const calls: string[] = [];
     const marker = formatReminderMarker('deploy-run-1', SHA_A);
-    const result = fetchTrackingIssues([user.login], ([, path]) => {
+    const result = fetchTrackingHistory(trackingInput, ([, path]) => {
       if (path.includes('/comments?')) {
         calls.push(path);
         return path.endsWith('page=1')
@@ -1475,7 +1486,8 @@ describe('planPostDeployReminders & renderReminderComment', () => {
           ]
         : [];
     });
-    expect(result).toEqual([]);
+    expect(result.openTrackingIssues).toEqual([]);
+    expect(result.unnotifiedTargets).toEqual(trackingInput.targets);
     expect(calls).toEqual(
       [1, 2].map(
         (page) =>
