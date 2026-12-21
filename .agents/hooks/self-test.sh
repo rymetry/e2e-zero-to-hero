@@ -300,6 +300,14 @@ expect 'pr-reminder emits guidance for gh pr create after closing heredoc' "0 $r
   "$(out="$(run_pr_reminder_claude $'cat <<-EOF > note.md\n\thello\n\tEOF\ngh pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder emits guidance after here-string (<<< is not a heredoc)' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_claude $'cat <<< "hello"\ngh pr create --fill')"; echo "$? $out")"
+for operator in '&>' '&>>'; do
+  expect "pr-reminder skips help after $operator redirection" '0 ' \
+    "$(out="$(run_pr_reminder_claude "gh pr create ${operator}/dev/null --help")"; echo "$? $out")"
+  expect "pr-reminder sees pr after $operator redirection" "0 $reminder_expected" \
+    "$(out="$(run_pr_reminder_codex "gh ${operator}/dev/null pr create --fill")"; echo "$? $out")"
+done
+expect 'pr-reminder keeps a background separator between commands' '0 ' \
+  "$(out="$(run_pr_reminder_codex 'gh & pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder recognizes quoted fragments of a command name' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_codex 'g"h" p"r" cre"ate" --fill')"; echo "$? $out")"
 expect 'pr-reminder recognizes single-quoted fragments of a command name' "0 $reminder_expected" \

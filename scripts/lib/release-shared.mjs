@@ -14,7 +14,7 @@ const EVIDENCE_HEADER =
   /^ {0,3}\|[ \t]*項目[ \t]*\|[ \t]*記入内容[ \t]*\|[ \t]*$/;
 const TABLE_DIVIDER = /^ {0,3}\|(?:[ \t]*:?-+:?[ \t]*\|){2}[ \t]*$/;
 
-const EMPTY_VALUE_PATTERN = /^[\s|:：\-=_~*`\u2014\u2013・/／、。.,]*$/;
+const EMPTY_VALUE_PATTERN = /^[\s+|:：\-=_~*`\u2014\u2013・/／、。.,]*$/;
 const NONE_VALUE_PATTERN =
   /^(?:なし|特になし|該当なし|未検証なし|未検証項目なし|未記入|（未記入）|\(未記入\)|none|n\/a)$/i;
 export const TEMPLATE_PLACEHOLDER_PATTERN =
@@ -43,7 +43,8 @@ const GITHUB_REPO_URL_PATTERN =
   /^(?:(?:https?:)?\/\/(?:www\.)?|www\.)github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(.*)$/i;
 const COMMENT_PATH_PATTERN =
   /^(?:issues|pull)\/([1-9]\d*)\/?(?:\?[^#]*)?#issuecomment-([1-9]\d*)$/i;
-const RUN_PATH_PATTERN = /^actions\/runs\/([1-9]\d*)(?:[/?#].*)?$/i;
+const RUN_PATH_PATTERN =
+  /^actions\/runs\/([1-9]\d*)(?:\/(?:jobs?|attempts)\/[1-9]\d*)?\/?(?:[?#].*)?$/i;
 const SHORT_COMMENT_REF_PATTERN = /#issuecomment-([1-9]\d*\b)?/g;
 const ANY_HTTP_URL_PATTERN =
   /(?:https?:\/\/|(?<![A-Za-z0-9_.:/-])(?:\/\/|www\.))(?:[^\s<>()"'`,[\]\u0080-\uffff]|\([^\s<>()"'[\]\u0080-\uffff]*\))+/gi;
@@ -1181,15 +1182,52 @@ function parseEvidenceReferences(
   )) {
     definitions.add(referenceLabel(label));
   }
-  // URL と短縮参照を境に要約を分け、参照だけの欄で未解決のラベルを見逃さない。
   let invalidEvidenceReference = hiddenReference === true;
+  /** @param {string} url */
+  function recordUrl(url) {
+    const github = GITHUB_REPO_URL_PATTERN.exec(url);
+    if (!github || github[1].toLowerCase() !== repo) {
+      externalUrls.add(url);
+    } else {
+      const comment = COMMENT_PATH_PATTERN.exec(github[2]);
+      const run = RUN_PATH_PATTERN.exec(github[2]);
+      if (comment && prNumber !== undefined && Number(comment[1]) !== prNumber)
+        invalidEvidenceReference = true;
+      const id = Number(comment?.[2] ?? run?.[1]);
+      if (!Number.isSafeInteger(id)) invalidEvidenceReference = true;
+      else if (comment) commentIds.add(id);
+      else runIds.add(id);
+    }
+  }
+
+  // 明示リンクは宛先全体を照合する。裸の URL に続く句読点と装飾だけを除く。
   const summaries = evidenceCell
-    .replace(/\[([^[\]]*)\]\(<?(?=(?:https?:)?\/\/)/gi, (_, label) => {
-      if (isNoneOrEmptyValue(label)) invalidEvidenceReference = true;
-      return '';
+    .replace(
+      /(!?)\[([^[\]]*)\]\(\s*(?:<((?:https?:)?\/\/[^<>\s]+)>|((?:https?:)?\/\/[^\s()<>]+))\s*\)/gi,
+      (_, image, label, angled, plain) => {
+        if (image || isNoneOrEmptyValue(label)) invalidEvidenceReference = true;
+        recordUrl(angled ?? plain);
+        return '\n';
+      },
+    )
+    .replace(HTML_TAG, (tag, _close, name) => {
+      if (name.toLowerCase() !== 'a') return tag;
+      for (const [, href] of tag.matchAll(/\shref\s*=\s*["']?([^"'\s>]*)/gi)) {
+        if (!/^(?:https?:)?\/\//i.test(href)) invalidEvidenceReference = true;
+        else recordUrl(href);
+      }
+      return ' ';
     })
-    .replace(ANY_HTTP_URL_PATTERN, '\n')
-    .replace(SHORT_COMMENT_REF_PATTERN, '\n')
+    .replace(ANY_HTTP_URL_PATTERN, (url) => {
+      recordUrl(url.replace(/[*.~!;:]+$/, ''));
+      return '\n';
+    })
+    .replace(SHORT_COMMENT_REF_PATTERN, (_, digits) => {
+      const id = Number(digits);
+      if (!Number.isSafeInteger(id)) invalidEvidenceReference = true;
+      else commentIds.add(id);
+      return '\n';
+    })
     .split('\n');
   invalidEvidenceReference ||= summaries.some((summary) => {
     const hasText = /[\p{L}\p{N}]/u.test(
@@ -1204,38 +1242,8 @@ function parseEvidenceReferences(
           ? ''
           : raw;
       });
-    return plain.includes('[');
+    return plain.includes('[') || /\w+:\/\//.test(plain);
   });
-  for (const [tag, , name] of evidenceCell.matchAll(HTML_TAG)) {
-    if (name.toLowerCase() !== 'a') continue;
-    for (const [, href] of tag.matchAll(/\shref\s*=\s*["']?([^"'\s>]*)/gi)) {
-      if (!/^(?:https?:)?\/\//i.test(href)) invalidEvidenceReference = true;
-    }
-  }
-
-  // URL 内のフラグメントを短縮参照として二重に拾わない。
-  const withoutUrls = evidenceCell.replace(ANY_HTTP_URL_PATTERN, (url) => {
-    const github = GITHUB_REPO_URL_PATTERN.exec(url.replace(/[*.~!;:]+$/, ''));
-    if (!github || github[1].toLowerCase() !== repo) {
-      externalUrls.add(url);
-    } else {
-      const comment = COMMENT_PATH_PATTERN.exec(github[2]);
-      const run = RUN_PATH_PATTERN.exec(github[2]);
-      if (comment && prNumber !== undefined && Number(comment[1]) !== prNumber)
-        invalidEvidenceReference = true;
-      const id = Number(comment?.[2] ?? run?.[1]);
-      if (!Number.isSafeInteger(id)) invalidEvidenceReference = true;
-      else if (comment) commentIds.add(id);
-      else runIds.add(id);
-    }
-    return ' ';
-  });
-  if (/\w+:\/\//.test(withoutUrls)) invalidEvidenceReference = true;
-  for (const match of withoutUrls.matchAll(SHORT_COMMENT_REF_PATTERN)) {
-    const id = Number(match[1]);
-    if (!Number.isSafeInteger(id)) invalidEvidenceReference = true;
-    else commentIds.add(id);
-  }
 
   /** @type {Array<{ kind: 'comment', commentId: number, repo: string } | { kind: 'run', runId: number, repo: string }>} */
   const evidenceRefs = [];

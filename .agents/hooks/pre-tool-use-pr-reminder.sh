@@ -97,7 +97,8 @@ matched="$(jq -r '
       if (.frames | length) > 0 and .group_depth == 0 then end_substitution
       else flush_cmd | .group_depth = ([.group_depth - 1, 0] | max)
       end
-    elif ($ch == ";" or $ch == "&" or $ch == "|" or $ch == "`") then
+    elif $ch == "&" then flush_word | .redir = "amp"
+    elif ($ch == ";" or $ch == "|" or $ch == "`") then
       flush_cmd
     else
       .tok += $ch | .has = true
@@ -147,6 +148,10 @@ matched="$(jq -r '
           elif $ch == "\\" then .esc = true
           elif $ch == "$" then .tok += $ch | .has = true | .dollar = true
           else .tok += $ch | .has = true
+          end
+        elif .redir == "amp" then
+          if $ch == ">" then .redir = "gt1"
+          else flush_cmd | consume_unquoted($ch)
           end
         elif .redir == "lt1" then
           if $ch == "<" then .redir = "lt2"

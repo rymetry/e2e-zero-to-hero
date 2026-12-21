@@ -250,6 +250,17 @@ function fetchLiveWorkflowState({ repo, ghJson = defaultGhJson }) {
       detail: 'ワークフロー状態の応答形式が不正です',
     };
   }
+  if (
+    !['active', 'disabled_manually', 'disabled_inactivity'].includes(
+      workflow.state,
+    )
+  ) {
+    return {
+      ok: false,
+      state: 'unknown',
+      detail: `ワークフロー状態の応答値が不正です: ${workflow.state}`,
+    };
+  }
   return { ok: true, state: workflow.state };
 }
 
@@ -988,15 +999,20 @@ export function runDependabotAutoMerge(deps = {}) {
       .map((pr) => pr.number);
 
     const lookupFailures = [
-      ...(pauseStatus.reason === 'PAUSE_STATUS_UNKNOWN'
-        ? [pauseStatus.reason]
+      ...(!workflowState.ok
+        ? [`初回のワークフロー状態: ${workflowState.detail}`]
+        : []),
+      ...(liveVarState.status === 'error'
+        ? [
+            `リポジトリ変数 ${PAUSED_VAR_NAME}: ${liveVarState.detail ?? '取得失敗'}`,
+          ]
         : []),
       ...beforeRuns.failures,
       ...initialPrs.failures,
       ...(afterRuns?.failures ?? []),
       ...(dryRun ? [] : verifiedPrs.failures),
       ...(!dryRun && !finalWorkflowState.ok
-        ? ['スイープ後のワークフロー状態']
+        ? [`スイープ後のワークフロー状態: ${finalWorkflowState.detail}`]
         : []),
     ];
     const workflowNotDisabled =
@@ -1007,6 +1023,8 @@ export function runDependabotAutoMerge(deps = {}) {
         : dryRun
           ? 'DRY_RUN'
           : workflowNotDisabled ||
+              liveVarState.status === 'false' ||
+              liveVarState.status === 'unset' ||
               otherActiveRuns.length > 0 ||
               failedPrs.length > 0 ||
               remainingAutoMergePrs.length > 0
@@ -1058,6 +1076,9 @@ export function runDependabotAutoMerge(deps = {}) {
           : ''
       }`,
       `- \`${PAUSED_VAR_NAME}\`: 起動時 env スナップショット=\`${envPausedNormalized}\` / ライブ参照=${liveVarState.label}`,
+      ...(liveVarState.status === 'false' || liveVarState.status === 'unset'
+        ? [`- 停止未完了: \`${PAUSED_VAR_NAME}\` を停止値に設定してください。`]
+        : []),
       `- 取得失敗: ${lookupFailures.join('、') || 'なし'}`,
       `- 対象オープン Dependabot PR 件数: ${initialPrs.complete ? initialPrs.items.length : '不明'}`,
       ...(dryRun

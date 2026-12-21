@@ -149,6 +149,18 @@ function makeHttpError(status: number, message: string) {
 }
 
 describe('checkLivePausedStatus', () => {
+  it('fails closed for an unknown live workflow state', () => {
+    const result = checkLivePausedStatus({
+      repo: REPO,
+      ghJson: () => ({ state: 'invalid' }),
+    });
+    expect(result).toMatchObject({
+      paused: true,
+      reason: 'PAUSE_STATUS_UNKNOWN',
+    });
+    expect(result.detail).toContain('invalid');
+  });
+
   it('returns ENV_PAUSED immediately when envPaused is true without calling API and describes env snapshot accurately', () => {
     let called = false;
     const res = checkLivePausedStatus({
@@ -1775,6 +1787,159 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
 });
 
 describe('runDependabotAutoMerge: --emergency-stop mode', () => {
+  it.each([
+    {
+      name: 'variable API error',
+      workflow: 'disabled_manually',
+      variable: 'error',
+      expected: 'STOP_INDETERMINATE',
+      detail: 'HTTP 500',
+    },
+    {
+      name: 'malformed variable response',
+      workflow: 'disabled_manually',
+      variable: 'malformed',
+      expected: 'STOP_INDETERMINATE',
+      detail: '応答形式',
+    },
+    {
+      name: 'unknown initial workflow state',
+      workflow: 'invalid',
+      variable: 'true',
+      expected: 'STOP_INDETERMINATE',
+      detail: 'invalid',
+    },
+    {
+      name: 'unknown final workflow state',
+      workflow: 'final-invalid',
+      variable: 'true',
+      expected: 'STOP_INDETERMINATE',
+      detail: 'invalid',
+    },
+    {
+      name: 'variable false',
+      workflow: 'disabled_manually',
+      variable: 'false',
+      expected: 'STOP_PENDING',
+      detail: 'false',
+    },
+    {
+      name: 'variable unset',
+      workflow: 'disabled_manually',
+      variable: 'unset',
+      expected: 'STOP_PENDING',
+      detail: '未設定',
+    },
+    {
+      name: 'variable true',
+      workflow: 'disabled_manually',
+      variable: 'true',
+      expected: 'STOP_CONFIRMED',
+      detail: 'true',
+    },
+    {
+      name: 'variable access forbidden',
+      workflow: 'disabled_manually',
+      variable: 'forbidden',
+      expected: 'STOP_CONFIRMED',
+      detail: 'HTTP 403',
+    },
+  ])(
+    'sweeps reservations and reports independent stop evidence: $name',
+    ({ workflow, variable, expected, detail }) => {
+      let reserved = true;
+      let disabled = 0;
+      let workflowReads = 0;
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const run = () =>
+        runDependabotAutoMerge({
+          argv: ['--emergency-stop'],
+          env: { GH_REPO: REPO },
+          ghJson: (args) => {
+            const path = args[1] ?? '';
+            if (path.endsWith('/actions/workflows/dependabot-auto-merge.yml')) {
+              workflowReads += 1;
+              return {
+                state:
+                  workflow === 'final-invalid'
+                    ? workflowReads === 1
+                      ? 'disabled_manually'
+                      : 'invalid'
+                    : workflow,
+              };
+            }
+            if (path.includes('/actions/variables/')) {
+              if (variable === 'error')
+                throw makeHttpError(500, 'Internal Server Error');
+              if (variable === 'unset') throw makeHttpError(404, 'Not Found');
+              if (variable === 'forbidden')
+                throw makeHttpError(
+                  403,
+                  'Resource not accessible by integration',
+                );
+              if (variable === 'malformed') return {};
+              return { value: variable };
+            }
+            if (path.includes('/runs?status='))
+              return { total_count: 0, workflow_runs: [] };
+            const query = args.join(' ');
+            if (query.includes('DisableDependabotAutoMerge')) {
+              reserved = false;
+              disabled += 1;
+              return {};
+            }
+            if (query.includes('ListOpenPullRequestsAutoMerge'))
+              return {
+                data: {
+                  repository: {
+                    pullRequests: {
+                      nodes: [
+                        {
+                          id: PR_NODE_ID,
+                          number: 101,
+                          author: {
+                            login: DEPENDABOT_LOGIN,
+                            __typename: 'Bot',
+                          },
+                          autoMergeRequest: reserved ? {} : null,
+                        },
+                      ],
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                    },
+                  },
+                },
+              };
+            if (query.includes('ReadDependabotAutoMergeState'))
+              return {
+                data: {
+                  repository: {
+                    pullRequest: {
+                      id: PR_NODE_ID,
+                      autoMergeRequest: reserved ? {} : null,
+                    },
+                  },
+                },
+              };
+            throw new Error(`Unexpected API: ${query}`);
+          },
+          writeOutputs: (out) => Object.assign(outputs, out),
+          appendStepSummary: (lines) => summary.push(...lines),
+          log: () => {},
+          warn: () => {},
+        });
+      if (expected === 'STOP_CONFIRMED')
+        expect(run()).toMatchObject({ stopStatus: expected });
+      else expect(run).toThrow(new RegExp(`stopStatus=${expected}`));
+      expect(disabled).toBe(1);
+      expect(outputs.stop_status).toBe(expected);
+      expect(outputs.remaining_auto_merge_count).toBe('0');
+      expect(summary.join('\n')).toContain(detail);
+      if (expected === 'STOP_INDETERMINATE')
+        expect(summary.join('\n')).not.toContain('取得失敗: なし');
+    },
+  );
+
   it.each([
     {
       name: 'short page',

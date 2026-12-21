@@ -6,6 +6,7 @@ import {
   parseDeploymentPayload,
   parseStrictIsoMs,
   parseStructuredKeyValues,
+  stripVisibleMarkdownIgnoredRegions,
 } from './release-shared.mjs';
 
 export { DEPLOY_RECORD_ENVIRONMENT, DEPLOY_RECORD_SCHEMA };
@@ -266,11 +267,32 @@ export function formatReminderMarker(deployEventId, sha) {
 }
 
 /**
+ * 識別行だけを一時的に通常の行へ置き換え、例示の中にない元の行を取り出す。
+ * 置換後もコメント終端を残し、入れ子に見えるコメントの後続行を巻き込まない。
+ * @param {string[]} lines
+ * @param {(line: string) => boolean} isMarker
+ * @returns {string[]}
+ */
+function standaloneReminderLines(lines, isMarker) {
+  const masked = lines.map((line, index) =>
+    isMarker(line) ? `post-deploy-marker-${index} -->` : line,
+  );
+  const outsideExamples = stripVisibleMarkdownIgnoredRegions(
+    masked.join('\n'),
+  ).split('\n');
+  return lines.map((line, index) =>
+    outsideExamples[index] === masked[index] ? line : '',
+  );
+}
+
+/**
  * @param {string | null | undefined} text
  * @returns {{ deployEventId: string, sha: string } | null}
  */
 export function parseReminderMarker(text) {
-  const lines = text?.split(/\r?\n/) ?? [];
+  const lines = standaloneReminderLines(text?.split(/\r?\n/) ?? [], (line) =>
+    REMINDER_MARKER_V2_LINE.test(line),
+  );
   const markers = lines.flatMap((line) => {
     const match = REMINDER_MARKER_V2_LINE.exec(line);
     return match ? [match] : [];
@@ -503,11 +525,15 @@ export function findTrackingIssueCandidates(
     )
       return false;
 
-    const lines = (issue.body ?? '')
+    const source = (issue.body ?? '')
       .split(/\r?\n/)
       .map((line) => line.trimEnd());
+    const lines = standaloneReminderLines(
+      source,
+      (line) => line === TRACKING_ISSUE_MARKER,
+    );
     const marker = lines.indexOf(TRACKING_ISSUE_MARKER);
-    const first = lines.findIndex((line) => line !== '');
+    const first = source.findIndex((line) => line !== '');
     const heading = `# ${TRACKING_ISSUE_TITLE}`;
     const originalTitle = issue.title === TRACKING_ISSUE_TITLE;
     const atStart = marker >= 0 && marker === first;

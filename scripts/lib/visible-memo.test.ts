@@ -85,6 +85,35 @@ describe('visible release records', () => {
 
   const run = 'https://github.com/owner/site/actions/runs/123';
   it.each([
+    `[CI](${run}/../456)`,
+    `[CI](${run}/%2e%2e/456)`,
+    `[CI](${run}。)`,
+    `[CI](${run}.)`,
+    `<a href="${run}。">CI</a>`,
+    `![CI](${run})`,
+    `[CI](${run}/broken)`,
+    '~~pnpm test~~ + ~~pnpm check~~',
+  ])(
+    'does not authorize a different destination or a missing result (%s)',
+    (value) => {
+      expect(check(memo(value))).toMatchObject({ ok: false });
+    },
+  );
+
+  it.each([
+    `[CI]( ${run} )`,
+    `[CI]( <${run}> )`,
+    `[CI](${run}/job/456#step:1:2)`,
+    `[CI](${run}/attempts/1)`,
+    `${run}。再確認済み`,
+  ])('checks the full run destination in %s', (value) => {
+    expect(check(memo(value))).toEqual(ok);
+    expect(parseCanonicalPrMemo(memo(value), repo)).toMatchObject({
+      memo: { evidenceRefs: [{ kind: 'run', runId: 123, repo }] },
+    });
+  });
+
+  it.each([
     `（記録参照） | ${run}`,
     '結果 | #issuecomment-123',
     `[](${run})`,
