@@ -302,6 +302,8 @@ expect 'pr-reminder emits guidance after here-string (<<< is not a heredoc)' "0 
   "$(out="$(run_pr_reminder_claude $'cat <<< "hello"\ngh pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder recognizes quoted fragments of a command name' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_codex 'g"h" p"r" cre"ate" --fill')"; echo "$? $out")"
+expect 'pr-reminder recognizes single-quoted fragments of a command name' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude "g'h' pr create --fill")"; echo "$? $out")"
 expect 'pr-reminder skips help when the command name contains quoted fragments' '0 ' \
   "$(out="$(run_pr_reminder_claude 'g"h" pr create --help')"; echo "$? $out")"
 expect 'pr-reminder recognizes an escaped character of a command name' "0 $reminder_expected" \
@@ -314,6 +316,8 @@ expect 'pr-reminder skips help after a file descriptor redirection' '0 ' \
   "$(out="$(run_pr_reminder_claude 'gh pr create 2>&1 --help')"; echo "$? $out")"
 expect 'pr-reminder emits guidance with a file redirection before pr' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_codex 'gh >log pr create --fill')"; echo "$? $out")"
+expect 'pr-reminder emits guidance with an input redirection before pr' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude 'gh <input pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder ignores a help flag spelling used as a redirection target' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_claude 'gh pr create >--help')"; echo "$? $out")"
 expect 'pr-reminder emits guidance after a pipeline and skips the redirection operand' "0 $reminder_expected" \
@@ -352,6 +356,16 @@ expect 'pr-reminder never blocks on invalid JSON' '0 ' \
   "$(out="$(printf 'not json gh pr create' | bash "$hooks_dir/pre-tool-use-pr-reminder.sh")"; echo "$? $out")"
 expect 'pr-reminder never blocks when jq is unavailable' '0 ' \
   "$(out="$(printf '{"tool_input":{"command":"gh pr create"}}' | env PATH=/nonexistent /bin/bash "$hooks_dir/pre-tool-use-pr-reminder.sh")"; echo "$? $out")"
+
+quoted_payload="$(jq -cn '{tool_input: {command: ("echo " + ("\"" * 31500))}}')"
+quoted_start_ms="$(jq -n '(now * 1000 | floor)')"
+quoted_out="$(printf '%s' "$quoted_payload" | bash "$hooks_dir/pre-tool-use-pr-reminder.sh")"
+quoted_rc=$?
+quoted_end_ms="$(jq -n '(now * 1000 | floor)')"
+quoted_elapsed_ms=$((quoted_end_ms - quoted_start_ms))
+expect 'pr-reminder skips large unrelated input with quoted text silently without blocking' '0 ' "$quoted_rc $quoted_out"
+expect 'pr-reminder skips large unrelated input with quoted text within 1000ms' yes \
+  "$([ "$quoted_elapsed_ms" -lt 1000 ] && echo yes || echo "no (${quoted_elapsed_ms}ms)")"
 
 large_payload="$(jq -cn '{tool_input: {command: ("gh pr create --body " + ("a" * 66000))}}')"
 large_start_ms="$(jq -n '(now * 1000 | floor)')"

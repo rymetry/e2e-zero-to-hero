@@ -13,7 +13,7 @@ case "$input" in
   *gh*pr*create*|*gh*pr*new*) ;;
   *\\*|*\'*)
     # 引用符とエスケープで分断されたコマンド名も候補に含める。
-    candidate="$(printf '%s' "$input" | tr -d "\\\\\"'")" || exit 0
+    candidate="$(printf '%s' "$input" | tr -d "\\\\\"'" 2>/dev/null)" || exit 0
     case "$candidate" in
       *gh*pr*create*|*gh*pr*new*) ;;
       *) exit 0 ;;
