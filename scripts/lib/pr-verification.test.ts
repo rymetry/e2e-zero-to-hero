@@ -2929,6 +2929,7 @@ describe('releaseContext guide rendering, cumulative impact, and auto-deploy rea
       });
       expect(guide).toContain(reason);
       expect(guide).toContain(action);
+      expect(guide).not.toContain('書式の訂正だけでは');
       expect(guide).not.toContain(other);
       expect(guide).not.toContain('有効な記録を確認済み');
       expect(guide).toContain('| マージ後の自動配信見込み | マージのみ');
@@ -7928,6 +7929,16 @@ describe('canonical PR guide', () => {
         }),
       ),
     ).toContain('| 記録状態 | 記録なし |');
+  });
+
+  it('distinguishes a shorthand issue reference from an ordinary numbered check', () => {
+    const bad = render(makeV3PrBody({ result: '観点 #3 を確認' }));
+    expect(bad).toContain('| 記録状態 | 書式の修正が必要 |');
+    expect(bad).toContain('#数字');
+    expect(bad).not.toContain('自動配信対象（');
+    const good = render(makeV3PrBody({ result: '観点 3 を確認' }));
+    expect(good).toContain('| 記録状態 | 有効な記録を確認済み |');
+    expect(good).toContain('| マージ後の自動配信見込み | 自動配信対象（');
   });
 
   it('names only verifiable targets when an evidence URL is invalid', () => {
