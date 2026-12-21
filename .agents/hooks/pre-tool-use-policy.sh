@@ -114,7 +114,6 @@ unquoted=${command_line//\"/}
 branch_changed=0
 split_reason='Blocked: ブランチ切り替え後の宛先を確認できません。切り替えと force push を別々に実行してください。'
 
-# Git は設定の各 refspec を宛先側から逆にたどり、得た送信元が除外指定に一致すると設定の変換を使わない。
 excluded() {
   local ref="$1" settings="$2" spec src key part sources=()
   while IFS= read -r spec; do
@@ -294,8 +293,14 @@ check_command() {
       git_option_value) state=git ;;
       repo_value) repo_option="$word"; state=push ;;
       push_option_value) state=push ;;
-      push)
+      push|push_positionals)
+        if [[ $state == push_positionals || $word != -?* ]]; then
+          # 最初の位置引数はリモートで、refspec はその後に続く。
+          if [ -z "$remote" ]; then remote="$word"; else refspecs+=("$word"); fi
+          continue
+        fi
         case "$word" in
+          --|--end-of-options) state=push_positionals ;;
           --force-if-includes) ;;
           --force-with-lease=*)
             # 参照名付きの lease は他の宛先を強制更新しない。
@@ -307,10 +312,15 @@ check_command() {
           --all|--branches) bulk='refs/heads/*' ;;
           --mirror) refspecs+=('+refs/*') ;;
           --tags) bulk='refs/tags/*' ;;
-          --delete) delete=1 ;;
-          --repo) state=repo_value ;;
-          --repo=*) repo_option="${word#*=}" ;;
-          -o|--push-option|--recurse-submodules|--exec|--receive-pack) state=push_option_value ;;
+          --de|--del|--dele|--delet|--delete) delete=1 ;;
+          --no-de|--no-del|--no-dele|--no-delet|--no-delete) delete=0 ;;
+          --rep|--repo) state=repo_value ;;
+          --rep=*|--repo=*) repo_option="${word#*=}" ;;
+          # 一意な省略形から完全な名前まで、=値 が付かないときだけ次の引数を読む。
+          --pu*)   [[ --push-option == "$word"* ]] && state=push_option_value ;;
+          --recu*) [[ --recurse-submodules == "$word"* ]] && state=push_option_value ;;
+          --rece*) [[ --receive-pack == "$word"* ]] && state=push_option_value ;;
+          --e*)    [[ --exec == "$word"* ]] && state=push_option_value ;;
           --*) ;;
           # -fo は次の引数を、-ofoo は foo を push オプションの値にする。
           -*)
@@ -318,21 +328,24 @@ check_command() {
             case "${word%%o*}" in *d*) delete=1 ;; esac
             if [ -z "${word#*o}" ]; then state=push_option_value; fi
             ;;
-          *)
-            # 最初の位置引数はリモートで、refspec はその後に続く。
-            if [ -z "$remote" ]; then remote="$word"; else refspecs+=("$word"); fi
-            ;;
         esac
         ;;
     esac
   done
 
-  [ "$state" = push ] || return
+  [[ $state == push || $state == push_positionals ]] || return
   remote=${remote:-$repo_option}
-  # --delete では、Git は引数を送信元として変換せず、そのまま削除先にする。
+  # --delete ではブランチ名をそのまま削除先にし、tag と直後の名前は一つのタグにまとめる。
   if [ "$delete" = 1 ]; then
     for i in "${!refspecs[@]}"; do
-      case "${refspecs[i]}" in *:*) ;; *) refspecs[i]=":${refspecs[i]}" ;; esac
+      case "${refspecs[i]}" in
+        tag)
+          [[ -n ${refspecs[i+1]-} ]] || break
+          unset 'refspecs[i]'
+          refspecs[i+1]=":refs/tags/${refspecs[i+1]}" ;;
+        *:*) ;;
+        *) refspecs[i]=":${refspecs[i]}" ;;
+      esac
     done
   fi
   if [[ $branch_changed == 1 && ${#refspecs[@]} == 0 ]]; then
