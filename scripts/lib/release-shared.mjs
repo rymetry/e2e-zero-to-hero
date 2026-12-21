@@ -9,6 +9,7 @@ const ISO_UTC_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 const MEMO_HEADING_PATTERN =
   /^ {0,3}###[ \t]+差分検証メモ(?:[ \t]+#+)?[ \t]*\r?$/;
+const MEMO_TITLES = new Set(['差分検証メモ']);
 const MEMO_HEADER = /^ {0,3}\|[ \t]*項目[ \t]*\|[ \t]*内容[ \t]*\|[ \t]*$/;
 const EVIDENCE_HEADER =
   /^ {0,3}\|[ \t]*項目[ \t]*\|[ \t]*記入内容[ \t]*\|[ \t]*$/;
@@ -21,6 +22,8 @@ export const TEMPLATE_PLACEHOLDER_PATTERN =
   /^(?:<[^<>\n]*\p{Script=Han}[^<>\n]*>|TBD|未記入|（未記入）|\(未記入\)|<!--.*-->)$|<EV-xxxx>/u;
 const BR_TAG_PATTERN = /<br\s*\/?>/gi;
 const HTML_TAG = /<(\/?)([a-z][\w-]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+const HTML_VOID_ELEMENT =
+  /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
 const HTML_TAG_AT = new RegExp(HTML_TAG.source, 'iy');
 const INVISIBLE_ENTITY =
   /&(?:[a-z]*space|nbsp|ensp|emsp(?:13|14)?|thinsp|hairsp|numsp|puncsp|tab|newline|shy|zwn?j|lrm|rlm|nobreak|af|it|ic|applyfunction|invisibletimes|invisiblecomma);/gi;
@@ -803,7 +806,10 @@ function scanVisibleMarkdown(markdown, topLevelOffsets) {
         if (tag[1]) {
           if (containers.at(-1)?.key === key) containers.pop();
         } else if (
-          !tag[0].endsWith('/>') &&
+          // HTML の非空要素は /> でも閉じない。通知識別行には最上位の行だけを使う。
+          (topLevelOffsets &&
+            htmlUntilBlank >= 0 &&
+            !HTML_VOID_ELEMENT.test(key)) ||
           /^(?:details|summary|del|s|strike|blockquote|pre|code|script|style|textarea|table)$/.test(
             key,
           )
@@ -1090,6 +1096,17 @@ function readReleaseRows(lines, source, memoStart) {
         );
       continue;
     }
+    // 表から離れた「head SHA | 説明」は列の区切りだけでは記録にならない。
+    if (
+      label.endsWith(' SHA') &&
+      !raw.startsWith('|') &&
+      !raw.endsWith('|') &&
+      cells.length === 1 &&
+      !lines[index - 1]?.trim() &&
+      !lines[index + 1]?.trim() &&
+      !/[a-f0-9]{40}/i.test(cells[0])
+    )
+      continue;
     if (
       !TABLE_ROW_LINE_PATTERN.test(line) ||
       !raw.endsWith('|') ||
@@ -1188,16 +1205,26 @@ function findMemoSection(lines, source) {
         /^ {0,3}(?:=+|-+)[ \t]*$/.test(lines[index + 1] ?? '')) &&
       containsLabel(line, '差分検証メモ')
     ) {
-      ambiguous = index;
+      const title = line
+        .replace(ATX_HEADING_PATTERN, '')
+        .replace(/\s+#+\s*$/, '');
+      let next = index + 1;
+      while (next < lines.length && !lines[next].trim()) next++;
+      if (
+        competingLabel(title, MEMO_TITLES) ||
+        (TABLE_ROW_LINE_PATTERN.test(lines[next] ?? '') &&
+          isReleaseRecordLine(lines[next]))
+      )
+        ambiguous = index;
     }
   }
-  if (start < 0) return { ok: false, reason: 'MISSING_MEMO_SECTION' };
   if (ambiguous >= 0)
     return memoProblem(
       ambiguous,
-      'の見出しを確認してください。差分検証メモの見出しは装飾せず一つだけ置いてください',
+      'の見出しを確認してください。「### 差分検証メモ」を装飾せず一つだけ置いてください',
       'INVALID_MEMO_HEADING',
     );
+  if (start < 0) return { ok: false, reason: 'MISSING_MEMO_SECTION' };
   while (start < lines.length && !lines[start].trim()) start++;
   if (!MEMO_HEADER.test(source[start] ?? ''))
     return memoProblem(
@@ -1386,16 +1413,18 @@ function parseEvidenceReferences(
     const hasText = /[\p{L}\p{N}]/u.test(
       summary.replace(HTML_TAG, '').replace(/\[[^[\]]*\]/g, ''),
     );
-    if (/(?:(?<!&)#|\bGH-)\d+\b/i.test(summary)) return true;
-    const plain = summary
-      .replace(/`+[^`]*`+/g, (part) => ' '.repeat(part.length))
-      .replace(/\[[^[\]]*\](?![[(])/g, (raw, offset) => {
-        const label = summary.slice(offset + 1, offset + raw.length - 1);
-        return (hasText || /\s/.test(label) || /^x$/i.test(label)) &&
-          !definitions.has(referenceLabel(label))
-          ? ''
-          : raw;
-      });
+    const outsideCode = summary.replace(
+      /(?<![\\`])(`+)(?!`)[^`]+\1(?!`)/g,
+      (part) => ' '.repeat(part.length),
+    );
+    if (/(?:(?<!&)#|\bGH-)\d+\b/i.test(outsideCode)) return true;
+    const plain = outsideCode.replace(/\[[^[\]]*\](?![[(])/g, (raw, offset) => {
+      const label = summary.slice(offset + 1, offset + raw.length - 1);
+      return (hasText || /\s/.test(label) || /^x$/i.test(label)) &&
+        !definitions.has(referenceLabel(label))
+        ? ''
+        : raw;
+    });
     return plain.includes('[') || /\w+:\/\//.test(plain);
   });
 

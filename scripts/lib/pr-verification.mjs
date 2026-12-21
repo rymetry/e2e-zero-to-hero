@@ -211,7 +211,9 @@ const BOT_COMMENT_PREFIXES = [GUIDE_MARKER_PREFIX, '<!-- post-deploy-check:'];
 
 const BASELINE_PENDING = 'なし（基準登録後に再記入）';
 const STANDALONE_HOLD_COMMENT_PATTERN =
-  /(?:(?:公開(?:前判定|可能|許可)?|配信|リリース|デプロイ)(?:を|は|の|に)?(?:一時|いったん|一旦)?(?:保留|取り?消|撤回|中止|停止|キャンセル|止め|取り?下げ|見送り?)|^取り?消)(?!し?線|管理|(?:を|の|は)?解除|の(?:手順|動作)|では|し?(?:ない|ません)|しなく|を取り?消)/;
+  /(?:公開(?:前判定|可能(?:の判定)?|許可)?|配信|リリース|デプロイ)(?:を|は|の|に|から)?(?:一時|いったん|一旦)?(?:保留|取り?消|撤回|中止|停止|キャンセル|止め|取り?下げ|見送|見合わせ|しないで)|^取り?消/g;
+const HOLD_REFERENCE_OR_NEGATION =
+  /^(?:し?線|管理|(?:を|の|は|でしたが)?解除|の(?:手順|動作)|では|に?し?(?:ない|ません)|しなく|を取り?消)/;
 
 const FRONTMATTER_BLOCK_PATTERN = /^---\n([\s\S]*?)\n---(?=\n|$)/;
 const ASSET_CHAPTER_REF_PATTERN =
@@ -1283,9 +1285,12 @@ export function findStandaloneOwnerHoldComments({
         !/^\|\s*公開前判定\s*\|/.test(text)
       )
         return false;
-      return STANDALONE_HOLD_COMMENT_PATTERN.test(
-        text.replace(/[\s*`_~]/g, ''),
-      );
+      const plain = text.replace(/[\s*`_~]/g, '');
+      for (const match of plain.matchAll(STANDALONE_HOLD_COMMENT_PATTERN)) {
+        const rest = plain.slice(match.index + match[0].length);
+        if (!HOLD_REFERENCE_OR_NEGATION.test(rest)) return true;
+      }
+      return false;
     });
     if (!requested) continue;
 
