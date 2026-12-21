@@ -1091,8 +1091,7 @@ export function evaluateDependabotPolicy({
 
   if (
     changedFiles.some(
-      (file) =>
-        file === 'tools/wrangler' || file.startsWith('tools/wrangler/'),
+      (file) => file === 'tools/wrangler' || file.startsWith('tools/wrangler/'),
     )
   ) {
     return ineligible(

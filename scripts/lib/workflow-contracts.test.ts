@@ -636,7 +636,9 @@ describe('workflow contracts', () => {
         cooldown?: unknown;
       }>;
     };
-    const pkg = JSON.parse(readFileSync('tools/wrangler/package.json', 'utf-8'));
+    const pkg = JSON.parse(
+      readFileSync('tools/wrangler/package.json', 'utf-8'),
+    );
     expect(pkg.devDependencies.wrangler).toMatch(/^\d+\.\d+\.\d+$/);
     expect(config.updates).toHaveLength(3);
     expect(
