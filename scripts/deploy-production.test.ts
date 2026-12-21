@@ -9464,6 +9464,8 @@ describe('approved single-record recovery', () => {
       sourceCode: kind === 'missing-run' ? 404 : 200,
       sourceStatus: 'completed',
       sourceVisible: false,
+      listedRun: self,
+      omitRunCount: false,
       missingPage: false,
       missingActiveCount: '',
       jobRunning: false,
@@ -9473,6 +9475,7 @@ describe('approved single-record recovery', () => {
       changed: false,
       closed: false,
       fenceClosed: false,
+      fenceReopened: false,
       dropWrite: false,
       publicSha: SHA_LIVE,
       createdOn: deployedAt,
@@ -9531,6 +9534,7 @@ describe('approved single-record recovery', () => {
         const url = args[1];
         if (args.join(' ').includes('issue(number:')) {
           holdReads += 1;
+          if (options.fenceReopened && holdReads > 1) return makeReopenedHold();
           return makeHoldIssueResponse(
             options.closed || (options.fenceClosed && holdReads > 1)
               ? 'RELEASED'
@@ -9553,8 +9557,9 @@ describe('approved single-record recovery', () => {
         }
         if (url.includes('/actions/runs?per_page=')) {
           const all = options.sourceVisible
-            ? [self, { ...self, id: 500 }]
-            : [self];
+            ? [options.listedRun, { ...self, id: 500 }]
+            : [options.listedRun];
+          if (options.omitRunCount) return { workflow_runs: all };
           return {
             total_count: all.length + Number(options.missingPage),
             workflow_runs: all,
@@ -9735,16 +9740,19 @@ describe('approved single-record recovery', () => {
     expect(sent).toEqual([]);
   });
 
-  it('requires a completed source run when recovering a duplicate deployment', async () => {
-    const { cli, options, sent } = scenario('duplicate', [
-      pending(),
-      { ...pending(), databaseId: 202 },
-      live(),
-    ]);
-    options.sourceStatus = 'in_progress';
-    await expect(cli.run('reconcile')).rejects.toThrow('RECOVERY_SOURCE_RUN');
-    expect(sent).toEqual([]);
-  });
+  it.each([{ sourceStatus: 'in_progress' }, { sourceCode: 404 }])(
+    'requires a completed source run when recovering a duplicate deployment %j',
+    async (patch) => {
+      const { cli, options, sent } = scenario('duplicate', [
+        pending(),
+        { ...pending(), databaseId: 202 },
+        live(),
+      ]);
+      Object.assign(options, patch);
+      await expect(cli.run('reconcile')).rejects.toThrow('RECOVERY_SOURCE_RUN');
+      expect(sent).toEqual([]);
+    },
+  );
 
   it('removes only the named duplicate and leaves its unfinished twin pending', async () => {
     const { cli, sent, comments, options } = scenario('duplicate', [
@@ -9798,7 +9806,10 @@ describe('approved single-record recovery', () => {
     [{ sourceCode: 403 }, 'SOURCE_RUN'],
     [{ sourceCode: 502 }, 'SOURCE_RUN'],
     [{ sourceCode: 200, sourceStatus: 'in_progress' }, 'SOURCE_RUN'],
+    [{ sourceCode: 200 }, 'RECOVERY_SOURCE_RUN'],
     [{ sourceVisible: true }, 'SOURCE_RUN'],
+    [{ omitRunCount: true }, 'total_count が不正です'],
+    [{ fenceReopened: true }, 'RECOVERY_HOLD: HOLD_EVENT_ID_MISMATCH'],
     [{ missingPage: true }, 'total_count'],
     [{ missingActiveCount: 'workflow_runs' }, 'total_count'],
     [{ missingActiveCount: 'jobs' }, 'total_count'],
@@ -9814,6 +9825,98 @@ describe('approved single-record recovery', () => {
     const { cli, options, sent } = scenario();
     Object.assign(options, patch);
     await expect(cli.cmdReconcile()).rejects.toThrow(error);
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    { id: 901 },
+    { status: 'completed' },
+    { path: '.github/workflows/deploy-production.yml' },
+  ])(
+    'requires the active manual run in the unfiltered list %j',
+    async (patch) => {
+      const { cli, options, sent } = scenario();
+      options.listedRun = { ...options.listedRun, ...patch };
+      await expect(cli.cmdReconcile()).rejects.toThrow('RECOVERY_SOURCE_RUN');
+      expect(sent).toEqual([]);
+    },
+  );
+
+  const auditPrefix = 'v1 recovery=missing-run target=201 run=900 reason=';
+  const longestReason = 'x'.repeat(140 - auditPrefix.length);
+  it.each([
+    { GITHUB_RUN_ID: '0' },
+    { GITHUB_RUN_ID: '1.5' },
+    { DEPLOY_REASON: '   ' },
+    { DEPLOY_REASON: 'first\nsecond' },
+    { DEPLOY_REASON: 'first\rsecond' },
+    { DEPLOY_REASON: 'first\u2028second' },
+    { DEPLOY_REASON: 'first\u2029second' },
+    { DEPLOY_REASON: `${longestReason}x` },
+  ])('refuses invalid audit input before writing %j', async (patch) => {
+    const { cli, sent, env } = scenario();
+    Object.assign(env, patch);
+    await expect(cli.cmdReconcile()).rejects.toThrow('RECOVERY_INPUT');
+    expect(sent).toEqual([]);
+  });
+
+  it('accepts a single-line audit entry of exactly 140 characters', async () => {
+    const { cli, sent, env, outputs } = scenario();
+    env.DEPLOY_REASON = longestReason;
+    await cli.cmdReconcile();
+    expect(outputs).toEqual({ outcome: 'cleared' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      payload: { description: auditPrefix + longestReason },
+    });
+  });
+
+  it('points to the invalid record outside the approved recovery target', async () => {
+    const { cli, sent } = scenario('exclude-failed', [
+      legacy(),
+      { ...legacy(), databaseId: 202 },
+      live(),
+    ]);
+    await expect(cli.cmdReconcile()).rejects.toThrow(
+      '配信記録が不正です（GitHub Deployment #202）',
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it('identifies the recovery target and recorded success when the live SHA drifts', async () => {
+    const { cli, options, sent } = scenario('exclude-failed', [
+      legacy(),
+      live(),
+    ]);
+    options.publicSha = SHA_OTHER;
+    await expect(cli.cmdReconcile()).rejects.toThrow(
+      /RECOVERY_LIVE_MISMATCH: .*（復旧対象 #201、GitHub の最新成功記録 #101）/,
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it('names only the recovery target when no successful deployment exists', async () => {
+    const { cli, options, sent, env } = scenario('missing-run', [
+      interruptedSeed(),
+    ]);
+    env.CONFIRM_NOT_DEPLOYED_ON_CLOUDFLARE = 'false';
+    options.publicSha = SHA_OTHER;
+    await expect(cli.cmdReconcile()).rejects.toThrow(
+      /RECOVERY_LIVE_MISMATCH: .*（復旧対象 #201）$/,
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it('identifies the invalid record blocking rollback', async () => {
+    const { cli, sent, wrangler, env } = scenario('exclude-failed', [
+      legacy(),
+      live(),
+    ]);
+    env.TARGET_SHA = SHA_PREV;
+    await expect(cli.cmdRollback()).rejects.toThrow(
+      '配信記録が不正です（GitHub Deployment #201）',
+    );
+    expect(wrangler).toEqual([]);
     expect(sent).toEqual([]);
   });
 
