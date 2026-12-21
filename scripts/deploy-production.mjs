@@ -2307,17 +2307,10 @@ export function createDeployProductionCli(overrides = {}) {
     if (!missing) return;
     // 絞り込み付きの検索は結果に上限がある。全件の取得と、自分の実行が見えていることを別途確かめる。
     const runs = fetchCompleteActionsList(
-      (page) => {
-        const response = ghJson([
-          'api',
-          `repos/${repo}/actions/runs?per_page=100&page=${page}`,
-        ]);
-        if (!Number.isSafeInteger(response?.total_count))
-          throw new Error('RECOVERY_SOURCE_RUN: total_count が不正です');
-        return response;
-      },
+      (page) =>
+        ghJson(['api', `repos/${repo}/actions/runs?per_page=100&page=${page}`]),
       'workflow_runs',
-      '復旧時の実行一覧',
+      'RECOVERY_SOURCE_RUN: 復旧時の実行一覧',
     );
     if (
       runs.some((r) => r.id === runId) ||
