@@ -16,11 +16,11 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { fetchCompleteActionsList } from './actions-list.mjs';
 import { fetchLiveDependabotPrContext as defaultFetchLiveDependabotPrContext } from './dependabot-fetch.mjs';
+import { verifyRecoveryReceipt } from './deployment-history.mjs';
 import { evaluateDependabotPolicy } from './lib/dependabot-policy.mjs';
 import {
   assertDeploymentRecords,
   assertRecoveryObservation,
-  assertRecoveryStatuses,
   DEPLOY_MUTATING_JOB_NAMES,
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
@@ -46,7 +46,6 @@ import {
   parseStructuredKeyValues,
   planDeploymentRecovery,
   REQUIRED_CHECK_NAME,
-  recoveryReceipt,
   selectHighestEligibleCommit,
   selectPendingBaseline,
   validateRollbackTarget,
@@ -186,6 +185,7 @@ const GATE_DIFF_WATCHED_PATHS = Object.freeze([
   'wrangler.jsonc',
   'scripts/deploy-production.mjs',
   'scripts/actions-list.mjs',
+  'scripts/deployment-history.mjs',
   'scripts/lib/deploy-gate.mjs',
   'scripts/lib/release-hold.mjs',
   'scripts/lib/release-shared.mjs',
@@ -433,32 +433,6 @@ export function parseTargetDeploymentId(rawValue) {
     throw new Error(`TARGET_DEPLOYMENT_ID が安全な整数範囲外です: ${trimmed}`);
   }
   return parsed;
-}
-
-/**
- * @param {string} repo
- * @param {Parameters<typeof assertRecoveryStatuses>[0]} record
- * @param {(args:string[])=>any} ghJson
- * @param {string} [requestedKind]
- */
-export function verifyRecoveryReceipt(repo, record, ghJson, requestedKind) {
-  const kind = requestedKind ?? recoveryReceipt(record)?.kind;
-  if (!kind) {
-    if (record.latestDescription?.startsWith('v1 recovery='))
-      throw new Error('RECOVERY_STATUS: 対象と監査記録が一致しません');
-    return;
-  }
-  // 追記する 1 件も含め、全履歴を 1 ページで読み戻せる場合に限る。
-  const statuses = ghJson([
-    'api',
-    `repos/${repo}/deployments/${record.databaseId}/statuses?per_page=100&page=1`,
-  ]);
-  if (
-    !Array.isArray(statuses) ||
-    statuses.length + (requestedKind ? 1 : 0) >= 100
-  )
-    throw new Error('RECOVERY_STATUS: 全履歴を取得できません');
-  assertRecoveryStatuses(record, statuses, kind, repo);
 }
 
 /**

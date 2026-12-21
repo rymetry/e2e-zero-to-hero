@@ -3525,6 +3525,7 @@ describe('strict artifact manifest, hold-status, and cmdDeploy fail-closed guard
       'wrangler.jsonc',
       'scripts/deploy-production.mjs',
       'scripts/actions-list.mjs',
+      'scripts/deployment-history.mjs',
       'scripts/lib/deploy-gate.mjs',
       'scripts/lib/release-hold.mjs',
       'scripts/lib/release-shared.mjs',

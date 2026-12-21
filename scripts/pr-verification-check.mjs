@@ -13,6 +13,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fetchCompleteActionsList } from './actions-list.mjs';
 import { fetchLiveDependabotPrContext } from './dependabot-fetch.mjs';
+import { verifyRecoveryReceipt } from './deployment-history.mjs';
 import { evaluateDependabotPolicy } from './lib/dependabot-policy.mjs';
 import {
   assertDeploymentRecords,
@@ -263,7 +264,10 @@ export function fetchProductionDeploymentsGraphql(owner, name, ghFn = gh) {
     cursor = nextCursor;
   }
 
-  assertDeploymentRecords(deployments.map(toGuideDeploymentRecord));
+  const records = deployments.map(toGuideDeploymentRecord);
+  assertDeploymentRecords(records);
+  for (const record of records)
+    verifyRecoveryReceipt(`${owner}/${name}`, record, ghFn);
   return deployments;
 }
 
