@@ -9731,6 +9731,76 @@ describe('approved single-record recovery', () => {
     },
   );
 
+  it.each([false, true])(
+    'checks complete run history before excluding an old failure with a deleted source (visible %s)',
+    async (visible) => {
+      const old = legacy();
+      old.payload = JSON.stringify({
+        ...JSON.parse(pending('FAILURE').payload),
+        schema: 'deploy-record-v1',
+      });
+      const { cli, options, sent, outputs } = scenario('exclude-failed', [
+        old,
+        live(),
+      ]);
+      options.sourceCode = 404;
+      options.sourceVisible = visible;
+      if (visible) {
+        await expect(cli.cmdReconcile()).rejects.toThrow('RECOVERY_SOURCE_RUN');
+        expect(sent).toEqual([]);
+        return;
+      }
+      await cli.cmdReconcile();
+      expect(outputs).toEqual({ outcome: 'cleared' });
+      expect(sent).toHaveLength(1);
+    },
+  );
+
+  it.each(['first-build', 'different', ''])(
+    'requires the recorded legacy build to recover the first interrupted rollout (input %j)',
+    async (buildId) => {
+      const baseline = live();
+      baseline.payload = JSON.stringify({
+        schema: DEPLOY_RECORD_SCHEMA,
+        deployMode: 'baseline',
+        targetSha: SHA_LIVE,
+        deployRequestId: 'baseline-111111111111',
+        sourceRunId: 400,
+        baseDeployedSha: null,
+        preReleaseDecision: '未確認',
+        notifyPostDeploy: false,
+        claimedAt: '2026-12-19T01:01:00Z',
+        cfDeployedAt: deployedAt,
+        cfVersionId: CF_VER_LIVE,
+        cfDeploymentId: CF_DEP_LIVE,
+        baselineShaVerification: 'legacy-build-record',
+        legacyBaselineBuildId: 'first-build',
+        legacyBuildInfoEvidence: 'http-404',
+        reason: 'old workers build',
+      });
+
+      const { cli, env, sent, options, outputs, comments } = scenario(
+        'missing-run',
+        [pending(), baseline],
+      );
+      options.missingPublic = true;
+      env.LEGACY_BASELINE_BUILD_ID = buildId;
+      if (buildId !== 'first-build') {
+        await expect(cli.cmdReconcile()).rejects.toThrow(
+          'RECOVERY_LIVE_MISMATCH',
+        );
+        expect(sent).toEqual([]);
+        return;
+      }
+      await cli.cmdReconcile();
+      expect(outputs).toEqual({ outcome: 'cleared' });
+      expect(sent).toHaveLength(1);
+      options.running = false;
+      cli.cmdHoldStatus();
+      expect(comments[0]).toContain('STOP_CONFIRMED');
+    },
+  );
+
   it('does not accept a missing public SHA for a modern live deployment', async () => {
     const { cli, env, sent, options } = scenario();
     options.missingPublic = true;
