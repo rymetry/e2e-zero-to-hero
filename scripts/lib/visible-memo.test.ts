@@ -80,7 +80,9 @@ describe('visible release records', () => {
     '\\| 公開前判定 | 公開保留 |',
     '| 公開前必須結果（訂正） | 不合格 |',
     '追記\n訂正した公開前必須結果 | 不合格',
+    '##　追記\n公開前判定の訂正 | 公開保留',
     '| --- | --- |\n| head SHA（訂正） | 旧版 |',
+    `| head SHA の訂正 | ${'d'.repeat(40)} |`,
   ])('rejects conflicting rows in the same rendered table (%s)', (row) => {
     expect(check(`${memo()}\n${row}`)).toEqual({
       ok: false,
@@ -98,8 +100,13 @@ describe('visible release records', () => {
     },
   );
 
-  it('accepts supporting rows within the evidence table', () => {
-    const detail = '| 公開前必須の全観点（結果の集計） | X-01 | 合格 |';
+  it.each([
+    '| 公開前必須の全観点（結果の集計） | X-01 | 合格 |',
+    '| head SHA の一致 | 合格 |',
+    '| 公開前判定と配信後確認 | 本文を参照 |',
+    '| 公開前必須結果の確認方法 | 本文を参照 |',
+    '| PR 本文の `公開前判定` 欄 | - | 確認 |',
+  ])('accepts supporting rows within the evidence table (%s)', (detail) => {
     expect(verifyEvidenceCommentBody(`${proof}\n${detail}`)).toEqual(ok);
   });
 
