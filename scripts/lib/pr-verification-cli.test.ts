@@ -97,7 +97,7 @@ function runGuide(
   const range = (sha: string) => {
     const commits = [
       shared,
-      ...(mode === 'outage' ? ['a'.repeat(40), 'b'.repeat(40)] : []),
+      ...(mode.endsWith('outage') ? ['a'.repeat(40), 'b'.repeat(40)] : []),
       sha,
     ].map((sha) => ({ sha }));
     return JSON.stringify({
@@ -128,6 +128,15 @@ function runGuide(
       join(dir, 'gh'),
       `#!/bin/sh
 echo "$2" >> "$CALLS"
+case "$MODE:$2" in
+  transient:*/commits/*/pulls*)
+      count=0
+      while read -r call; do
+        case "$call" in */commits/*/pulls*) count=$((count + 1)) ;; esac
+      done < "$CALLS"
+      if [ "$count" -le 3 ]; then echo 'gh: failed (HTTP 502)' >&2; exit 1; fi
+    ;;
+esac
 case "$2" in
   */actions/runs/52/jobs*) ${jobs ? `echo '${JSON.stringify(jobs)}'` : "echo 'gh: unavailable (HTTP 503)' >&2; exit 1"} ;;
   graphql)
@@ -156,8 +165,10 @@ case "$2" in
   */compare/${live}...${firstBase}) echo '${range(firstBase)}' ;;
   */compare/${live}...${secondBase}) echo '${range(secondBase)}' ;;
   ${mode === 'outage' ? "*/commits/*/pulls*) echo 'gh: failed (HTTP 403)' >&2; exit 1 ;;" : ''}
-  ${mode === 'partial' ? `*/commits/${shared}/pulls*) echo 'gh: failed (HTTP 502)' >&2; exit 1 ;;` : ''}
-  */commits/${shared}/pulls*) echo '[{"number":77,"base":{"ref":"main"},"merged_at":"2026-12-18T01:00:00Z"}]' ;;
+  ${mode === 'server-outage' ? "*/commits/*/pulls*) echo 'gh: failed (HTTP 503)' >&2; exit 1 ;;" : ''}
+  */commits/${shared}/pulls*)
+    if [ "$MODE" = partial ]; then echo 'gh: failed (HTTP 502)' >&2; exit 1; fi
+    echo '[{"number":77,"base":{"ref":"main"},"merged_at":"2026-12-18T01:00:00Z"}]' ;;
   */commits/*/pulls*) echo '[{"number":88,"base":{"ref":"main"},"merged_at":"2026-12-19T01:00:00Z"}]' ;;
   *) echo "unexpected $2" >&2; exit 1 ;;
 esac
@@ -181,7 +192,7 @@ esac
         },
       },
     );
-    expect(result.status, result.stderr).toBe(mode === 'outage' ? 1 : 0);
+    expect(result.status, result.stderr).toBe(mode.endsWith('outage') ? 1 : 0);
     return { ...result, calls: readFileSync(calls, 'utf8').trim().split('\n') };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -277,28 +288,54 @@ describe('PR guide CLI', () => {
     expect([stdout, stderr].join('\n')).not.toContain('private');
   });
 
-  it('reports a failed shared lookup for every affected PR without querying it again', () => {
+  it('recovers from three transient server errors without skipping any affected PR', () => {
+    const { calls, stdout, stderr } = runGuide(
+      'schedule',
+      undefined,
+      'transient',
+    );
+    const lookups = calls.filter(
+      (path) => path.includes('/commits/') && path.endsWith('page=1'),
+    );
+    expect(lookups).toEqual(
+      [shared, shared, shared, shared, firstBase, secondBase].map(
+        (sha) =>
+          `repos/{owner}/{repo}/commits/${sha}/pulls?per_page=100&page=1`,
+      ),
+    );
+    expect(stdout.match(/未配信 PR（2 件）/g)).toHaveLength(3);
+    expect(stdout).not.toContain('HTTP 502');
+    expect(stderr.match(/HTTP 502/g)).toHaveLength(3);
+  });
+
+  it('shares a failed lookup after exhausting the server retry budget', () => {
     const { calls, stdout } = runGuide('schedule', undefined, 'partial');
     expect(
       calls.filter((path) => path.includes(`/commits/${shared}/pulls`)),
-    ).toHaveLength(1);
+    ).toHaveLength(4);
     expect(stdout.match(/未配信の累積範囲.*HTTP 502/g)).toHaveLength(3);
     expect(stdout.match(/未配信 PR（1 件）/g)).toHaveLength(3);
   });
 
-  it('stops repeated failures across bases, reports the partial results and fails the sweep', () => {
-    const { calls, stdout, stderr } = runGuide('schedule', undefined, 'outage');
-    expect(
-      calls.filter(
-        (path) => path.includes('/commits/') && path.includes('/pulls?'),
-      ),
-    ).toHaveLength(3);
-    expect(
-      stdout.match(/未配信の累積範囲.*確認不能.*照会を中断/g),
-    ).toHaveLength(3);
-    expect(stderr).toContain('PR 照会を中断');
-    expect(stderr).toContain('HTTP 403');
-  });
+  it.each([
+    ['outage', 403, 3],
+    ['server-outage', 503, 6],
+  ] as const)(
+    'stops repeated failures across bases and fails the sweep: %s',
+    (mode, status, attempts) => {
+      const { calls, stdout, stderr } = runGuide('schedule', undefined, mode);
+      expect(
+        calls.filter(
+          (path) => path.includes('/commits/') && path.includes('/pulls?'),
+        ),
+      ).toHaveLength(attempts);
+      expect(
+        stdout.match(/未配信の累積範囲.*確認不能.*照会を中断/g),
+      ).toHaveLength(3);
+      expect(stderr).toContain('PR 照会を中断');
+      expect(stderr).toContain(`HTTP ${status}`);
+    },
+  );
 
   const skipped = {
     id: 1,
