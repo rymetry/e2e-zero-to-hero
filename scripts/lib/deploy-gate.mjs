@@ -509,8 +509,9 @@ export function assertRecoveryObservation(
       !needsBackfill &&
       (live.sha !== input.sha || !matchesCurrent(live)))
   ) {
+    const recorded = live ? `、GitHub の最新成功記録 #${live.databaseId}` : '';
     throw new Error(
-      'RECOVERY_LIVE_MISMATCH: 入力、Cloudflare の稼働版、公開 SHA、GitHub 記録を再確認してください',
+      `RECOVERY_LIVE_MISMATCH: 入力、Cloudflare の稼働版、公開 SHA、GitHub 記録を再確認してください（復旧対象 #${target.databaseId}${recorded}）`,
     );
   }
   if (!live || FAILED_STATES.includes(target.latestState)) return;
@@ -591,7 +592,7 @@ export function assertDeploymentRecords(records, { pendingOnly = false } = {}) {
       (!terminal && !GRAPHQL_PENDING_STATES.includes(latestState))
     ) {
       throw new Error(
-        '配信と停止確認に必要な production-release の配信記録が不正です',
+        `配信と停止確認に必要な production-release の配信記録が不正です（GitHub Deployment #${databaseId}）`,
       );
     }
   }
