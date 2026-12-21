@@ -9305,6 +9305,8 @@ describe('approved single-record recovery', () => {
       missingPage: false,
       jobRunning: false,
       restFailed: false,
+      nullRun: false,
+      missingPublic: false,
       changed: false,
       closed: false,
       dropWrite: false,
@@ -9322,6 +9324,8 @@ describe('approved single-record recovery', () => {
       RELEASE_HOLD_ISSUE_NUMBER: '99',
       HOLD_STATUS_TRIGGER: 'workflow_dispatch',
       RECOVERY_KIND: kind,
+      ROLLBACK_VERSION_ID: CF_VER_PREV,
+      LEGACY_BASELINE_BUILD_ID: '',
       TARGET_DEPLOYMENT_ID: '201',
       DEPLOY_REASON: '削除と配信履歴を管理者が確認',
       TARGET_SHA: SHA_LIVE,
@@ -9353,7 +9357,7 @@ describe('approved single-record recovery', () => {
       message: `deployRequestId=${options.tag} mode=forward targetSha=${SHA_LIVE}`,
       versions: [{ versionId: CF_VER_LIVE, percentage: 100 }],
     };
-    const cfDeployments = [current];
+    const wrangler: string[][] = [];
     let reads = 0;
     const cli = createDeployProductionCli({
       env,
@@ -9385,6 +9389,7 @@ describe('approved single-record recovery', () => {
           };
         }
         if (url.endsWith('/actions/runs/500')) {
+          if (options.nullRun) return null;
           if (options.sourceCode !== 200)
             throw new Error(`HTTP ${options.sourceCode}`);
           return { id: 500, status: options.sourceStatus };
@@ -9412,6 +9417,7 @@ describe('approved single-record recovery', () => {
         if (path.endsWith('/comments'))
           return comments.push((payload as { body: string }).body);
         sent.push({ method, path, payload });
+        if (path.endsWith('/deployments')) return { id: 301, sha: SHA_PREV };
         const status = {
           ...(payload as { state: string; description: string }),
           creator: { login: 'github-actions[bot]' },
@@ -9427,16 +9433,36 @@ describe('approved single-record recovery', () => {
         return status;
       },
       fetchCloudflareState: async () => ({
-        cfDeployments: cfDeployments.map((dep) => ({
-          ...dep,
-          createdOn: options.createdOn,
-          versions: [{ ...dep.versions[0], percentage: options.percentage }],
-        })),
-        cfVersions: [{ id: CF_VER_LIVE, tag: options.tag }],
+        cfDeployments: wrangler.length
+          ? [
+              {
+                id: CF_DEP_PREV,
+                createdOn: '2026-12-19T02:01:00Z',
+                message: `deployRequestId=rb-900-1-222222222222 mode=rollback targetSha=${SHA_PREV}`,
+                versions: [{ versionId: CF_VER_PREV, percentage: 100 }],
+              },
+            ]
+          : [
+              {
+                ...current,
+                createdOn: options.createdOn,
+                versions: [
+                  { ...current.versions[0], percentage: options.percentage },
+                ],
+              },
+            ],
+        cfVersions: [
+          { id: CF_VER_LIVE, tag: options.tag },
+          { id: CF_VER_PREV, tag: null },
+        ],
       }),
-      fetchImpl: async () => makeJsonResponse({ sha: options.publicSha }),
-      execWrangler: () => {
-        throw new Error('unexpected Wrangler call');
+      fetchImpl: async () =>
+        makeJsonResponse(
+          { sha: wrangler.length ? SHA_PREV : options.publicSha },
+          options.missingPublic ? 404 : 200,
+        ),
+      execWrangler: (args) => {
+        wrangler.push(args);
       },
       appendSummary: (lines) => summaries.push(...lines),
       writeOutputs: (out) => Object.assign(outputs, out),
@@ -9454,6 +9480,7 @@ describe('approved single-record recovery', () => {
       history,
       current,
       records,
+      wrangler,
     };
   }
 
@@ -9562,6 +9589,7 @@ describe('approved single-record recovery', () => {
   });
 
   it.each([
+    [{ nullRun: true }, 'SOURCE_RUN'],
     [{ sourceCode: 403 }, 'SOURCE_RUN'],
     [{ sourceCode: 502 }, 'SOURCE_RUN'],
     [{ sourceCode: 200, sourceStatus: 'in_progress' }, 'SOURCE_RUN'],
@@ -9669,4 +9697,98 @@ describe('approved single-record recovery', () => {
       expect(sent).toHaveLength(1);
     },
   );
+
+  it.each([legacy, pending])(
+    'unblocks the approved rollback only after reconciliation %#',
+    async (makeTarget) => {
+      const previous = makeGraphqlDeploymentNode({
+        databaseId: 100,
+        sha: SHA_PREV,
+        sourceRunId: 300,
+        latestDescription: `v1 at=2026-12-19T00:00:00Z ver=${CF_VER_PREV} dep=${CF_DEP_PREV}`,
+      });
+      const { cli, env, sent, wrangler, outputs } = scenario(
+        makeTarget === legacy ? 'exclude-failed' : 'missing-run',
+        [makeTarget(), live(), previous],
+      );
+      env.TARGET_SHA = SHA_PREV;
+      await expect(cli.cmdRollback()).rejects.toThrow(
+        /配信記録が不正|STOP_CONFIRMED/,
+      );
+      expect(wrangler).toEqual([]);
+      expect(sent).toEqual([]);
+      env.TARGET_SHA = SHA_LIVE;
+      await cli.cmdReconcile();
+      expect(wrangler).toEqual([]);
+      env.TARGET_SHA = SHA_PREV;
+      await cli.cmdRollback();
+      expect(wrangler.map((call) => call.slice(0, 2))).toEqual([
+        ['rollback', CF_VER_PREV],
+      ]);
+      expect(outputs.outcome).toBe('success');
+      expect(outputs.live_sha).toBe(SHA_PREV);
+    },
+  );
+
+  it('does not accept a missing public SHA for a modern live deployment', async () => {
+    const { cli, env, sent, options } = scenario();
+    options.missingPublic = true;
+    env.LEGACY_BASELINE_BUILD_ID = 'different';
+    await expect(cli.cmdReconcile()).rejects.toThrow('RECOVERY_LIVE_MISMATCH');
+    expect(sent).toEqual([]);
+  });
+
+  it('refuses a stale claim even after a manual confirmation', async () => {
+    const target = pending();
+    target.payload = JSON.stringify({
+      ...JSON.parse(target.payload),
+      claimedAt: '2026-12-19T00:59:59Z',
+    });
+    const { cli, sent } = scenario('missing-run', [target, live()]);
+    await expect(cli.cmdReconcile()).rejects.toThrow('RECOVERY_CF_CONFLICT');
+    expect(sent).toEqual([]);
+  });
+
+  it('rejects invalid status history on the ordinary override path', async () => {
+    const { cli, history, sent } = scenario('standard');
+    history
+      .get(201)
+      ?.push({ state: 'success', description: 'already recorded' });
+    await expect(cli.cmdReconcile()).rejects.toThrow('1 件残っている');
+    expect(sent).toEqual([]);
+  });
+
+  it('leaves a single claim for standard backfill after duplicate dispatch', async () => {
+    const target = pending();
+    target.payload = JSON.stringify({
+      ...JSON.parse(target.payload),
+      claimedAt: '2026-12-19T00:59:00Z',
+    });
+    const { cli, sent, env, current, options } = scenario('duplicate', [
+      target,
+      { ...target, databaseId: 202 },
+      makeGraphqlDeploymentNode({
+        databaseId: 101,
+        sha: SHA_LIVE,
+        sourceRunId: 400,
+        latestDescription: `v1 at=2026-12-19T00:00:00Z ver=${CF_VER_PREV} dep=${CF_DEP_PREV}`,
+      }),
+    ]);
+    current.message = `deployRequestId=${request} mode=forward targetSha=${SHA_NEW}`;
+    options.tag = request;
+    env.CONFIRM_NOT_DEPLOYED_ON_CLOUDFLARE = 'false';
+    env.TARGET_SHA = options.publicSha = SHA_NEW;
+    await cli.cmdReconcile();
+    expect(sent).toHaveLength(1);
+    env.RECOVERY_KIND = 'standard';
+    await cli.cmdReconcile();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({
+      path: `repos/${REPO}/deployments/202/statuses`,
+      payload: {
+        state: 'success',
+        description: `v1 at=${deployedAt} ver=${CF_VER_LIVE} dep=${CF_DEP_LIVE}`,
+      },
+    });
+  });
 });
