@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   auditPrDecision,
@@ -7795,6 +7796,19 @@ describe('canonical PR guide', () => {
     expect(result.reason).toContain(
       '列見出し（項目・内容または記入内容）と区切り行',
     );
+  });
+
+  it('does not warn about the instructions in a completed PR template', () => {
+    const template = readFileSync('.github/PULL_REQUEST_TEMPLATE.md', 'utf8');
+    const body = makeV3PrBody();
+    const guide = render(
+      template.replace(
+        /^### 差分検証メモ[\s\S]*?(?=^## )/m,
+        body.slice(body.indexOf('### 差分検証メモ')),
+      ),
+    );
+    expect(guide).toContain('| マージ後の自動配信見込み | 自動配信対象');
+    expect(guide).not.toContain('（表の外）');
   });
 
   it('shows the line of a non-binding label outside the record', () => {
