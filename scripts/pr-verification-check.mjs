@@ -17,9 +17,7 @@ import { evaluateDependabotPolicy } from './lib/dependabot-policy.mjs';
 import {
   assertDeploymentRecords,
   GITHUB_ACTIONS_APP_ID,
-  HOLD_ISSUE_QUERY,
   parseDeploymentState,
-  parseHoldIssueGraphqlResponse,
   REQUIRED_CHECK_NAME,
   resolveExplicitDecisionTimestamp,
 } from './lib/deploy-gate.mjs';
@@ -36,6 +34,10 @@ import {
   toGuideDeploymentRecord,
   validateReferencedEvidenceComment,
 } from './lib/pr-verification.mjs';
+import {
+  HOLD_ISSUE_QUERY,
+  parseHoldIssueGraphqlResponse,
+} from './lib/release-hold.mjs';
 import {
   apiFailure,
   isGhHttpStatus,

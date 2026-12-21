@@ -3526,6 +3526,7 @@ describe('strict artifact manifest, hold-status, and cmdDeploy fail-closed guard
       'scripts/deploy-production.mjs',
       'scripts/actions-list.mjs',
       'scripts/lib/deploy-gate.mjs',
+      'scripts/lib/release-hold.mjs',
       'scripts/lib/release-shared.mjs',
       'scripts/lib/dependabot-policy.mjs',
       'scripts/dependabot-fetch.mjs',

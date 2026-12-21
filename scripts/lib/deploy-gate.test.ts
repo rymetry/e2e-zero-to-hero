@@ -9,7 +9,6 @@ import {
   deriveLiveDeploymentState,
   EXPECTED_WORKER_NAME,
   evaluateCloudflareRecovery,
-  evaluateDeployHoldGate,
   evaluateHoldIssue,
   evaluateManualReconcileOverride,
   evaluateNormalPrRelease,
@@ -41,6 +40,7 @@ import {
   verifyEvidenceCommentBody,
   verifyReferencedEvidence,
 } from './deploy-gate.mjs';
+import { evaluateDeployHoldGate } from './release-hold.mjs';
 import {
   evaluateHoldIssue as evaluateHoldIssueFromShared,
   extractGhHttpStatus,

@@ -1,8 +1,8 @@
 import {
   deriveLiveDeploymentState,
-  evaluateGraphqlHoldIssue,
   matchesRecordedDeployment,
 } from './deploy-gate.mjs';
+import { evaluateGraphqlHoldIssue } from './release-hold.mjs';
 import {
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
@@ -171,7 +171,7 @@ export {
  *   authorLogin: string,
  * }} StandaloneOwnerHoldComment
  *
- * @typedef {import('./deploy-gate.mjs').GraphqlHoldIssue} GraphqlHoldIssue
+ * @typedef {import('./release-hold.mjs').GraphqlHoldIssue} GraphqlHoldIssue
  *
  * @typedef {{
  *   id: number,
