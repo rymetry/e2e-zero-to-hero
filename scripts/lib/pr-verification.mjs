@@ -1,11 +1,11 @@
 import {
   deriveLiveDeploymentState,
+  evaluateGraphqlHoldIssue,
   matchesRecordedDeployment,
 } from './deploy-gate.mjs';
 import {
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
-  evaluateHoldIssue,
   evaluateMemoForRelease,
   extractRealCfDeploymentMeta,
   isSha40,
@@ -171,22 +171,7 @@ export {
  *   authorLogin: string,
  * }} StandaloneOwnerHoldComment
  *
- * @typedef {{
- *   repo?: string | null,
- *   isPullRequest?: boolean,
- *   number?: number | null,
- *   state?: string | null,
- *   stateReason?: string | null,
- *   author?: { login?: string | null } | null,
- *   timelineItems?: {
- *     nodes?: ReadonlyArray<{
- *       id?: string | null,
- *       createdAt?: string | null,
- *       actor?: { login?: string | null } | null,
- *       closer?: { __typename?: string | null } | null,
- *     } | null> | null,
- *   } | null,
- * }} GraphqlHoldIssue
+ * @typedef {import('./deploy-gate.mjs').GraphqlHoldIssue} GraphqlHoldIssue
  *
  * @typedef {{
  *   id: number,
@@ -1101,14 +1086,13 @@ export function deriveGuideDeploymentState(deployments) {
 }
 
 /**
- * GraphQL から取得した固定の公開保留管理 Issue を `release-shared.mjs` の
- * `evaluateHoldIssue` で評価し、公開保留状態と最新の有効な ClosedEvent.id を返す。
+ * 固定の公開保留管理 Issue を共通判定で評価し、公開状態と最新の有効な ClosedEvent.id・解除時刻を返す。
  * 無効な close（非オーナー・自動 close・NOT_PLANNED・stateReason 欠損・不正な createdAt・
  * 末尾の破損 ClosedEvent 等）はすべて安全側で `公開保留中` とみなす。
  * @param {GraphqlHoldIssue | null | undefined} issue
  * @param {readonly string[]} releaseOwners
  * @param {{ expectedRepo?: string, expectedIssueNumber?: number }} [options]
- * @returns {{ holdState: ReleaseHoldState, holdEventId: string | null, holdIssueNumber: number | null, holdFetchError: string | null }}
+ * @returns {{ holdState: ReleaseHoldState, holdEventId: string | null, holdReleasedAt: string | null, holdIssueNumber: number | null, holdFetchError: string | null }}
  */
 export function evaluateHoldIssueState(issue, releaseOwners, options = {}) {
   const holdIssueNumber =
@@ -1127,31 +1111,8 @@ export function evaluateHoldIssueState(issue, releaseOwners, options = {}) {
     .map((owner) => owner.trim().toLowerCase())
     .filter(Boolean);
 
-  const rawNodes = Array.isArray(issue?.timelineItems?.nodes)
-    ? issue.timelineItems.nodes
-    : [];
-  const latest = rawNodes.length > 0 ? rawNodes.at(-1) : null;
-  const latestClosedEvent = latest
-    ? {
-        id: latest.id ?? null,
-        createdAt: latest.createdAt ?? null,
-        actor: latest.actor?.login ?? null,
-        closer: latest.closer,
-      }
-    : null;
-
-  const evaluated = evaluateHoldIssue(
-    issue
-      ? {
-          isPullRequest: issue.isPullRequest === true,
-          repo: issue.repo ?? expectedRepo,
-          number: issue.number ?? null,
-          author: issue.author?.login ?? null,
-          state: issue.state ?? null,
-          stateReason: issue.stateReason ?? null,
-          latestClosedEvent,
-        }
-      : null,
+  const evaluated = evaluateGraphqlHoldIssue(
+    issue ? { ...issue, repo: issue.repo ?? expectedRepo } : null,
     {
       expectedRepo,
       expectedIssueNumber: /** @type {number} */ (expectedIssueNumber),
@@ -1163,6 +1124,7 @@ export function evaluateHoldIssueState(issue, releaseOwners, options = {}) {
     return {
       holdState: '公開可能',
       holdEventId: evaluated.holdEventId,
+      holdReleasedAt: evaluated.holdReleasedAt,
       holdIssueNumber,
       holdFetchError: null,
     };
@@ -1172,6 +1134,7 @@ export function evaluateHoldIssueState(issue, releaseOwners, options = {}) {
     return {
       holdState: '公開保留中',
       holdEventId: null,
+      holdReleasedAt: null,
       holdIssueNumber,
       holdFetchError: null,
     };
@@ -1182,6 +1145,7 @@ export function evaluateHoldIssueState(issue, releaseOwners, options = {}) {
       return {
         holdState: '未取得',
         holdEventId: null,
+        holdReleasedAt: null,
         holdIssueNumber: null,
         holdFetchError: '公開保留管理 Issue を取得できませんでした',
       };
@@ -1190,6 +1154,7 @@ export function evaluateHoldIssueState(issue, releaseOwners, options = {}) {
       return {
         holdState: '未取得',
         holdEventId: null,
+        holdReleasedAt: null,
         holdIssueNumber,
         holdFetchError: 'RELEASE_OWNERS が未設定のため検証できませんでした',
       };
@@ -1197,6 +1162,7 @@ export function evaluateHoldIssueState(issue, releaseOwners, options = {}) {
     return {
       holdState: '公開保留中',
       holdEventId: null,
+      holdReleasedAt: null,
       holdIssueNumber,
       holdFetchError:
         '公開保留管理 Issue の作成者・番号・リポジトリが検証条件を満たさないため公開保留扱いです',
@@ -1206,6 +1172,7 @@ export function evaluateHoldIssueState(issue, releaseOwners, options = {}) {
   return {
     holdState: '公開保留中',
     holdEventId: null,
+    holdReleasedAt: null,
     holdIssueNumber,
     holdFetchError:
       '公開保留管理 Issue のクローズ状態または最新の ClosedEvent が信頼条件を満たさないため公開保留扱いです',

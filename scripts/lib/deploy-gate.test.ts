@@ -8,8 +8,8 @@ import {
   deriveLiveDeploymentState,
   EXPECTED_WORKER_NAME,
   evaluateCloudflareRecovery,
+  evaluateDeployHoldGate,
   evaluateHoldIssue,
-  evaluateManualDeployHoldGate,
   evaluateManualReconcileOverride,
   evaluateNormalPrRelease,
   evaluateStopConfirmation,
@@ -4980,7 +4980,7 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     expect(res.status).toBe('STOP_CONFIRMED');
   });
 
-  it('parseCloudflareApiList, evaluateManualDeployHoldGate, validateRollbackTarget, and evaluateManualReconcileOverride enforce fail-closed boundaries', () => {
+  it('parseCloudflareApiList, evaluateDeployHoldGate, validateRollbackTarget, and evaluateManualReconcileOverride enforce fail-closed boundaries', () => {
     expect(() =>
       parseCloudflareApiList(
         { success: true, result: { weird: 1 } },
@@ -5067,35 +5067,35 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     );
     const releasedHold = makeReleasedHold();
     expect(
-      evaluateManualDeployHoldGate({ mode: 'catch-up', holdState: openHold }),
+      evaluateDeployHoldGate({ mode: 'catch-up', holdState: openHold }),
     ).toEqual({ ok: false, reason: 'HOLD_OPEN' });
     expect(
-      evaluateManualDeployHoldGate({
+      evaluateDeployHoldGate({
         mode: 'catch-up',
         holdState: releasedHold,
       }),
     ).toEqual({ ok: true, reason: 'OK' });
 
     expect(
-      evaluateManualDeployHoldGate({
+      evaluateDeployHoldGate({
         mode: 'early-deploy',
         holdState: openHold,
       }),
     ).toEqual({ ok: true, reason: 'OK' });
     expect(
-      evaluateManualDeployHoldGate({
+      evaluateDeployHoldGate({
         mode: 'early-deploy',
         holdState: unavailableHold,
       }),
     ).toEqual({ ok: false, reason: 'HOLD_ISSUE_UNAVAILABLE' });
     expect(
-      evaluateManualDeployHoldGate({
+      evaluateDeployHoldGate({
         mode: 'early-deploy',
         holdState: untrustedClose,
       }),
     ).toEqual({ ok: false, reason: 'HOLD_CLOSED_UNTRUSTED' });
     expect(
-      evaluateManualDeployHoldGate({
+      evaluateDeployHoldGate({
         mode: 'early-deploy',
         holdState: releasedHold,
       }),

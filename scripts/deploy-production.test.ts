@@ -116,6 +116,7 @@ function makeHoldIssueResponse(
             stateReason: 'NOT_PLANNED',
             author: { login: 'rymetry' },
             timelineItems: {
+              totalCount: 1,
               nodes: [
                 {
                   id: holdEventId,
@@ -140,6 +141,7 @@ function makeHoldIssueResponse(
           stateReason: 'COMPLETED',
           author: { login: 'rymetry' },
           timelineItems: {
+            totalCount: 1,
             nodes: [
               {
                 id: holdEventId,
@@ -1649,6 +1651,49 @@ describe('cmdRollback pair verification, CF version check, and post-rollback liv
     expect(effects).toContain('failure');
     expect(effects).not.toContain('rollback');
     expect(effects).not.toContain('in_progress');
+  });
+
+  it('rejects a new hold during the stop observation before claiming rollback', async () => {
+    const gh = makeRollbackBaseGhJson();
+    const effects: string[] = [];
+    let observedDeployments = false;
+    const cli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        RELEASE_HOLD_ISSUE_NUMBER: '99',
+        TARGET_SHA: SHA_PREV,
+        ROLLBACK_VERSION_ID: CF_VER_PREV,
+        DEPLOY_REASON: 'Rollback test',
+        GITHUB_RUN_ID: '850',
+        SELF_JOB_NAME: 'rollback',
+      },
+      ghJson: (args) => {
+        const query = args.join(' ');
+        if (query.includes('deployments(')) observedDeployments = true;
+        if (observedDeployments && query.includes('issue(number:'))
+          return makeReopenedHold();
+        return gh(args);
+      },
+      ghSend: (_method, path, payload) => {
+        effects.push(
+          path.endsWith('/deployments')
+            ? 'created'
+            : String((payload as { state: string }).state),
+        );
+        return { id: 600, sha: SHA_PREV };
+      },
+      fetchCloudflareState: async () => {
+        effects.push('cloudflare');
+        return { cfDeployments: [], cfVersions: [{ id: CF_VER_PREV }] };
+      },
+      execWrangler: () => effects.push('rollback'),
+    });
+    await expect(cli.cmdRollback()).rejects.toThrow(
+      /STOP_INDETERMINATE.*HOLD_EVENT_ID_MISMATCH/,
+    );
+    expect(effects).toEqual([]);
   });
 
   it('blocks rollback before contacting Cloudflare if a queued record cannot be identified', async () => {
@@ -5668,6 +5713,7 @@ describe('catch-up deployment after approval', () => {
     after = released,
     baseSha = SHA_PREV,
     expectedHold = 'CE_HOLD_10',
+    mode = 'catch-up',
   } = {}) {
     const summary: string[] = [];
     const wrangler: string[][] = [];
@@ -5676,7 +5722,7 @@ describe('catch-up deployment after approval', () => {
     const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
       bundleSubdir: 'deploy-bundle',
       targetSha: SHA_NEW,
-      deployMode: 'catch-up',
+      deployMode: mode,
       deployRequestId: requestId,
     });
     const sent: Array<{ method: string; path: string; payload: unknown }> = [];
@@ -5690,7 +5736,7 @@ describe('catch-up deployment after approval', () => {
         RELEASE_HOLD_ISSUE_NUMBER: '99',
         RELEASE_OWNERS: 'rymetry',
         TARGET_SHA: SHA_NEW,
-        DEPLOY_MODE: 'catch-up',
+        DEPLOY_MODE: mode,
         DEPLOY_REQUEST_ID: requestId,
         ...(baseSha && { BASE_DEPLOYED_SHA: baseSha }),
         EXPECTED_HOLD_EVENT_ID: expectedHold,
@@ -5771,6 +5817,16 @@ describe('catch-up deployment after approval', () => {
     return { outputs, sent, wrangler, cfReads, summary: summary.join('\n') };
   }
 
+  it('rejects rollback mode through the forward deployment command', async () => {
+    await expect(
+      deploy({
+        mode: 'rollback',
+        before: makeHoldIssueResponse('OPEN'),
+        expectedHold: 'open:99:initial',
+      }),
+    ).rejects.toThrow('未対応の DEPLOY_MODE です: rollback');
+  });
+
   it('stops catch-up if the live version changed to a different branch during approval', async () => {
     const result = await deploy({ includesLive: false });
     expect(result.outputs).toEqual({ outcome: 'aborted' });
@@ -5801,7 +5857,53 @@ describe('catch-up deployment after approval', () => {
     },
   );
 
+  function withReleaseTimelineCount(totalCount: unknown) {
+    const response = makeHoldIssueResponse('RELEASED');
+    Object.assign(response.data.repository.issue?.timelineItems ?? {}, {
+      totalCount,
+    });
+    return response;
+  }
+
+  it('accepts only the latest ClosedEvent from multiple previous closes', async () => {
+    const response = withReleaseTimelineCount(2);
+    const result = await deploy({ before: response, after: response });
+    expect(result.outputs.outcome).toBe('success');
+    expect(result.wrangler).toHaveLength(1);
+  });
+
+  const excessiveNodes = withReleaseTimelineCount(2);
+  const excessiveTimeline = excessiveNodes.data.repository.issue?.timelineItems;
+  if (excessiveTimeline) {
+    Object.assign(excessiveTimeline, {
+      nodes: [
+        {
+          id: 'CE_OLD',
+          actor: { login: 'rymetry' },
+          createdAt: '2026-12-18T23:00:00Z',
+          closer: null,
+        },
+        ...excessiveTimeline.nodes,
+      ],
+    });
+  }
   const blocked = [
+    {
+      state: excessiveNodes,
+      reason: 'HOLD_ISSUE_UNAVAILABLE',
+    },
+    {
+      state: { ...released, errors: [{ message: 'Partial GraphQL result' }] },
+      reason: 'HOLD_ISSUE_UNAVAILABLE',
+    },
+    {
+      state: withReleaseTimelineCount(0),
+      reason: 'HOLD_ISSUE_UNAVAILABLE',
+    },
+    {
+      state: withReleaseTimelineCount(undefined),
+      reason: 'HOLD_ISSUE_UNAVAILABLE',
+    },
     {
       state: makeHoldIssueResponse('MISSING_CLOSER'),
       reason: 'HOLD_CLOSED_UNTRUSTED',
@@ -7736,12 +7838,13 @@ describe('cross-page Cloudflare pagination completeness for /deployments and /ve
             return {
               data: {
                 repository: {
+                  nameWithOwner: REPO,
                   issue: {
                     number: 77,
                     state: 'OPEN',
                     stateReason: null,
                     author: { login: 'rymetry' },
-                    timelineItems: { nodes: [] },
+                    timelineItems: { totalCount: 0, nodes: [] },
                   },
                 },
               },
@@ -7797,6 +7900,7 @@ describe('cross-page Cloudflare pagination completeness for /deployments and /ve
         (sent[0].body as { body?: string } | null)?.body ?? '',
       );
       expect(commentBody).toContain('STOP_INDETERMINATE');
+      expect(commentBody).toContain('STATE_FETCH_ERROR');
       expect(commentBody).not.toContain('STOP_CONFIRMED');
     }
   });

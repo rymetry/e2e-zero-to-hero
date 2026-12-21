@@ -16,6 +16,8 @@ import { fetchLiveDependabotPrContext } from './dependabot-fetch.mjs';
 import { evaluateDependabotPolicy } from './lib/dependabot-policy.mjs';
 import {
   GITHUB_ACTIONS_APP_ID,
+  HOLD_ISSUE_QUERY,
+  parseHoldIssueGraphqlResponse,
   REQUIRED_CHECK_NAME,
   resolveExplicitDecisionTimestamp,
 } from './lib/deploy-gate.mjs';
@@ -45,36 +47,6 @@ const CHAPTERS_DIR = new URL('../src/content/chapters/', import.meta.url);
 const PR_FILES_LIMIT = 3000;
 const COMPARE_FILES_LIMIT = 300;
 const MAX_CONSECUTIVE_LOOKUP_FAILURES = 3;
-
-const HOLD_ISSUE_QUERY = `
-query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    nameWithOwner
-    issue(number: $number) {
-      number
-      state
-      stateReason
-      author {
-        login
-      }
-      timelineItems(last: 100, itemTypes: [CLOSED_EVENT]) {
-        nodes {
-          ... on ClosedEvent {
-            id
-            createdAt
-            actor {
-              login
-            }
-            closer {
-              __typename
-            }
-          }
-        }
-      }
-    }
-  }
-}
-`;
 
 const PRODUCTION_DEPLOYMENTS_QUERY = `
 query($owner: String!, $name: String!, $environment: String!, $cursor: String) {
@@ -216,22 +188,7 @@ export function fetchHoldIssueGraphql(owner, name, holdIssueNumber, ghFn = gh) {
     '-F',
     `number=${holdIssueNumber}`,
   ]);
-  if (Array.isArray(response?.errors) && response.errors.length > 0) {
-    const messages = response.errors
-      .map((err) => err?.message ?? String(err))
-      .join('; ');
-    throw new Error(messages);
-  }
-  const repository = response?.data?.repository;
-  const issue = repository?.issue ?? null;
-  if (!issue) return null;
-  return {
-    ...issue,
-    repo:
-      typeof repository?.nameWithOwner === 'string'
-        ? repository.nameWithOwner
-        : '',
-  };
+  return parseHoldIssueGraphqlResponse(response);
 }
 
 /**
@@ -347,9 +304,7 @@ function loadRepoReleaseStateBestEffort() {
         });
         holdState = evaluated.holdState;
         holdEventId = evaluated.holdEventId;
-        holdReleasedAt = evaluated.holdEventId
-          ? issue.timelineItems.nodes.at(-1).createdAt
-          : null;
+        holdReleasedAt = evaluated.holdReleasedAt;
         holdIssueNumber = evaluated.holdIssueNumber ?? holdIssueNumber;
         holdFetchError = evaluated.holdFetchError;
       } catch (error) {

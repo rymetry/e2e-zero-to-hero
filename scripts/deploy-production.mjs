@@ -25,19 +25,21 @@ import {
   deriveLiveDeploymentState,
   EXPECTED_WORKER_NAME,
   evaluateCloudflareRecovery,
-  evaluateHoldIssue,
-  evaluateManualDeployHoldGate,
+  evaluateDeployHoldGate,
+  evaluateGraphqlHoldIssue,
   evaluateManualReconcileOverride,
   evaluateNormalPrRelease,
   evaluateStopConfirmation,
   formatSuccessStatusDescription,
   GITHUB_ACTIONS_APP_ID,
+  HOLD_ISSUE_QUERY,
   isSha40,
   PHASE_CF_DISPATCH_STARTED,
   PHASE_PRE_FENCE,
   parseCanonicalPrMemo,
   parseCloudflareApiPage,
   parseDeploymentPayload,
+  parseHoldIssueGraphqlResponse,
   parseStrictIsoMs,
   parseStructuredKeyValues,
   REQUIRED_CHECK_NAME,
@@ -499,19 +501,21 @@ export function createDeployProductionCli(overrides = {}) {
   }
 
   /** @param {string} repo */
-  function fetchHoldState(repo, bindOpenPeriod = false) {
+  function fetchHoldState(repo) {
     const owners = resolveOwners(repo);
     const rawNum = (env.RELEASE_HOLD_ISSUE_NUMBER ?? '').trim();
     const issueNum = /^\d+$/.test(rawNum) ? Number(rawNum) : NaN;
+    const options = {
+      expectedRepo: repo,
+      expectedIssueNumber: issueNum,
+      owners,
+    };
     if (!Number.isSafeInteger(issueNum) || issueNum < 1) {
-      return evaluateHoldIssue(
-        { fetchError: true },
-        { expectedRepo: repo, expectedIssueNumber: 0, owners },
-      );
+      return evaluateGraphqlHoldIssue(null, options);
     }
     const [owner, name] = repo.split('/');
     try {
-      const res = ghJson([
+      const response = ghJson([
         'api',
         'graphql',
         '-f',
@@ -519,93 +523,16 @@ export function createDeployProductionCli(overrides = {}) {
         '-f',
         `name=${name}`,
         '-F',
-        `num=${issueNum}`,
+        `number=${issueNum}`,
         '-f',
-        `query=
-          query($owner: String!, $name: String!, $num: Int!) {
-            repository(owner: $owner, name: $name) {
-              nameWithOwner
-              issue(number: $num) {
-                number
-                state
-                stateReason
-                author { login }
-                timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
-                  totalCount
-                  nodes {
-                    ... on ClosedEvent {
-                      id
-                      createdAt
-                      actor { login }
-                      closer { __typename }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        `,
+        `query=${HOLD_ISSUE_QUERY}`,
       ]);
-      const repoNode = res?.data?.repository;
-      const issue = repoNode?.issue;
-      if (!issue) {
-        return evaluateHoldIssue(
-          { fetchError: true },
-          { expectedRepo: repo, expectedIssueNumber: issueNum, owners },
-        );
-      }
-      const closedEv = issue.timelineItems?.nodes?.[0] ?? null;
-      const state = evaluateHoldIssue(
-        {
-          fetchError: false,
-          isPullRequest: false,
-          repo: repoNode.nameWithOwner,
-          number: issue.number,
-          author: issue.author?.login ?? null,
-          state: issue.state,
-          stateReason: issue.stateReason,
-          latestClosedEvent: closedEv
-            ? {
-                id: closedEv.id ?? null,
-                createdAt: closedEv.createdAt ?? null,
-                actor: closedEv.actor?.login ?? null,
-                closer: closedEv.closer,
-              }
-            : null,
-        },
-        { expectedRepo: repo, expectedIssueNumber: issueNum, owners },
+      return evaluateGraphqlHoldIssue(
+        parseHoldIssueGraphqlResponse(response),
+        options,
       );
-      if (!bindOpenPeriod || state.kind !== 'OPEN') return state;
-      // 初回の保留と履歴を取得できない場合を区別する。クローズの理由を問わず再オープンは別の保留として扱う。
-      const { nodes, totalCount } = issue.timelineItems ?? {};
-      if (
-        !Number.isSafeInteger(totalCount) ||
-        totalCount < 0 ||
-        !Array.isArray(nodes) ||
-        nodes.length !== Math.min(totalCount, 1) ||
-        (totalCount > 0 &&
-          (typeof closedEv?.id !== 'string' ||
-            !/^\S+$/.test(closedEv.id) ||
-            parseStrictIsoMs(closedEv.createdAt) === null))
-      ) {
-        return evaluateHoldIssue(
-          { fetchError: true },
-          { expectedRepo: repo, expectedIssueNumber: issueNum, owners },
-        );
-      }
-      return {
-        ...state,
-        holdEventId:
-          totalCount === 0
-            ? `open:${issueNum}:initial`
-            : `open:${issueNum}:after:${closedEv.id}`,
-        lastClosedAt: closedEv?.createdAt ?? null,
-      };
     } catch {
-      return evaluateHoldIssue(
-        { fetchError: true },
-        { expectedRepo: repo, expectedIssueNumber: issueNum, owners },
-      );
+      return evaluateGraphqlHoldIssue(null, options);
     }
   }
 
@@ -1649,21 +1576,22 @@ export function createDeployProductionCli(overrides = {}) {
     const gitCwd = env.GIT_CWD || '.';
     const owners = resolveOwners(repo);
 
-    const holdState = fetchHoldState(repo, mode === 'early-deploy');
+    const holdState = fetchHoldState(repo);
     const rawDeps = fetchGateDeployments(repo);
     const liveState = deriveLiveDeploymentState(rawDeps);
     const mainHead = git(['rev-parse', 'HEAD'], gitCwd);
 
     if (mode === 'auto') {
+      const holdGate = evaluateDeployHoldGate({ mode: 'forward', holdState });
       if (
-        holdState.blocksDeploy ||
+        !holdGate.ok ||
         !liveState.ok ||
         liveState.lastDeployed === null ||
         liveState.unresolved.length > 0 ||
         liveState.lastDeployed.sha === mainHead
       ) {
-        const reason = holdState.blocksDeploy
-          ? holdState.reason
+        const reason = !holdGate.ok
+          ? holdGate.reason
           : !liveState.ok
             ? liveState.reason
             : liveState.lastDeployed === null
@@ -1771,7 +1699,7 @@ export function createDeployProductionCli(overrides = {}) {
         'MANUAL_TARGET_NOT_FORWARD: 現行稼働版を含む配信先を指定してください。旧版への復帰には rollback を使います',
       );
     }
-    const manualHoldGate = evaluateManualDeployHoldGate({ mode, holdState });
+    const manualHoldGate = evaluateDeployHoldGate({ mode, holdState });
     if (!manualHoldGate.ok) {
       throw new Error(
         `${mode} は現在の保留状態 (${holdState.kind}) では実行できません (${manualHoldGate.reason})`,
@@ -1859,22 +1787,6 @@ export function createDeployProductionCli(overrides = {}) {
     log(`deploy-manifest: ${files.length} files, sha256=${manifestSha256}`);
   }
 
-  /**
-   * @param {ReturnType<typeof fetchHoldState>} holdState
-   * @param {string | null} expectedHoldEventId
-   */
-  function recheckEarlyDeployHold(holdState, expectedHoldEventId) {
-    const gate = evaluateManualDeployHoldGate({
-      mode: 'early-deploy',
-      holdState,
-    });
-    if (!gate.ok) return gate;
-    if (!expectedHoldEventId || holdState.holdEventId !== expectedHoldEventId) {
-      return { ok: false, reason: 'HOLD_EVENT_ID_MISMATCH' };
-    }
-    return gate;
-  }
-
   async function cmdDeploy() {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const owners = resolveOwners(repo);
@@ -1898,6 +1810,9 @@ export function createDeployProductionCli(overrides = {}) {
     const bundleDistDir = join(bundleDir, 'dist');
     const gateDir = (env.GATE_DIR ?? '').trim() || '.gate';
 
+    if (!['forward', 'early-deploy', 'catch-up'].includes(deployMode)) {
+      throw new Error(`未対応の DEPLOY_MODE です: ${deployMode}`);
+    }
     if (!accountId || !apiToken) {
       throw new Error(
         'CLOUDFLARE_ACCOUNT_ID と CLOUDFLARE_API_TOKEN が必要です',
@@ -1989,35 +1904,19 @@ export function createDeployProductionCli(overrides = {}) {
       return;
     }
 
-    const preHoldState = fetchHoldState(repo, deployMode === 'early-deploy');
-    if (deployMode === 'early-deploy') {
-      const preManualGate = recheckEarlyDeployHold(
-        preHoldState,
-        expectedHoldEventId,
-      );
-      if (!preManualGate.ok) {
-        writeGithubOutputs({ outcome: 'aborted' });
-        appendSummary([
-          `### Production Deploy: early-deploy 保留前提不成立のため開始前中止 (\`${preManualGate.reason}\`)`,
-          `- 公開状態: \`${preHoldState.kind}\` (${preHoldState.reason})`,
-        ]);
-        return;
-      }
-    } else {
-      if (preHoldState.blocksDeploy) {
-        writeGithubOutputs({ outcome: 'aborted' });
-        appendSummary([
-          `### Production Deploy: 保留検知のため開始前中止 (\`${preHoldState.reason}\`)`,
-        ]);
-        return;
-      }
-      if (preHoldState.holdEventId !== expectedHoldEventId) {
-        writeGithubOutputs({ outcome: 'aborted' });
-        appendSummary([
-          '### Production Deploy: 保留解除 ID が一致しないため開始前中止 (`HOLD_EVENT_ID_MISMATCH`)',
-        ]);
-        return;
-      }
+    const preHoldState = fetchHoldState(repo);
+    const preHoldGate = evaluateDeployHoldGate({
+      mode: deployMode,
+      holdState: preHoldState,
+      expectedHoldEventId,
+    });
+    if (!preHoldGate.ok) {
+      writeGithubOutputs({ outcome: 'aborted' });
+      appendSummary([
+        `### Production Deploy: 保留前提不成立のため開始前中止 (\`${preHoldGate.reason}\`)`,
+        `- 公開状態: \`${preHoldState.kind}\` (${preHoldState.reason})`,
+      ]);
+      return;
     }
 
     if (deployMode === 'forward' && candidateKind === 'dependabot-pr') {
@@ -2134,44 +2033,27 @@ export function createDeployProductionCli(overrides = {}) {
     });
 
     // Dekker フェンス: queued 永続化後に保留管理 Issue をライブ再読込する
-    const fenceHold = fetchHoldState(repo, deployMode === 'early-deploy');
-    if (deployMode === 'early-deploy') {
-      const fenceManualGate = recheckEarlyDeployHold(
-        fenceHold,
-        expectedHoldEventId,
-      );
-      if (!fenceManualGate.ok) {
-        ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-          state: 'failure',
-          auto_inactive: false,
-          description: 'ABORTED_BY_HOLD_STATE_CHANGE',
-        });
-        writeGithubOutputs({ outcome: 'aborted' });
-        appendSummary([
-          `### Production Deploy: Dekker フェンスで early-deploy 中止 (Deployment #${depId})`,
-          `- 公開状態: \`${fenceHold.kind}\` (${fenceManualGate.reason})`,
-        ]);
-        return;
-      }
-    } else {
-      const conflict = fenceHold.blocksDeploy
-        ? fenceHold.reason
-        : fenceHold.holdEventId !== expectedHoldEventId
-          ? 'HOLD_EVENT_ID_MISMATCH'
-          : null;
-      if (conflict) {
-        ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-          state: 'failure',
-          auto_inactive: false,
-          description: 'ABORTED_BY_CONCURRENT_HOLD',
-        });
-        writeGithubOutputs({ outcome: 'aborted' });
-        appendSummary([
-          `### Production Deploy: Dekker フェンスで中止 (Deployment #${depId})`,
-          `- 公開状態: \`${fenceHold.kind}\` (${conflict})`,
-        ]);
-        return;
-      }
+    const fenceHold = fetchHoldState(repo);
+    const fenceGate = evaluateDeployHoldGate({
+      mode: deployMode,
+      holdState: fenceHold,
+      expectedHoldEventId,
+    });
+    if (!fenceGate.ok) {
+      ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
+        state: 'failure',
+        auto_inactive: false,
+        description:
+          deployMode === 'early-deploy'
+            ? 'ABORTED_BY_HOLD_STATE_CHANGE'
+            : 'ABORTED_BY_CONCURRENT_HOLD',
+      });
+      writeGithubOutputs({ outcome: 'aborted' });
+      appendSummary([
+        `### Production Deploy: Dekker フェンスで中止 (Deployment #${depId})`,
+        `- 公開状態: \`${fenceHold.kind}\` (${fenceGate.reason})`,
+      ]);
+      return;
     }
 
     // 5. Phase 2: Cloudflare 呼出直前に in_progress (phase=cf-dispatch-started) へ遷移
@@ -2245,6 +2127,42 @@ export function createDeployProductionCli(overrides = {}) {
     });
   }
 
+  /**
+   * 配信ジョブから未確定記録への移行を見落とさない順序で読み取り、保留期間も再確認する。
+   * @param {string} repo
+   * @param {ReturnType<typeof fetchHoldState>} initialHold
+   * @param {{ runId: number, jobId: number } | null} excludeSelf
+   */
+  function observeStop(repo, initialHold, excludeSelf = null) {
+    let activeDeployJobs = [];
+    let jobsError = null;
+    try {
+      activeDeployJobs = fetchActiveDeployJobs(repo);
+    } catch (error) {
+      jobsError = error instanceof Error ? error : new Error(String(error));
+    }
+    let deployments = [];
+    let deploymentsError = null;
+    try {
+      deployments = fetchGateDeployments(repo);
+    } catch (error) {
+      deploymentsError =
+        error instanceof Error ? error : new Error(String(error));
+    }
+
+    const holdState = fetchHoldState(repo);
+    const stop = evaluateStopConfirmation({
+      holdState,
+      expectedHoldEventId: initialHold.holdEventId,
+      deployments,
+      deploymentsFetchError: deploymentsError !== null,
+      activeDeployJobs,
+      jobsFetchError: jobsError !== null,
+      excludeSelf,
+    });
+    return { holdState, stop, deployments, jobsError, deploymentsError };
+  }
+
   async function cmdRollback() {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const targetSha = (env.TARGET_SHA ?? '').trim();
@@ -2269,15 +2187,18 @@ export function createDeployProductionCli(overrides = {}) {
     }
 
     const selfJobId = resolveSelfJobId(repo, selfRunId, selfJobName);
-    const holdState = fetchHoldState(repo, true);
-    const activeJobs = fetchActiveDeployJobs(repo);
-    const rawDeps = fetchGateDeployments(repo);
-    const stopCheck = evaluateStopConfirmation({
+    const {
       holdState,
+      stop: stopCheck,
       deployments: rawDeps,
-      activeDeployJobs: activeJobs,
-      excludeSelf: { runId: selfRunId, jobId: selfJobId },
+      jobsError,
+      deploymentsError,
+    } = observeStop(repo, fetchHoldState(repo), {
+      runId: selfRunId,
+      jobId: selfJobId,
     });
+    if (jobsError) throw jobsError;
+    if (deploymentsError) throw deploymentsError;
     if (stopCheck.status !== 'STOP_CONFIRMED') {
       throw new Error(
         `切り戻しには STOP_CONFIRMED が必須です (status=${stopCheck.status}, reason=${stopCheck.reason})`,
@@ -2347,21 +2268,23 @@ export function createDeployProductionCli(overrides = {}) {
       description: `v1 phase=${PHASE_PRE_FENCE}`,
     });
 
-    const recheckHold = fetchHoldState(repo, true);
-    if (
-      recheckHold.kind !== 'OPEN' ||
-      recheckHold.holdEventId !== holdState.holdEventId
-    ) {
+    const recheckHold = fetchHoldState(repo);
+    const holdGate = evaluateDeployHoldGate({
+      mode: 'rollback',
+      holdState: recheckHold,
+      expectedHoldEventId: holdState.holdEventId,
+    });
+    if (!holdGate.ok) {
       ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
         state: 'failure',
         auto_inactive: false,
         description:
-          recheckHold.kind === 'OPEN'
+          holdGate.reason === 'HOLD_EVENT_ID_MISMATCH'
             ? 'HOLD_EVENT_ID_MISMATCH'
             : 'ABORTED_HOLD_NOT_OPEN',
       });
       throw new Error(
-        recheckHold.kind === 'OPEN'
+        holdGate.reason === 'HOLD_EVENT_ID_MISMATCH'
           ? 'HOLD_EVENT_ID_MISMATCH: 切り戻し直前に保留期間が変わりました'
           : '切り戻し直前に保留管理 Issue が OPEN でなくなったため中止しました',
       );
@@ -3082,10 +3005,10 @@ export function createDeployProductionCli(overrides = {}) {
       return;
     }
 
-    let holdState = fetchHoldState(repo, true);
-    const requested = eventAction === 'reopened' && holdState.kind === 'OPEN';
+    const initialHold = fetchHoldState(repo);
+    const requested = eventAction === 'reopened' && initialHold.kind === 'OPEN';
     if (requested) log('[hold-status] HOLD_REQUESTED');
-    if (trigger === 'workflow_run' && holdState.kind === 'RELEASED') {
+    if (trigger === 'workflow_run' && initialHold.kind === 'RELEASED') {
       log(
         `[hold-status] workflow_run: 保留管理 Issue #${issueNum} は RELEASED のためコメントせず終了します`,
       );
@@ -3116,37 +3039,13 @@ export function createDeployProductionCli(overrides = {}) {
       }
     }
 
-    // 配信ジョブが記録を残して終了するため、この順で照会して終了直前の未確定記録も拾う。
-    let activeDeployJobs = [];
-    let jobsFetchError = false;
-    try {
-      activeDeployJobs = fetchActiveDeployJobs(repo);
-    } catch (error) {
-      jobsFetchError = true;
-      errorLog(error instanceof Error ? error.message : String(error));
+    const { holdState, stop, deployments, jobsError, deploymentsError } =
+      observeStop(repo, initialHold);
+    for (const error of [jobsError, deploymentsError]) {
+      if (error !== null)
+        errorLog(error instanceof Error ? error.message : String(error));
     }
-    let deployments = [];
-    let deploymentsFetchError = false;
-    try {
-      deployments = fetchGateDeployments(repo);
-    } catch (error) {
-      deploymentsFetchError = true;
-      errorLog(error instanceof Error ? error.message : String(error));
-    }
-
-    // 一覧取得中に解除・再保留された場合、前の保留期間の観測で停止を確定しない。
-    const initialPeriod = holdState.holdEventId;
-    if (holdState.kind === 'OPEN') holdState = fetchHoldState(repo, true);
-    const stop =
-      holdState.kind === 'OPEN' && initialPeriod !== holdState.holdEventId
-        ? { status: 'STOP_INDETERMINATE', reason: 'HOLD_EVENT_ID_MISMATCH' }
-        : evaluateStopConfirmation({
-            holdState,
-            deployments,
-            deploymentsFetchError,
-            activeDeployJobs,
-            jobsFetchError,
-          });
+    const deploymentsFetchError = deploymentsError !== null;
     const nowIso = now();
 
     /** @type {string[]} */

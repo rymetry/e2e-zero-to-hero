@@ -62,6 +62,7 @@ function runGuide(event = 'schedule', jobs?: unknown, mode = 'sweep') {
     stateReason: 'COMPLETED',
     author: { login: 'owner' },
     timelineItems: {
+      totalCount: 1,
       nodes: [
         {
           id: 'CE_1',
