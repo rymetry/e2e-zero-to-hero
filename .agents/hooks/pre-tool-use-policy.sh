@@ -312,6 +312,7 @@ check_command() {
           --all|--branches) bulk='refs/heads/*' ;;
           --mirror) refspecs+=('+refs/*') ;;
           --tags) bulk='refs/tags/*' ;;
+          --no-ta|--no-tag|--no-tags) if [ "$bulk" = 'refs/tags/*' ]; then bulk=; fi ;;
           --de|--del|--dele|--delet|--delete) delete=1 ;;
           --no-de|--no-del|--no-dele|--no-delet|--no-delete) delete=0 ;;
           --rep|--repo) state=repo_value ;;
@@ -335,19 +336,23 @@ check_command() {
 
   [[ $state == push || $state == push_positionals ]] || return
   remote=${remote:-$repo_option}
-  # --delete ではブランチ名をそのまま削除先にし、tag と直後の名前は一つのタグにまとめる。
-  if [ "$delete" = 1 ]; then
-    for i in "${!refspecs[@]}"; do
-      case "${refspecs[i]}" in
-        tag)
-          [[ -n ${refspecs[i+1]-} ]] || break
-          unset 'refspecs[i]'
-          refspecs[i+1]=":refs/tags/${refspecs[i+1]}" ;;
-        *:*) ;;
-        *) refspecs[i]=":${refspecs[i]}" ;;
-      esac
-    done
-  fi
+  # tag と直後の名前は、設定で変換されない一つのタグにまとめる。--delete ではブランチ名もそのまま削除先にする。
+  for i in "${!refspecs[@]}"; do
+    case "${refspecs[i]}" in
+      tag)
+        [[ -n ${refspecs[i+1]-} ]] || break
+        unset 'refspecs[i]'
+        word="refs/tags/${refspecs[i+1]}"
+        if [ "$delete" = 1 ]; then
+          word=":$word"
+        elif [[ $word != *:* ]]; then
+          word="$word:$word"
+        fi
+        refspecs[i+1]=$word ;;
+      *:*) ;;
+      *) if [ "$delete" = 1 ]; then refspecs[i]=":${refspecs[i]}"; fi ;;
+    esac
+  done
   if [[ $branch_changed == 1 && ${#refspecs[@]} == 0 ]]; then
     if [[ $force == 1 && -z $bulk ]] || { [ -z "$remote" ] && may_force_after_switch 2>/dev/null; }; then
       deny "$split_reason"
