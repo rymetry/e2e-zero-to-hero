@@ -84,7 +84,7 @@ bash .github/scripts/install-pre-push.sh --check
 次の場合は、この hook では止まりません。エージェントによる明示的なミラー送信と `git push --no-verify` の使用は原則禁止です。
 
 - 明示的な `git push --mirror` では、リモートにしかない `main` の暗黙の削除を Git が hook に通知しないことがあります。ミラー設定も無効または未設定なら、この削除は検出できません。
-- `git push --no-verify` では Git が hook を呼び出さないため、`main` への強制更新も止まりません。`git -c core.hooksPath=<別の場所> push` のように、実行時に参照先を変えた場合も同じです。
+- `git push --no-verify` では Git が hook を呼び出さないため、`main` への強制更新も止まりません。`git -c core.hooksPath=<別の場所> push` のように、実行時に参照先を変えた場合や、`git send-pack` のように `pre-push` を呼ばない内部コマンドで送信した場合も同じです。
 - 導入していない clone では、この hook は動きません。
 
 ローカルの hook は、導入した環境で Git が呼び出した場合にだけ動きます。GitHub のブランチ保護も併用します。
