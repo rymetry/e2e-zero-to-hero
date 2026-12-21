@@ -300,6 +300,24 @@ expect 'pr-reminder emits guidance for gh pr create after closing heredoc' "0 $r
   "$(out="$(run_pr_reminder_claude $'cat <<-EOF > note.md\n\thello\n\tEOF\ngh pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder emits guidance after here-string (<<< is not a heredoc)' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_claude $'cat <<< "hello"\ngh pr create --fill')"; echo "$? $out")"
+expect 'pr-reminder recognizes quoted fragments of a command name' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_codex 'g"h" p"r" cre"ate" --fill')"; echo "$? $out")"
+expect 'pr-reminder skips help when the command name contains quoted fragments' '0 ' \
+  "$(out="$(run_pr_reminder_claude 'g"h" pr create --help')"; echo "$? $out")"
+expect 'pr-reminder recognizes an escaped character of a command name' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_codex 'g\h pr create --fill')"; echo "$? $out")"
+expect 'pr-reminder ignores quoted fragments of a command name in a literal argument' '0 ' \
+  "$(out="$(run_pr_reminder_codex $'echo \'g"h" pr create --fill\'')"; echo "$? $out")"
+expect 'pr-reminder emits guidance with a file descriptor redirection before pr' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_codex 'gh 2>&1 pr create --fill')"; echo "$? $out")"
+expect 'pr-reminder skips help after a file descriptor redirection' '0 ' \
+  "$(out="$(run_pr_reminder_claude 'gh pr create 2>&1 --help')"; echo "$? $out")"
+expect 'pr-reminder emits guidance with a file redirection before pr' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_codex 'gh >log pr create --fill')"; echo "$? $out")"
+expect 'pr-reminder ignores a help flag spelling used as a redirection target' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_claude 'gh pr create >--help')"; echo "$? $out")"
+expect 'pr-reminder emits guidance after a pipeline and skips the redirection operand' "0 $reminder_expected" \
+  "$(out="$(run_pr_reminder_codex 'echo x 1>&2 | gh pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder skips gh pr create --help (Claude Code)' '0 ' \
   "$(out="$(run_pr_reminder_claude 'gh pr create --help')"; echo "$? $out")"
 expect 'pr-reminder skips gh pr create --help=true' '0 ' \

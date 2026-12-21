@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gh pr create / new 実行前に差分検証メモの記入を案内する軽量 hook（非ブロック、常に exit 0）。
-# 対象構文: 単一・連結コマンド、env/command ラッパー、引用符・ヒアドキュメント・コメント、単純な if/then/do/else/! 前置、$(...) のコマンド置換。
+# 対象構文: 単一・連結コマンド、env/command ラッパー、引用符・基本的なリダイレクト・ヒアドキュメント・コメント、単純な if/then/do/else/! 前置、$(...) のコマンド置換。
 # 対象外: elif/case/eval/シェル関数・エイリアスなどの複雑な制御構文（GitHub Actions の pr-verification.yml で担保）。
 set -uo pipefail
 
@@ -11,6 +11,14 @@ IFS= read -r -d '' input || true
 
 case "$input" in
   *gh*pr*create*|*gh*pr*new*) ;;
+  *\\*|*\'*)
+    # 引用符とエスケープで分断されたコマンド名も候補に含める。
+    candidate="$(printf '%s' "$input" | tr -d "\\\\\"'")" || exit 0
+    case "$candidate" in
+      *gh*pr*create*|*gh*pr*new*) ;;
+      *) exit 0 ;;
+    esac
+    ;;
   *) exit 0 ;;
 esac
 
@@ -24,12 +32,23 @@ matched="$(jq -r '
         .hd_queue += [{ delim: .tok, strip: .hd_strip }]
         | .redir = "none" | .hd_strip = false
         | .tok = "" | .has = false
+      elif .redir == "target" then
+        .redir = "none" | .tok = "" | .has = false
       else
         .cur += [.tok] | .tok = "" | .has = false
       end
     else
       .
     end;
+
+  # ファイル記述子とリダイレクト先はコマンドの引数に含めない。
+  def start_redirect($kind):
+    (if .redir == "none" and .has and (.tok | test("^[0-9]+$")) then
+      .tok = "" | .has = false
+    else
+      flush_word
+    end)
+    | .redir = $kind;
 
   def flush_cmd:
     flush_word
@@ -65,10 +84,9 @@ matched="$(jq -r '
       (if .redir != "none" then .redir = "none" | .hd_strip = false else . end)
       | .comment = true
     elif $ch == "<" then
-      flush_word | .redir = "lt1"
+      start_redirect("lt1")
     elif $ch == ">" then
-      flush_word
-      | (if .redir == "hd_delim" then .redir = "none" | .hd_strip = false else . end)
+      start_redirect("gt1")
     elif ($ch == " " or $ch == "\t" or $ch == "\r") then
       flush_word
     elif $ch == "\n" then
@@ -132,10 +150,15 @@ matched="$(jq -r '
           end
         elif .redir == "lt1" then
           if $ch == "<" then .redir = "lt2"
-          else .redir = "none" | consume_unquoted($ch)
+          elif $ch == "&" or $ch == ">" then .redir = "target"
+          else .redir = "target" | consume_unquoted($ch)
+          end
+        elif .redir == "gt1" then
+          if $ch == ">" or $ch == "&" or $ch == "|" then .redir = "target"
+          else .redir = "target" | consume_unquoted($ch)
           end
         elif .redir == "lt2" then
-          if $ch == "<" then .redir = "none"
+          if $ch == "<" then .redir = "target"
           elif $ch == "-" then .redir = "hd_delim" | .hd_strip = true
           else .redir = "hd_delim" | .hd_strip = false | consume_unquoted($ch)
           end
