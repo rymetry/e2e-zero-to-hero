@@ -502,7 +502,11 @@ export function validateReferencedEvidenceComment({
  * @returns {RecordEvaluation}
  */
 export function evaluateVerificationRecords({ pr, comments }) {
-  const parsedMemo = parseCanonicalPrMemo(pr.body ?? '', pr.repoFullName ?? '');
+  const parsedMemo = parseCanonicalPrMemo(
+    pr.body ?? '',
+    pr.repoFullName ?? '',
+    pr.number,
+  );
   const memo = parsedMemo.ok ? parsedMemo.memo : null;
   const result = {
     parsedMemo,

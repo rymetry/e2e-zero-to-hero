@@ -42,7 +42,7 @@ const MEMO_FIELDS = new Set([
 const GITHUB_REPO_URL_PATTERN =
   /^(?:(?:https?:)?\/\/(?:www\.)?|www\.)github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(.*)$/i;
 const COMMENT_PATH_PATTERN =
-  /^(?:issues|pull)\/[1-9]\d*\/?(?:\?[^#]*)?#issuecomment-([1-9]\d*)$/i;
+  /^(?:issues|pull)\/([1-9]\d*)\/?(?:\?[^#]*)?#issuecomment-([1-9]\d*)$/i;
 const RUN_PATH_PATTERN = /^actions\/runs\/([1-9]\d*)(?:[/?#].*)?$/i;
 const SHORT_COMMENT_REF_PATTERN = /#issuecomment-([1-9]\d*\b)?/g;
 const ANY_HTTP_URL_PATTERN =
@@ -648,6 +648,7 @@ function scanVisibleMarkdown(markdown) {
   const containers = [];
   let nestedRecord = false;
   let htmlLine = false;
+  let htmlUntilBlank = false;
   let i = 0;
 
   while (i < len) {
@@ -722,7 +723,27 @@ function scanVisibleMarkdown(markdown) {
         continue;
       }
 
-      if (containers.length && isReleaseRecordLine(line)) nestedRecord = true;
+      // GFM の生 HTML は開始行の種類によって、終端文字列または空行まで続く。
+      const rawBlock = /^ {0,3}(<\?|<!\[CDATA\[|<![a-z])/i.exec(line);
+      if (rawBlock) {
+        const end =
+          rawBlock[1] === '<?'
+            ? '?>'
+            : rawBlock[1] === '<![CDATA['
+              ? ']]>'
+              : '>';
+        const close = text.indexOf(end, i + rawBlock[0].length);
+        const blockEnd = close < 0 ? len : close + end.length;
+        const block = text.slice(i, blockEnd);
+        if (block.split('\n').some(isReleaseRecordLine)) nestedRecord = true;
+        out.push(block);
+        i = blockEnd;
+        continue;
+      }
+      if (!line.trim()) htmlUntilBlank = false;
+      if (/^ {0,3}<\/?[a-z][\w-]*(?=[\s/>])/i.test(line)) htmlUntilBlank = true;
+      if ((htmlUntilBlank || containers.length) && isReleaseRecordLine(line))
+        nestedRecord = true;
       htmlLine =
         /^\s*</.test(line) &&
         (!line.includes('>') ||
@@ -886,7 +907,7 @@ function containsLabel(raw, reserved) {
  * @param {string[]} source
  * @param {Set<string>} fields
  * @param {number} [memoStart]
- * @returns {{ok: true, rows: Map<string, string>, notes: ReviewRow[]} | {ok: false, reason: 'DUPLICATE_MEMO_ROW' | 'INVALID_MEMO_TABLE'}}
+ * @returns {{ok: true, rows: Map<string, string>, notes: ReviewRow[], hiddenReference: boolean} | {ok: false, reason: 'DUPLICATE_MEMO_ROW' | 'INVALID_MEMO_TABLE'}}
  */
 function readReleaseRows(lines, source, fields, memoStart) {
   const duplicate = /** @type {const} */ ({
@@ -904,6 +925,7 @@ function readReleaseRows(lines, source, fields, memoStart) {
       return duplicate;
   }
   // 空行・見出し・区切り行をまたいで必須項目を集めないよう、表の開始行を照合する。
+  let hiddenReference = false;
   let block = 0;
   let recordBlock = memoStart;
   for (const [index, line] of lines.entries()) {
@@ -927,6 +949,17 @@ function readReleaseRows(lines, source, fields, memoStart) {
     }
     const [label, ...cells] = splitMarkdownTableCells(raw);
     if (!fields.has(label)) {
+      if (source[index] !== line && raw.startsWith('|')) {
+        const original = splitMarkdownTableCells(source[index]);
+        if (
+          original.length !== cells.length + 1 &&
+          original.some((cell) =>
+            [...fields].some((field) => containsLabel(cell, field)),
+          )
+        ) {
+          return { ok: false, reason: 'INVALID_MEMO_TABLE' };
+        }
+      }
       // 本文の正本は定型の行だけ。引用や箇条書きでは最初の | の前に接頭辞が付く。
       if (memoStart !== undefined && block === memoStart) return duplicate;
       const candidate = raw.startsWith('|') ? label : `${label}|${cells[0]}`;
@@ -969,15 +1002,22 @@ function readReleaseRows(lines, source, fields, memoStart) {
     }
     // 2 列の表で表示される値だけで記入の有無を判定し、後続列の参照も検査する。
     const first = cells[0];
-    const value =
+    const missing =
       cells.length > 1 &&
-      (isNoneOrEmptyValue(first) || isPlaceholderText(first))
-        ? first
-        : cells.join(' | ').trim();
+      (isNoneOrEmptyValue(first) || isPlaceholderText(first));
+    const value = missing ? first : cells.join(' | ').trim();
+    if (label === '確認結果・証跡リンク' && !missing) {
+      hiddenReference = cells
+        .slice(1)
+        .some(
+          (cell) =>
+            cell.match(ANY_HTTP_URL_PATTERN) || cell.includes('#issuecomment-'),
+        );
+    }
     rows.set(label, value);
     if (NOTE_FIELDS.has(label)) notes.push({ label, value, line: index + 1 });
   }
-  return { ok: true, rows, notes };
+  return { ok: true, rows, notes, hiddenReference };
 }
 
 /** @param {string | undefined} value */
@@ -1035,6 +1075,7 @@ function referenceLabel(label) {
  * `externalEvidenceUrls` として分離して外部コメント片の誤認識を防ぐ。
  * @param {unknown} body
  * @param {string} repoFullName
+ * @param {number} [prNumber]
  * @returns {
  *   | {
  *       ok: false,
@@ -1069,7 +1110,7 @@ function referenceLabel(label) {
  *     }
  * }
  */
-export function parseCanonicalPrMemo(body, repoFullName) {
+export function parseCanonicalPrMemo(body, repoFullName, prNumber) {
   if (typeof body !== 'string' || body.trim().length === 0) {
     return { ok: false, reason: 'EMPTY_PR_BODY' };
   }
@@ -1104,7 +1145,13 @@ export function parseCanonicalPrMemo(body, repoFullName) {
       evidenceCell,
       unverifiedCell,
       decision,
-      ...parseEvidenceReferences(evidenceCell, visible, repoFullName),
+      ...parseEvidenceReferences(
+        evidenceCell,
+        visible,
+        repoFullName,
+        prNumber,
+        record.hiddenReference,
+      ),
     },
   };
 }
@@ -1113,8 +1160,16 @@ export function parseCanonicalPrMemo(body, repoFullName) {
  * @param {string} evidenceCell
  * @param {string} visible
  * @param {string} repoFullName
+ * @param {number} [prNumber]
+ * @param {boolean} [hiddenReference]
  */
-function parseEvidenceReferences(evidenceCell, visible, repoFullName) {
+function parseEvidenceReferences(
+  evidenceCell,
+  visible,
+  repoFullName,
+  prNumber,
+  hiddenReference,
+) {
   const repo = repoFullName.trim().toLowerCase();
   const externalUrls = new Set();
   const commentIds = new Set();
@@ -1127,12 +1182,16 @@ function parseEvidenceReferences(evidenceCell, visible, repoFullName) {
     definitions.add(referenceLabel(label));
   }
   // URL と短縮参照を境に要約を分け、参照だけの欄で未解決のラベルを見逃さない。
+  let invalidEvidenceReference = hiddenReference === true;
   const summaries = evidenceCell
-    .replace(/\[[^[\]]*\]\(<?(?=(?:https?:)?\/\/)/gi, '')
+    .replace(/\[([^[\]]*)\]\(<?(?=(?:https?:)?\/\/)/gi, (_, label) => {
+      if (isNoneOrEmptyValue(label)) invalidEvidenceReference = true;
+      return '';
+    })
     .replace(ANY_HTTP_URL_PATTERN, '\n')
     .replace(SHORT_COMMENT_REF_PATTERN, '\n')
     .split('\n');
-  let invalidEvidenceReference = summaries.some((summary) => {
+  invalidEvidenceReference ||= summaries.some((summary) => {
     const hasText = /[\p{L}\p{N}]/u.test(
       summary.replace(HTML_TAG, '').replace(/\[[^[\]]*\]/g, ''),
     );
@@ -1162,7 +1221,9 @@ function parseEvidenceReferences(evidenceCell, visible, repoFullName) {
     } else {
       const comment = COMMENT_PATH_PATTERN.exec(github[2]);
       const run = RUN_PATH_PATTERN.exec(github[2]);
-      const id = Number(comment?.[1] ?? run?.[1]);
+      if (comment && prNumber !== undefined && Number(comment[1]) !== prNumber)
+        invalidEvidenceReference = true;
+      const id = Number(comment?.[2] ?? run?.[1]);
       if (!Number.isSafeInteger(id)) invalidEvidenceReference = true;
       else if (comment) commentIds.add(id);
       else runIds.add(id);

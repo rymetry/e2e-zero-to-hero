@@ -494,6 +494,153 @@ describe('fetchCloudflareState validation', () => {
   });
 });
 
+describe('cmdReconcile record identity', () => {
+  const request = 'fwd-500-1-333333333333';
+  const pending = makeGraphqlDeploymentNode({
+    databaseId: 201,
+    sha: SHA_NEW,
+    deployRequestId: request,
+    latestState: 'QUEUED',
+    latestDescription: 'v1 phase=pre-fence',
+  });
+  const success = makeGraphqlDeploymentNode({
+    databaseId: 202,
+    sha: SHA_NEW,
+    deployRequestId: request,
+  });
+
+  function reconcile(
+    records: (typeof pending)[],
+    { runId = 500, status = 'completed', override = false, match = true } = {},
+  ) {
+    const sent: unknown[] = [];
+    const summary: string[] = [];
+    const outputs: Record<string, string> = {};
+    const cli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        GITHUB_RUN_ID: '900',
+        CONFIRM_NOT_DEPLOYED_ON_CLOUDFLARE: String(override),
+        TARGET_DEPLOYMENT_ID: override ? '201' : '',
+        DEPLOY_REASON: '手動で確認',
+      },
+      ghJson: ([, url]) => {
+        if (url === 'graphql') return makeDeploymentsGraphqlResponse(records);
+        if (url.includes('/statuses?')) return [];
+        if (url === `repos/${REPO}/actions/runs/500`) {
+          if (runId === 0) throw new Error('HTTP 503');
+          return { id: runId, status };
+        }
+        throw new Error(url);
+      },
+      fetchCloudflareState: async () => ({
+        cfDeployments: match
+          ? [
+              {
+                id: CF_DEP_NEW,
+                createdOn: '2026-12-19T02:01:00Z',
+                message: `deployRequestId=${request} mode=forward targetSha=${SHA_NEW}`,
+                versions: [{ versionId: CF_VER_NEW, percentage: 100 }],
+              },
+            ]
+          : [],
+        cfVersions: [{ id: CF_VER_NEW, tag: request }],
+      }),
+      ghSend: (_method, path, payload) => sent.push({ path, payload }),
+      writeOutputs: (out) => Object.assign(outputs, out),
+      appendSummary: (lines) => summary.push(...lines),
+    });
+    return { result: cli.cmdReconcile(), summary, outputs, sent };
+  }
+
+  it.each([
+    {
+      second: { ...pending, databaseId: 202 },
+      override: false,
+      match: true,
+      count: 2,
+    },
+    {
+      second: { ...pending, databaseId: 202 },
+      override: true,
+      match: false,
+      count: 2,
+    },
+    { second: success, override: true, match: true, count: 1 },
+    {
+      second: makeGraphqlDeploymentNode({
+        databaseId: 202,
+        sha: SHA_LIVE,
+        latestDescription:
+          'v1 at=2026-12-19T02:01:00Z ver=ver-new-333 dep=cfdep-new-333',
+      }),
+      override: false,
+      match: true,
+      count: 1,
+    },
+  ])(
+    'never reuses an ambiguous request or a recorded Cloudflare deployment %#',
+    async ({ second, override, match, count }) => {
+      const { result, summary, outputs, sent } = reconcile([pending, second], {
+        override,
+        match,
+      });
+      await expect(result).rejects.toThrow(`未確定の配信が ${count} 件`);
+      expect(sent).toEqual([]);
+      expect(outputs).toEqual({ outcome: 'indeterminate' });
+      expect(summary.join('\n')).toContain('AMBIGUOUS_DEPLOYMENT_IDENTITY');
+    },
+  );
+
+  it('still reconciles an unrelated claim when another request is ambiguous', async () => {
+    const other = makeGraphqlDeploymentNode({
+      databaseId: 203,
+      sha: SHA_OTHER,
+      deployRequestId: 'other',
+      latestState: null,
+    });
+    const { result, sent, outputs } = reconcile([pending, success, other]);
+    await expect(result).rejects.toThrow('未確定の配信が 1 件');
+    expect(sent).toEqual([
+      {
+        path: `repos/${REPO}/deployments/203/statuses`,
+        payload: {
+          state: 'failure',
+          auto_inactive: false,
+          description: 'v1 reconciled=not-started-pre-dispatch run=900',
+        },
+      },
+    ]);
+    expect(outputs).toEqual({ outcome: 'indeterminate' });
+  });
+
+  it.each([
+    { runId: 501, override: false, reason: 'SOURCE_RUN_ID_MISMATCH' },
+    { runId: 501, override: true, reason: 'SOURCE_RUN_ID_MISMATCH' },
+    { runId: 0, override: true, reason: 'SOURCE_RUN_UNAVAILABLE' },
+    {
+      runId: 500,
+      status: 'in_progress',
+      override: true,
+      reason: 'SOURCE_RUN_NOT_COMPLETED_OR_UNPROVEN',
+    },
+  ])(
+    'keeps pre-dispatch claims pending on $reason (override=$override)',
+    async ({ runId, status, override, reason }) => {
+      const { result, summary, sent, outputs } = reconcile([pending], {
+        runId,
+        status,
+        override,
+        match: false,
+      });
+      await expect(result).rejects.toThrow('未確定の配信が 1 件');
+      expect(sent).toEqual([]);
+      expect(outputs).toEqual({ outcome: 'indeterminate' });
+      expect(summary.join('\n')).toContain(reason);
+    },
+  );
+});
+
 describe('cmdReconcile pagination, single-target override, and conflict protection', () => {
   it.each(['queued', 'empty'])(
     'keeps a dispatch observed in GraphQL unresolved when REST history is %s',
@@ -528,7 +675,7 @@ describe('cmdReconcile pagination, single-target override, and conflict protecti
                 ];
           }
           if (url === `repos/${REPO}/actions/runs/500`) {
-            return { status: 'completed' };
+            return { id: 500, status: 'completed' };
           }
           throw new Error(`Unexpected ghJson: ${url}`);
         },
@@ -599,7 +746,7 @@ describe('cmdReconcile pagination, single-target override, and conflict protecti
           ];
         }
         if (url === `repos/${REPO}/actions/runs/500`) {
-          return { status: 'completed' };
+          return { id: 500, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson call: ${args.join(' ')}`);
       },
@@ -665,7 +812,7 @@ describe('cmdReconcile pagination, single-target override, and conflict protecti
           return [];
         }
         if (url === `repos/${REPO}/actions/runs/501`) {
-          return { status: 'completed' };
+          return { id: 501, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson call: ${args.join(' ')}`);
       },
@@ -740,7 +887,7 @@ describe('cmdReconcile pagination, single-target override, and conflict protecti
             throw new Error('HTTP 502 Bad Gateway');
           }
           if (url === `repos/${REPO}/actions/runs/502`) {
-            return { status: 'completed' };
+            return { id: 502, status: 'completed' };
           }
           throw new Error(`Unexpected ghJson call: ${args.join(' ')}`);
         },
@@ -804,7 +951,7 @@ describe('cmdReconcile pagination, single-target override, and conflict protecti
           ];
         }
         if (url.includes('/actions/runs/504')) {
-          return { status: 'completed' };
+          return { id: 504, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson: ${url}`);
       },
@@ -860,7 +1007,7 @@ describe('cmdReconcile pagination, single-target override, and conflict protecti
         ];
       }
       if (url.includes('/actions/runs/')) {
-        return { status: 'completed' };
+        return { id: Number(url.split('/').at(-1)), status: 'completed' };
       }
       throw new Error(`Unexpected ghJson call: ${args.join(' ')}`);
     };
@@ -969,7 +1116,7 @@ describe('cmdReconcile pagination, single-target override, and conflict protecti
           ];
         }
         if (url.includes('/actions/runs/701')) {
-          return { status: 'completed' };
+          return { id: 701, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson call: ${args.join(' ')}`);
       },
@@ -3811,7 +3958,7 @@ describe('corrupt SUCCESS deployment record handling in cmdReconcile and cmdRead
           ];
         }
         if (url === `repos/${REPO}/actions/runs/599`) {
-          return { status: 'completed' };
+          return { id: 599, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson call: ${args.join(' ')}`);
       },
@@ -3906,7 +4053,7 @@ describe('corrupt SUCCESS deployment record handling in cmdReconcile and cmdRead
           ];
         }
         if (url === `repos/${REPO}/actions/runs/598`) {
-          return { status: 'completed' };
+          return { id: 598, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson call: ${args.join(' ')}`);
       },
@@ -3984,7 +4131,7 @@ describe('corrupt SUCCESS deployment record handling in cmdReconcile and cmdRead
           ];
         }
         if (url === `repos/${REPO}/actions/runs/597`) {
-          return { status: 'completed' };
+          return { id: 597, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson call: ${args.join(' ')}`);
       },
@@ -4157,7 +4304,7 @@ describe('Cloudflare pagination & completeness guarantee', () => {
           ];
         }
         if (url === `repos/${REPO}/actions/runs/1100`) {
-          return { status: 'completed' };
+          return { id: 1100, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson: ${url}`);
       },
@@ -4304,7 +4451,7 @@ describe('Cloudflare pagination & completeness guarantee', () => {
             ];
           }
           if (url === `repos/${REPO}/actions/runs/1102`) {
-            return { status: 'completed' };
+            return { id: 1102, status: 'completed' };
           }
           throw new Error(`Unexpected ghJson: ${url}`);
         },
@@ -4507,7 +4654,7 @@ describe('Cloudflare pagination & completeness guarantee', () => {
           ];
         }
         if (url === `repos/${REPO}/actions/runs/1104`) {
-          return { status: 'completed' };
+          return { id: 1104, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson: ${url}`);
       },
@@ -5210,7 +5357,7 @@ describe('Cloudflare pagination & completeness guarantee', () => {
           ];
         }
         if (url === `repos/${REPO}/actions/runs/1301`) {
-          return { status: 'completed' };
+          return { id: 1301, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson: ${url}`);
       },
@@ -5311,7 +5458,7 @@ describe('Cloudflare pagination & completeness guarantee', () => {
           ];
         }
         if (url === `repos/${REPO}/actions/runs/1302`) {
-          return { status: 'completed' };
+          return { id: 1302, status: 'completed' };
         }
         throw new Error(`Unexpected ghJson: ${url}`);
       },
@@ -6954,7 +7101,7 @@ describe('cross-page Cloudflare pagination completeness for /deployments and /ve
                 ];
           }
           if (url === `repos/${REPO}/actions/runs/1301`) {
-            return { status: 'completed' };
+            return { id: 1301, status: 'completed' };
           }
           throw new Error(`Unexpected ghJson: ${url}`);
         },
@@ -7210,7 +7357,7 @@ describe('cross-page Cloudflare pagination completeness for /deployments and /ve
             ];
           }
           if (url === `repos/${REPO}/actions/runs/1302`) {
-            return { status: 'completed' };
+            return { id: 1302, status: 'completed' };
           }
           throw new Error(`Unexpected ghJson: ${url}`);
         },

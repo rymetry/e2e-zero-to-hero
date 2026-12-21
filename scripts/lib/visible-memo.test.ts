@@ -41,6 +41,61 @@ const ok = { ok: true, reason: 'OK' };
 
 describe('visible release records', () => {
   it.each([
+    ['<![CDATA[', ']]>'],
+    ['<?example', '?>'],
+    ['<!DOCTYPE', '>'],
+    ['<div></div>', ''],
+    ['<hr>', ''],
+  ])('does not authorize a raw HTML block starting with %s', (start, end) => {
+    const wrap = (text: string) => [start, text, end].join('\n');
+    expect(check(wrap(memo()))).toMatchObject({ ok: false });
+    expect(verifyEvidenceCommentBody(wrap(proof))).toEqual(invalidProof);
+    expect(check([start, end, '', memo()].join('\n'))).toEqual(ok);
+  });
+
+  it.each([
+    '| <!-- 公開前判定 | 公開保留 --> |',
+    '| <!--公開前判定 | 公開保留 | -->',
+    '| <!-- | 公開前判定 | 公開保留 | --> |',
+  ])('checks labels in source cells before removing comments (%s)', (row) => {
+    const extra = `\n\n## 参考\n\n| 項目 | 内容 |\n| --- | --- |\n${row}`;
+    expect(check(memo() + extra)).toMatchObject({ ok: false });
+    expect(verifyEvidenceCommentBody(proof + extra)).toEqual(invalidProof);
+  });
+
+  it.each(['pull', 'issues'])(
+    'matches the PR path in a %s comment URL',
+    (kind) => {
+      const checkPath = (id: number) =>
+        evaluateMemoForRelease(
+          parseCanonicalPrMemo(
+            memo(`https://github.com/${repo}/${kind}/${id}#issuecomment-123`),
+            repo,
+            7,
+          ),
+          expected,
+        );
+      expect(checkPath(99)).toEqual({
+        ok: false,
+        reason: 'EVIDENCE_REFERENCE_INVALID',
+      });
+      expect(checkPath(7)).toEqual(ok);
+    },
+  );
+
+  const run = 'https://github.com/owner/site/actions/runs/123';
+  it.each([
+    `（記録参照） | ${run}`,
+    '結果 | #issuecomment-123',
+    `[](${run})`,
+    `[&nbsp;](${run})`,
+    `![](${run})`,
+  ])('does not use a reference with no visible link (%s)', (value) => {
+    expect(check(memo(value))).toMatchObject({ ok: false });
+    expect(check(memo(`結果 \\| [CI](${run})`))).toEqual(ok);
+  });
+
+  it.each([
     ['<pre><code>', '</code></pre>'],
     ['<del>\n', '\n</del>'],
     ['<S class="old">\n', '\n</S>'],

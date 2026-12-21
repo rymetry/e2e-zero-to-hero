@@ -30,6 +30,7 @@ import {
   evaluateManualReconcileOverride,
   evaluateNormalPrRelease,
   evaluateStopConfirmation,
+  extractRealCfDeploymentMeta,
   formatSuccessStatusDescription,
   GITHUB_ACTIONS_APP_ID,
   HOLD_ISSUE_QUERY,
@@ -968,7 +969,11 @@ export function createDeployProductionCli(overrides = {}) {
 
     const headTreeSha = fetchGitCommitTreeSha(repo, prNode.headRefOid);
     const requiredCheckPassed = checkRequiredCiPassed(repo, prNode.headRefOid);
-    const parsedMemo = parseCanonicalPrMemo(prNode.body ?? '', repo);
+    const parsedMemo = parseCanonicalPrMemo(
+      prNode.body ?? '',
+      repo,
+      prNode.number,
+    );
     const evidenceContext = fetchEvidenceContext(repo, parsedMemo);
 
     return {
@@ -2697,10 +2702,34 @@ export function createDeployProductionCli(overrides = {}) {
       return;
     }
 
+    // 実配信を複数の GitHub 記録に割り当てないよう、書き込み前に全履歴で対応を調べる。
+    const claimedRequests = new Set();
+    const ambiguousRequests = new Set();
+    const recordedDeployments = new Set();
+    for (const record of rawDeps) {
+      if (record.latestState !== 'SUCCESS') continue;
+      claimedRequests.add(record.payload?.deployRequestId);
+      const { cfDeploymentId } = extractRealCfDeploymentMeta({
+        deployMode: record.payload?.deployMode,
+        latestDescription: record.latestDescription,
+        payload: record.payload,
+      });
+      if (cfDeploymentId) recordedDeployments.add(cfDeploymentId);
+    }
+    for (const { payload } of liveState.unresolved) {
+      const request = payload?.deployRequestId;
+      if (claimedRequests.has(request)) ambiguousRequests.add(request);
+      claimedRequests.add(request);
+    }
+
     const targetDeployRequestIds = [
       ...new Set(
         liveState.unresolved
-          .filter((dep) => dep.payload?.deployMode !== 'rollback')
+          .filter(
+            (dep) =>
+              dep.payload?.deployMode !== 'rollback' &&
+              !ambiguousRequests.has(dep.payload?.deployRequestId),
+          )
           .map((dep) =>
             typeof dep.payload?.deployRequestId === 'string'
               ? dep.payload.deployRequestId.trim()
@@ -2732,6 +2761,13 @@ export function createDeployProductionCli(overrides = {}) {
 
     for (const dep of liveState.unresolved) {
       const payload = dep.payload ?? {};
+      if (ambiguousRequests.has(payload.deployRequestId)) {
+        unresolvedRemaining += 1;
+        appendSummary([
+          `- Deployment #${dep.databaseId}: 要求 ID が他の記録と重複するため停止を維持します (AMBIGUOUS_DEPLOYMENT_IDENTITY)`,
+        ]);
+        continue;
+      }
       /** @type {Array<{ state: string, description: string | null }>} */
       let statusHistory = [];
       // REST の履歴にまだ反映されていない配信開始も判定に含める。
@@ -2768,16 +2804,33 @@ export function createDeployProductionCli(overrides = {}) {
       }
 
       let sourceRunStatus = null;
-      if (Number.isInteger(payload.sourceRunId) && payload.sourceRunId > 0) {
+      let sourceRunError = null;
+      if (
+        Number.isSafeInteger(payload.sourceRunId) &&
+        payload.sourceRunId > 0
+      ) {
         try {
           const run = ghJson([
             'api',
             `repos/${repo}/actions/runs/${payload.sourceRunId}`,
           ]);
-          sourceRunStatus = run?.status ?? null;
-        } catch {
-          sourceRunStatus = null;
+          if (run?.id !== payload.sourceRunId) {
+            sourceRunError = 'SOURCE_RUN_ID_MISMATCH';
+          } else if (run.status !== 'completed') {
+            sourceRunError = 'SOURCE_RUN_NOT_COMPLETED_OR_UNPROVEN';
+          } else {
+            sourceRunStatus = run.status;
+          }
+        } catch (error) {
+          sourceRunError = `SOURCE_RUN_UNAVAILABLE: ${apiFailure(error)}`;
         }
+      } else {
+        sourceRunError = 'SOURCE_RUN_ID_INVALID';
+      }
+      if (sourceRunError) {
+        appendSummary([
+          `- Deployment #${dep.databaseId}: 実行元 run を確認できません (${sourceRunError})`,
+        ]);
       }
 
       const res = evaluateCloudflareRecovery({
@@ -2798,6 +2851,13 @@ export function createDeployProductionCli(overrides = {}) {
       });
 
       if (res.action === 'BACKFILL_SUCCESS') {
+        if (recordedDeployments.has(res.cfDeploymentId)) {
+          unresolvedRemaining += 1;
+          appendSummary([
+            `- Deployment #${dep.databaseId}: Cloudflare の配信 ID が登録済みのため停止を維持します (AMBIGUOUS_DEPLOYMENT_IDENTITY)`,
+          ]);
+          continue;
+        }
         ghSend('POST', `repos/${repo}/deployments/${dep.databaseId}/statuses`, {
           state: 'success',
           auto_inactive: false,
@@ -2822,6 +2882,14 @@ export function createDeployProductionCli(overrides = {}) {
         });
         appendSummary([
           `- Deployment #${dep.databaseId} (\`${payload.deployRequestId}\`): 実行元終了＋\`phase=pre-fence\` のみ＋Cloudflare 一致 0 件を証明できたため、未配信として解消しました`,
+        ]);
+        continue;
+      }
+
+      if (sourceRunError && res.action === 'INDETERMINATE') {
+        unresolvedRemaining += 1;
+        appendSummary([
+          `- Deployment #${dep.databaseId}: 実行元を確認できるまで未配信の確定を止めます (${res.reason})`,
         ]);
         continue;
       }
@@ -2867,12 +2935,11 @@ export function createDeployProductionCli(overrides = {}) {
       appendSummary(corruptSuccessSummaryLines);
     }
     writeGithubOutputs({
-      outcome: !liveState.ok
-        ? 'indeterminate'
-        : backfilledAny
-          ? 'success'
-          : unresolvedRemaining > 0
-            ? 'indeterminate'
+      outcome:
+        !liveState.ok || unresolvedRemaining > 0
+          ? 'indeterminate'
+          : backfilledAny
+            ? 'success'
             : 'cleared',
     });
     if (!liveState.ok && unresolvedRemaining > 0) {

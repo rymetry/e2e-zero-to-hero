@@ -1043,7 +1043,7 @@ export function evaluateNormalPrRelease({
     };
   }
 
-  const parsedMemo = parseCanonicalPrMemo(pr.body, repoFullName);
+  const parsedMemo = parseCanonicalPrMemo(pr.body, repoFullName, pr.number);
   if (!parsedMemo.ok) {
     return { ok: false, reason: parsedMemo.reason, intentionalSkip: false };
   }

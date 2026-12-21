@@ -876,7 +876,6 @@ export function runDependabotAutoMerge(deps = {}) {
     const selfRunId =
       Number.isInteger(rawRunId) && rawRunId > 0 ? rawRunId : null;
 
-    // 新規実行の抑止、実行中 run、予約の順で確認する。
     const { workflowState, liveVarState, envPausedNormalized, pauseStatus } =
       inspectEmergencyStopPauseState({ repo, envPaused, ghJson, warn });
 
@@ -954,7 +953,6 @@ export function runDependabotAutoMerge(deps = {}) {
       }
     }
 
-    // 最終読み戻しは run -> 残存予約 -> ワークフローの順。プレビューでは実施しない。
     const afterRuns = dryRun ? null : readRuns('スイープ後の実行一覧');
     const verifiedPrs = dryRun ? initialPrs : readPrs('スイープ後の PR 一覧');
     const finalWorkflowState = dryRun
