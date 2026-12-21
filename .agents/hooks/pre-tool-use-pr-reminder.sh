@@ -215,7 +215,7 @@ matched="$(jq -r '
       elif . == "script" then
         if ($w | tokenize_commands | any(is_gh_pr_create($depth - 1))) then "done" else "reject" end
       elif . == "timeout" then
-        if ($w | test("^[0-9]+([.][0-9]+)?[smhd]?$")) then "start"
+        if ($w | test("^([0-9]+([.][0-9]*)?|[.][0-9]+)[smhd]?$")) then "start"
         elif ($w | test("^(-[ks]|--kill-after|--signal)$")) then "timeout_value"
         elif ($w | test("^(--|--foreground|--preserve-status|--signal=.+|--kill-after=.+)$")) then .
         else "reject" end
