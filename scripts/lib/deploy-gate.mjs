@@ -1984,7 +1984,7 @@ function parseOptionalCloudflarePagingInt(
   if (rawValue === undefined) return null;
   if (
     typeof rawValue !== 'number' ||
-    !Number.isInteger(rawValue) ||
+    !Number.isSafeInteger(rawValue) ||
     rawValue < minValue
   ) {
     throw new Error(
@@ -2020,76 +2020,28 @@ export function parseCloudflareApiPage(responseJson, fieldName) {
   }
 
   const rawInfo = /** @type {Record<string, unknown>} */ (obj.result_info);
-  const page = parseOptionalCloudflarePagingInt(
-    rawInfo.page,
-    'page',
-    1,
-    fieldName,
-  );
-  const perPage = parseOptionalCloudflarePagingInt(
-    rawInfo.per_page,
-    'per_page',
-    1,
-    fieldName,
-  );
-  const count = parseOptionalCloudflarePagingInt(
-    rawInfo.count,
-    'count',
-    0,
-    fieldName,
-  );
-  if (count !== null && items.length !== count) {
+  const integer = (name, min = 0) =>
+    parseOptionalCloudflarePagingInt(rawInfo[name], name, min, fieldName);
+  const count = integer('count');
+  if (count !== null && count !== items.length)
     throw new Error(
       `Cloudflare API 応答の result_info.count (${count}) と配列件数 (${items.length}) が一致しません (${fieldName})`,
     );
-  }
-  const totalPages = parseOptionalCloudflarePagingInt(
-    rawInfo.total_pages,
-    'total_pages',
-    0,
-    fieldName,
-  );
-  const totalCount = parseOptionalCloudflarePagingInt(
-    rawInfo.total_count,
-    'total_count',
-    0,
-    fieldName,
-  );
-
-  /** @type {string | null} */
-  let cursor = null;
-  if (rawInfo.cursor !== undefined && rawInfo.cursor !== null) {
-    if (typeof rawInfo.cursor !== 'string') {
-      throw new Error(
-        `Cloudflare API result_info.cursor が文字列ではありません (${fieldName})`,
-      );
-    }
-    const trimmedCursor = rawInfo.cursor.trim();
-    cursor = trimmedCursor.length > 0 ? trimmedCursor : null;
-  }
-
+  if (rawInfo.cursor != null && typeof rawInfo.cursor !== 'string')
+    throw new Error(
+      `Cloudflare API result_info.cursor が文字列ではありません (${fieldName})`,
+    );
   return {
     items,
     resultInfo: {
-      page,
-      perPage,
+      page: integer('page', 1),
+      perPage: integer('per_page', 1),
       count,
-      totalPages,
-      totalCount,
-      cursor,
+      totalPages: integer('total_pages'),
+      totalCount: integer('total_count'),
+      cursor: rawInfo.cursor?.trim() || null,
     },
   };
-}
-
-/**
- * @param {number | null} a
- * @param {number | null} b
- * @returns {number | null}
- */
-function maxNonNull(a, b) {
-  if (a === null) return b;
-  if (b === null) return a;
-  return Math.max(a, b);
 }
 
 /**
@@ -2129,129 +2081,55 @@ export function decideNextCloudflarePage({
   expectedTotalPages = null,
   expectedTotalCount = null,
 }) {
+  const stop = (incompleteReason) => ({ hasMore: false, incompleteReason });
+  const done = { hasMore: false };
+  const nonnegative = (n) => Number.isSafeInteger(n) && n >= 0;
   if (
-    !Number.isInteger(currentPage) ||
-    currentPage < 1 ||
-    !Number.isInteger(fetchedCount) ||
-    fetchedCount < 0 ||
-    !Number.isInteger(maxPages) ||
-    maxPages < 1 ||
-    (expectedTotalPages !== null &&
-      (!Number.isInteger(expectedTotalPages) || expectedTotalPages < 0)) ||
-    (expectedTotalCount !== null &&
-      (!Number.isInteger(expectedTotalCount) || expectedTotalCount < 0))
-  ) {
-    return { hasMore: false, incompleteReason: 'INVALID_PAGINATION_INPUT' };
-  }
-
-  if (resultInfo == null) {
-    if (
-      hadResultInfo === true ||
-      (expectedTotalPages !== null && currentPage < expectedTotalPages) ||
-      (expectedTotalCount !== null && fetchedCount < expectedTotalCount)
-    ) {
-      return { hasMore: false, incompleteReason: 'RESULT_INFO_DROPPED' };
-    }
-    resultInfo = {
-      page: null,
-      perPage: null,
-      totalPages: null,
-      totalCount: null,
-      cursor: null,
-    };
-  }
+    !nonnegative(currentPage) ||
+    currentPage === 0 ||
+    !nonnegative(maxPages) ||
+    maxPages === 0 ||
+    !nonnegative(fetchedCount) ||
+    ![expectedTotalPages, expectedTotalCount].every(
+      (n) => n === null || nonnegative(n),
+    )
+  )
+    return stop('INVALID_PAGINATION_INPUT');
 
   if (
-    expectedTotalPages !== null &&
-    resultInfo.totalPages !== null &&
-    resultInfo.totalPages < expectedTotalPages
-  ) {
-    return { hasMore: false, incompleteReason: 'TOTAL_PAGES_SHRANK' };
-  }
-  if (
-    expectedTotalCount !== null &&
-    resultInfo.totalCount !== null &&
-    resultInfo.totalCount < expectedTotalCount
-  ) {
-    return { hasMore: false, incompleteReason: 'TOTAL_COUNT_SHRANK' };
-  }
+    !resultInfo &&
+    (hadResultInfo ||
+      currentPage < (expectedTotalPages ?? 0) ||
+      fetchedCount < (expectedTotalCount ?? 0))
+  )
+    return stop('RESULT_INFO_DROPPED');
+  const pages = resultInfo?.totalPages ?? expectedTotalPages;
+  const total = resultInfo?.totalCount ?? expectedTotalCount;
+  if (pages !== null && pages < (expectedTotalPages ?? 0))
+    return stop('TOTAL_PAGES_SHRANK');
+  if (total !== null && total < (expectedTotalCount ?? 0))
+    return stop('TOTAL_COUNT_SHRANK');
 
-  const targetTotalPages = maxNonNull(
-    expectedTotalPages,
-    resultInfo.totalPages,
-  );
-  const targetTotalCount = maxNonNull(
-    expectedTotalCount,
-    resultInfo.totalCount,
-  );
-
-  if (typeof resultInfo.cursor === 'string' && resultInfo.cursor.length > 0) {
-    if (currentPage >= maxPages) {
-      return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
-    }
-    return {
-      hasMore: true,
-      nextPage: currentPage + 1,
-      nextCursor: resultInfo.cursor,
-    };
+  const next = { hasMore: true, nextPage: currentPage + 1 };
+  const advance = currentPage >= maxPages ? stop('MAX_PAGES_EXCEEDED') : next;
+  const cursor = resultInfo?.cursor;
+  if (cursor)
+    return advance.hasMore ? { ...next, nextCursor: cursor } : advance;
+  const remaining = pages !== null && currentPage < pages;
+  const mismatch = stop('TOTAL_COUNT_MISMATCH');
+  const finish = total !== null && fetchedCount !== total ? mismatch : done;
+  if (total === 0 && fetchedCount === 0 && !remaining) return done;
+  if (usedCursor) return remaining ? stop('TOTAL_PAGES_MISMATCH') : finish;
+  if (resultInfo?.page != null && resultInfo.page !== currentPage)
+    return stop('PAGE_NUMBER_MISMATCH');
+  if (pages !== null) return remaining ? advance : finish;
+  if (total !== null) {
+    if (fetchedCount === total) return done;
+    return fetchedCount === 0 || fetchedCount > total ? mismatch : advance;
   }
-
-  if (
-    targetTotalCount === 0 &&
-    fetchedCount === 0 &&
-    (targetTotalPages === null || currentPage >= targetTotalPages)
-  ) {
-    return { hasMore: false };
-  }
-
-  if (usedCursor === true) {
-    if (targetTotalPages !== null && currentPage < targetTotalPages) {
-      return { hasMore: false, incompleteReason: 'TOTAL_PAGES_MISMATCH' };
-    }
-    if (targetTotalCount !== null && fetchedCount !== targetTotalCount) {
-      return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
-    }
-    return { hasMore: false };
-  }
-
-  if (resultInfo.page !== null && resultInfo.page !== currentPage) {
-    return { hasMore: false, incompleteReason: 'PAGE_NUMBER_MISMATCH' };
-  }
-
-  if (targetTotalPages !== null) {
-    if (currentPage < targetTotalPages) {
-      if (currentPage >= maxPages) {
-        return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
-      }
-      return { hasMore: true, nextPage: currentPage + 1 };
-    }
-    if (targetTotalCount !== null && fetchedCount !== targetTotalCount) {
-      return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
-    }
-    return { hasMore: false };
-  }
-
-  if (targetTotalCount !== null) {
-    if (fetchedCount === targetTotalCount) return { hasMore: false };
-    if (fetchedCount === 0 || fetchedCount > targetTotalCount) {
-      return { hasMore: false, incompleteReason: 'TOTAL_COUNT_MISMATCH' };
-    }
-  } else {
-    // Deployments と Versions は既定で 10 件。総数がなければ満杯の次のページまで確かめる。
-    if (
-      pageItemCount === undefined ||
-      !Number.isInteger(pageItemCount) ||
-      pageItemCount < 0
-    ) {
-      return { hasMore: false, incompleteReason: 'INVALID_PAGINATION_INPUT' };
-    }
-    if (pageItemCount < (resultInfo.perPage ?? 10)) return { hasMore: false };
-  }
-
-  if (currentPage >= maxPages) {
-    return { hasMore: false, incompleteReason: 'MAX_PAGES_EXCEEDED' };
-  }
-  return { hasMore: true, nextPage: currentPage + 1 };
+  // 総数を返さない一覧は、満杯なら次のページが空であることまで確認する。
+  if (!nonnegative(pageItemCount)) return stop('INVALID_PAGINATION_INPUT');
+  return pageItemCount < (resultInfo?.perPage ?? 10) ? done : advance;
 }
 
 /**

@@ -1723,6 +1723,66 @@ export function createDeployProductionCli(overrides = {}) {
     });
   }
 
+  // queued と保留の再確認が済んだ後だけ呼ぶ。送信前に中断復旧の境界を永続化する。
+  async function dispatchAndVerify(repo, deployment, auth, args) {
+    const { databaseId, deployRequestId, deployMode, targetSha } = deployment;
+    const phase = `v1 phase=${PHASE_CF_DISPATCH_STARTED}`;
+    postStatus(repo, databaseId, 'in_progress', phase);
+    execWrangler([
+      ...args,
+      '--message',
+      `deployRequestId=${deployRequestId} mode=${deployMode} targetSha=${targetSha}`,
+    ]);
+
+    const observed = await fetchCloudflareState({
+      ...auth,
+      workerName: EXPECTED_WORKER_NAME,
+      targetDeployRequestIds: [deployRequestId],
+    });
+    const recovery = evaluateCloudflareRecovery({
+      deployment,
+      statusHistory: [{ state: 'in_progress', description: phase }],
+      sourceRunStatus: 'in_progress',
+      ...observed,
+    });
+    if (recovery.action !== 'BACKFILL_SUCCESS') {
+      throw new Error(
+        `wrangler ${args[0]} 後に Cloudflare 実配信を一意特定できません (${recovery.reason})。reconcile で確認してください`,
+      );
+    }
+    return recovery;
+  }
+
+  function completeDelivery(repo, depId, recovery, liveSha, liveStatus) {
+    postStatus(
+      repo,
+      depId,
+      'success',
+      formatSuccessStatusDescriptionWithProbe({
+        ...recovery,
+        liveProbeStatus: liveStatus,
+        warn: errorLog,
+      }),
+    );
+    const outputs = {
+      github_deployment_id: String(depId),
+      cf_version_id: recovery.cfVersionId,
+      cf_deployment_id: recovery.cfDeploymentId,
+      cf_deployed_at: recovery.cfDeployedAt,
+    };
+    if (!liveStatus) {
+      writeGithubOutputs({ ...outputs, outcome: 'success' });
+      return;
+    }
+    writeGithubOutputs({
+      ...outputs,
+      outcome: liveStatus === 'match' ? 'success' : 'success_live_unverified',
+      live_sha: liveSha ?? '',
+      live_sha_matches_target:
+        liveStatus === 'unknown' ? 'unknown' : String(liveStatus === 'match'),
+    });
+  }
+
   async function cmdDeploy() {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const owners = resolveOwners(repo);
@@ -1959,14 +2019,14 @@ export function createDeployProductionCli(overrides = {}) {
       expectedHoldEventId,
     });
     if (!fenceGate.ok) {
-      ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-        state: 'failure',
-        auto_inactive: false,
-        description:
-          deployMode === 'early-deploy'
-            ? 'ABORTED_BY_HOLD_STATE_CHANGE'
-            : 'ABORTED_BY_CONCURRENT_HOLD',
-      });
+      postStatus(
+        repo,
+        depId,
+        'failure',
+        deployMode === 'early-deploy'
+          ? 'ABORTED_BY_HOLD_STATE_CHANGE'
+          : 'ABORTED_BY_CONCURRENT_HOLD',
+      );
       writeGithubOutputs({ outcome: 'aborted' });
       appendSummary([
         `### Production Deploy: Dekker フェンスで中止 (Deployment #${depId})`,
@@ -1975,75 +2035,21 @@ export function createDeployProductionCli(overrides = {}) {
       return;
     }
 
-    // 5. Phase 2: Cloudflare 呼出直前に in_progress (phase=cf-dispatch-started) へ遷移
-    ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-      state: 'in_progress',
-      auto_inactive: false,
-      description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
-    });
-
-    // 6. 隔離された .github/wrangler から静的アセットを配信
-    execWrangler([
-      'deploy',
-      '--config',
-      join(gateDir, 'wrangler.jsonc'),
-      '--assets',
-      bundleDistDir,
-      '--tag',
-      deployRequestId,
-      '--message',
-      `deployRequestId=${deployRequestId} mode=${deployMode} targetSha=${targetSha}`,
-    ]);
-
-    // 7. Cloudflare REST API から実配信を一意照合して success 記録
-    const { cfDeployments, cfVersions } = await fetchCloudflareState({
-      accountId,
-      apiToken,
-      workerName: EXPECTED_WORKER_NAME,
-      targetDeployRequestIds: [deployRequestId],
-    });
-    const recovery = evaluateCloudflareRecovery({
-      deployment: {
-        databaseId: depId,
-        deployMode: /** @type {any} */ (deployMode),
+    const recovery = await dispatchAndVerify(
+      repo,
+      { databaseId: depId, deployMode, deployRequestId, targetSha, claimedAt },
+      { accountId, apiToken },
+      [
+        'deploy',
+        '--config',
+        join(gateDir, 'wrangler.jsonc'),
+        '--assets',
+        bundleDistDir,
+        '--tag',
         deployRequestId,
-        targetSha,
-        claimedAt,
-      },
-      statusHistory: [
-        {
-          state: 'in_progress',
-          description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
-        },
       ],
-      sourceRunStatus: 'in_progress',
-      cfDeployments,
-      cfVersions,
-    });
-
-    if (recovery.action !== 'BACKFILL_SUCCESS') {
-      throw new Error(
-        `wrangler deploy 後に Cloudflare 実配信を一意特定できません (${recovery.reason})。reconcile で確認してください`,
-      );
-    }
-
-    const description = formatSuccessStatusDescription({
-      cfDeployedAt: recovery.cfDeployedAt,
-      cfVersionId: recovery.cfVersionId,
-      cfDeploymentId: recovery.cfDeploymentId,
-    });
-    ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-      state: 'success',
-      auto_inactive: false,
-      description,
-    });
-    writeGithubOutputs({
-      outcome: 'success',
-      github_deployment_id: String(depId),
-      cf_version_id: recovery.cfVersionId,
-      cf_deployment_id: recovery.cfDeploymentId,
-      cf_deployed_at: recovery.cfDeployedAt,
-    });
+    );
+    completeDelivery(repo, depId, recovery);
   }
 
   /**
@@ -2177,14 +2183,14 @@ export function createDeployProductionCli(overrides = {}) {
       expectedHoldEventId: holdState.holdEventId,
     });
     if (!holdGate.ok) {
-      ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-        state: 'failure',
-        auto_inactive: false,
-        description:
-          holdGate.reason === 'HOLD_EVENT_ID_MISMATCH'
-            ? 'HOLD_EVENT_ID_MISMATCH'
-            : 'ABORTED_HOLD_NOT_OPEN',
-      });
+      postStatus(
+        repo,
+        depId,
+        'failure',
+        holdGate.reason === 'HOLD_EVENT_ID_MISMATCH'
+          ? 'HOLD_EVENT_ID_MISMATCH'
+          : 'ABORTED_HOLD_NOT_OPEN',
+      );
       throw new Error(
         holdGate.reason === 'HOLD_EVENT_ID_MISMATCH'
           ? 'HOLD_EVENT_ID_MISMATCH: 切り戻し直前に保留期間が変わりました'
@@ -2192,86 +2198,36 @@ export function createDeployProductionCli(overrides = {}) {
       );
     }
 
-    ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-      state: 'in_progress',
-      auto_inactive: false,
-      description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
-    });
-
-    execWrangler([
-      'rollback',
-      rollbackVersionId,
-      '--config',
-      join(gateDir, 'wrangler.jsonc'),
-      '--yes',
-      '--message',
-      `deployRequestId=${deployRequestId} mode=rollback targetSha=${targetSha}`,
-    ]);
-
-    const { cfDeployments, cfVersions } = await fetchCloudflareState({
-      accountId,
-      apiToken,
-      workerName: EXPECTED_WORKER_NAME,
-      targetDeployRequestIds: [deployRequestId],
-    });
-    const recovery = evaluateCloudflareRecovery({
-      deployment: {
+    const recovery = await dispatchAndVerify(
+      repo,
+      {
         databaseId: depId,
         deployMode: 'rollback',
         deployRequestId,
         targetSha,
-        rollbackToVersionId: rollbackVersionId,
         claimedAt,
+        rollbackToVersionId: rollbackVersionId,
       },
-      statusHistory: [
-        {
-          state: 'in_progress',
-          description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
-        },
+      { accountId, apiToken },
+      [
+        'rollback',
+        rollbackVersionId,
+        '--config',
+        join(gateDir, 'wrangler.jsonc'),
+        '--yes',
       ],
-      sourceRunStatus: 'in_progress',
-      cfDeployments,
-      cfVersions,
-    });
-    if (recovery.action !== 'BACKFILL_SUCCESS') {
-      throw new Error(
-        `wrangler rollback 後に Cloudflare 実配信を一意特定できません (${recovery.reason})。reconcile で確認してください`,
-      );
-    }
-
+    );
     const liveSha = siteUrl ? await probePublicBuildSha(siteUrl) : null;
-    const liveShaMatchesTarget =
-      liveSha === null ? 'unknown' : liveSha === targetSha ? 'true' : 'false';
-    /** @type {'match' | 'mismatch' | 'unknown'} */
     const liveProbeStatus =
-      liveShaMatchesTarget === 'true'
-        ? 'match'
-        : liveShaMatchesTarget === 'false'
-          ? 'mismatch'
-          : 'unknown';
-    const isLiveUnverified = liveShaMatchesTarget !== 'true';
-
-    ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-      state: 'success',
-      auto_inactive: false,
-      description: formatSuccessStatusDescriptionWithProbe({
-        cfDeployedAt: recovery.cfDeployedAt,
-        cfVersionId: recovery.cfVersionId,
-        cfDeploymentId: recovery.cfDeploymentId,
-        liveProbeStatus,
-        warn: errorLog,
-      }),
-    });
-
-    writeGithubOutputs({
-      outcome: isLiveUnverified ? 'success_live_unverified' : 'success',
-      github_deployment_id: String(depId),
-      cf_version_id: recovery.cfVersionId,
-      cf_deployment_id: recovery.cfDeploymentId,
-      cf_deployed_at: recovery.cfDeployedAt,
-      live_sha: liveSha ?? '',
-      live_sha_matches_target: liveShaMatchesTarget,
-    });
+      liveSha === null
+        ? 'unknown'
+        : liveSha === targetSha
+          ? 'match'
+          : 'mismatch';
+    const isLiveUnverified = liveProbeStatus !== 'match';
+    const liveShaMatchesTarget =
+      liveSha === null ? 'unknown' : String(liveSha === targetSha);
+    completeDelivery(repo, depId, recovery, liveSha, liveProbeStatus);
 
     const summaryLines = [
       isLiveUnverified
@@ -2742,14 +2698,11 @@ export function createDeployProductionCli(overrides = {}) {
         );
       }
       const { current, version, publicBuild } = await readLiveBaseline();
-      ghSend(
-        'POST',
-        `repos/${repo}/deployments/${pending.databaseId}/statuses`,
-        {
-          state: 'failure',
-          auto_inactive: false,
-          description: `v1 reconciled=baseline-not-registered run=${selfRunId}`,
-        },
+      postStatus(
+        repo,
+        pending.databaseId,
+        'failure',
+        `v1 reconciled=baseline-not-registered run=${selfRunId}`,
       );
       appendSummary([
         `- 基準登録 #${pending.databaseId} は実行元 run ${sourceRunId} が completed で、ステータス履歴が空のため未成立と確認しました。理由: ${overrideReason}`,
@@ -2945,15 +2898,16 @@ export function createDeployProductionCli(overrides = {}) {
           ]);
           continue;
         }
-        ghSend('POST', `repos/${repo}/deployments/${dep.databaseId}/statuses`, {
-          state: 'success',
-          auto_inactive: false,
-          description: formatSuccessStatusDescription({
+        postStatus(
+          repo,
+          dep.databaseId,
+          'success',
+          formatSuccessStatusDescription({
             cfDeployedAt: res.cfDeployedAt,
             cfVersionId: res.cfVersionId,
             cfDeploymentId: res.cfDeploymentId,
           }),
-        });
+        );
         backfilledAny = true;
         appendSummary([
           `- Deployment #${dep.databaseId} (\`${payload.deployRequestId}\`): Cloudflare 実配信 \`${res.cfDeploymentId}\` を一意特定し、再配信なしで \`success\` を補完しました (\`${res.cfDeployedAt}\`)`,
@@ -2962,11 +2916,12 @@ export function createDeployProductionCli(overrides = {}) {
       }
 
       if (res.action === 'CLEAR_NOT_STARTED_PRE_DISPATCH') {
-        ghSend('POST', `repos/${repo}/deployments/${dep.databaseId}/statuses`, {
-          state: 'failure',
-          auto_inactive: false,
-          description: `v1 reconciled=not-started-pre-dispatch run=${selfRunId}`,
-        });
+        postStatus(
+          repo,
+          dep.databaseId,
+          'failure',
+          `v1 reconciled=not-started-pre-dispatch run=${selfRunId}`,
+        );
         appendSummary([
           `- Deployment #${dep.databaseId} (\`${payload.deployRequestId}\`): 実行元終了＋\`phase=pre-fence\` のみ＋Cloudflare 一致 0 件を証明できたため、未配信として解消しました`,
         ]);
@@ -2998,11 +2953,12 @@ export function createDeployProductionCli(overrides = {}) {
         cfApiError,
       });
       if (override.allowed) {
-        ghSend('POST', `repos/${repo}/deployments/${dep.databaseId}/statuses`, {
-          state: 'failure',
-          auto_inactive: false,
-          description: `v1 reconciled=manual-not-deployed run=${selfRunId}`,
-        });
+        postStatus(
+          repo,
+          dep.databaseId,
+          'failure',
+          `v1 reconciled=manual-not-deployed run=${selfRunId}`,
+        );
         appendSummary([
           `- Deployment #${dep.databaseId}: 手動 Cloudflare 実確認に基づき未配信として解消しました (理由: ${overrideReason})`,
         ]);
