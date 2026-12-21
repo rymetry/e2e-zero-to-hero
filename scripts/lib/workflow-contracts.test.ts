@@ -140,7 +140,9 @@ describe('workflow contracts', () => {
     const events = new Set(
       audited.flatMap((file) => Object.keys(getTriggers(loadWorkflow(file)))),
     );
-    expect(docs).toContain(`対象の ${audited.length} ファイルと除外なし、${events.size} イベントの一致`);
+    expect(docs).toContain(
+      `対象の ${audited.length} ファイルと除外なし、${events.size} イベントの一致`,
+    );
     expect(policy.rules).toHaveLength(1);
     expect(policy.rules[0].type).toBe('restrict_action_events');
     expect(policy.rules[0].parameters.allowed_events.sort()).toEqual(
