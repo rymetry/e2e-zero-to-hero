@@ -1092,146 +1092,73 @@ export function createDeployProductionCli(overrides = {}) {
    * @param {string} endpointUrl
    * @param {'deployments' | 'items'} fieldName
    * @param {Record<string, string>} headers
-   * @param {number} [maxPages]
    */
-  async function fetchCloudflarePaginatedList(
-    endpointUrl,
-    fieldName,
-    headers,
-    maxPages = CLOUDFLARE_MAX_PAGES,
-  ) {
-    /** @type {any[]} */
-    const collected = [];
-    /** @type {Set<string>} */
-    const seenIds = new Set();
-    /** @type {Set<string>} */
-    const seenCursors = new Set();
-    let currentPage = 1;
-    /** @type {string | null} */
-    let currentCursor = null;
-    let usedCursor = false;
+  async function fetchCloudflarePaginatedList(endpointUrl, fieldName, headers) {
+    const byId = new Map();
+    let missingId = false;
+    const cursors = new Set();
+    let cursor = null;
+    let totalPages = null;
+    let totalCount = null;
     let hadResultInfo = false;
-    /** @type {number | null} */
-    let expectedTotalPages = null;
-    /** @type {number | null} */
-    let expectedTotalCount = null;
 
-    for (;;) {
-      let requestHref = endpointUrl;
-      if (currentCursor !== null || currentPage > 1) {
-        const requestUrl = new URL(endpointUrl);
-        if (currentCursor !== null) {
-          usedCursor = true;
-          requestUrl.searchParams.delete('page');
-          requestUrl.searchParams.set('cursor', currentCursor);
-        } else {
-          requestUrl.searchParams.delete('cursor');
-          requestUrl.searchParams.set('page', String(currentPage));
-        }
-        requestHref = requestUrl.toString();
-      }
-
-      const resp = await fetchImpl(requestHref, { headers });
-      if (!resp.ok) {
-        throw new Error(
-          `CLOUDFLARE_PAGINATION_INCOMPLETE: Cloudflare API ${fieldName} page=${currentPage} 取得失敗 (HTTP ${resp.status})`,
+    for (let page = 1; ; page++) {
+      const url = new URL(endpointUrl);
+      if (cursor) url.searchParams.set('cursor', cursor);
+      else if (page > 1) url.searchParams.set('page', String(page));
+      const fail = (reason) =>
+        new Error(
+          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} (${reason}, page=${page}, fetched=${byId.size})`,
         );
-      }
-
-      let json;
-      try {
-        json = await resp.json();
-      } catch (error) {
-        throw new Error(
-          `CLOUDFLARE_PAGINATION_INCOMPLETE: Cloudflare API ${fieldName} page=${currentPage} JSON 解析失敗 (${error instanceof Error ? error.message : String(error)})`,
-        );
-      }
-
+      const resp = await fetchImpl(url.href, { headers });
+      if (!resp.ok) throw fail(`HTTP ${resp.status}`);
       let parsed;
       try {
-        parsed = parseCloudflareApiPage(json, fieldName);
+        parsed = parseCloudflareApiPage(await resp.json(), fieldName);
       } catch (error) {
-        throw new Error(
-          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${error instanceof Error ? error.message : String(error)} (page=${currentPage})`,
-        );
+        throw fail(error instanceof Error ? error.message : String(error));
       }
 
-      for (const item of parsed.items) {
-        const rawId =
-          item && typeof item === 'object' && typeof item.id === 'string'
-            ? item.id.trim()
-            : '';
-        if (rawId.length > 0) {
-          if (seenIds.has(rawId)) continue;
-          seenIds.add(rawId);
+      const { items, resultInfo } = parsed;
+      for (const item of items) {
+        const id = typeof item?.id === 'string' ? item.id.trim() : '';
+        if (!id) {
+          missingId = true;
+          continue;
         }
-        collected.push(item);
+        // 境界の重複だけを許容し、同じ ID に矛盾する配信証跡があれば停止する。
+        if (byId.has(id) && !isDeepStrictEqual(byId.get(id), item))
+          throw fail('CONFLICTING_ID');
+        byId.set(id, item);
       }
 
       const decision = decideNextCloudflarePage({
-        resultInfo: parsed.resultInfo,
-        pageItemCount: parsed.items.length,
-        currentPage,
-        fetchedCount: seenIds.size,
-        maxPages,
-        usedCursor,
+        resultInfo,
+        pageItemCount: items.length,
+        currentPage: page,
+        fetchedCount: byId.size,
+        maxPages: CLOUDFLARE_MAX_PAGES,
+        usedCursor: cursor !== null,
         hadResultInfo,
-        expectedTotalPages,
-        expectedTotalCount,
+        expectedTotalPages: totalPages,
+        expectedTotalCount: totalCount,
       });
-
-      if (decision.incompleteReason) {
-        throw new Error(
-          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} (${decision.incompleteReason}, page=${currentPage}, fetched=${seenIds.size})`,
-        );
-      }
-
-      if (parsed.resultInfo !== null) {
-        hadResultInfo = true;
-        if (parsed.resultInfo.totalPages !== null) {
-          expectedTotalPages =
-            expectedTotalPages === null
-              ? parsed.resultInfo.totalPages
-              : Math.max(expectedTotalPages, parsed.resultInfo.totalPages);
-        }
-        if (parsed.resultInfo.totalCount !== null) {
-          expectedTotalCount =
-            expectedTotalCount === null
-              ? parsed.resultInfo.totalCount
-              : Math.max(expectedTotalCount, parsed.resultInfo.totalCount);
-        }
-      }
-
+      if (decision.incompleteReason) throw fail(decision.incompleteReason);
       if (!decision.hasMore) {
-        break;
+        if (missingId) throw fail('TOTAL_COUNT_MISMATCH: missing ID');
+        return [...byId.values()];
       }
-
-      if (parsed.items.length === 0) {
-        throw new Error(
-          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} page=${currentPage} returned 0 items while hasMore=true`,
-        );
-      }
-
-      if (typeof decision.nextCursor === 'string') {
-        if (seenCursors.has(decision.nextCursor)) {
-          throw new Error(
-            `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} cursor repeated (${decision.nextCursor})`,
-          );
-        }
-        seenCursors.add(decision.nextCursor);
-        currentCursor = decision.nextCursor;
-        currentPage = decision.nextPage ?? currentPage + 1;
-      } else if (typeof decision.nextPage === 'number') {
-        currentCursor = null;
-        currentPage = decision.nextPage;
-      } else {
-        throw new Error(
-          `CLOUDFLARE_PAGINATION_INCOMPLETE: ${fieldName} page=${currentPage} missing next page or cursor`,
-        );
+      if (!items.length) throw fail('returned 0 items while hasMore=true');
+      // 縮小は判定側で拒否済み。次ページで省略された総数は引き継ぐ。
+      hadResultInfo ||= resultInfo !== null;
+      totalPages = resultInfo?.totalPages ?? totalPages;
+      totalCount = resultInfo?.totalCount ?? totalCount;
+      cursor = decision.nextCursor ?? null;
+      if (cursor) {
+        if (cursors.has(cursor)) throw fail('cursor repeated');
+        cursors.add(cursor);
       }
     }
-
-    return collected;
   }
 
   /**
@@ -1765,6 +1692,37 @@ export function createDeployProductionCli(overrides = {}) {
     log(`deploy-manifest: ${files.length} files, sha256=${manifestSha256}`);
   }
 
+  function createDeployment(repo, payload) {
+    const created = ghSend('POST', `repos/${repo}/deployments`, {
+      ref: payload.targetSha,
+      environment: DEPLOY_RECORD_ENVIRONMENT,
+      auto_merge: false,
+      production_environment: true,
+      required_contexts: [],
+      payload,
+    });
+    if (created?.sha !== payload.targetSha) {
+      throw new Error(
+        `GitHub Deployment 登録 SHA 不一致: expected=${payload.targetSha}, actual=${created?.sha}`,
+      );
+    }
+    if (!Number.isSafeInteger(created.id) || created.id <= 0) {
+      const prefix = payload.deployMode === 'baseline' ? 'BASELINE_' : '';
+      throw new Error(
+        `${prefix}INVALID_DEPLOYMENT_ID: GitHub Deployment ID が不正です`,
+      );
+    }
+    return created.id;
+  }
+
+  function postStatus(repo, id, state, description) {
+    ghSend('POST', `repos/${repo}/deployments/${id}/statuses`, {
+      state,
+      auto_inactive: false,
+      description,
+    });
+  }
+
   async function cmdDeploy() {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const owners = resolveOwners(repo);
@@ -1976,39 +1934,22 @@ export function createDeployProductionCli(overrides = {}) {
     // 4. Phase 1: 明示 Deployment 作成 + queued (phase=pre-fence) → Dekker フェンス
     const selfJobId = resolveSelfJobId(repo, selfRunId, selfJobName);
     const claimedAt = now();
-    const createdDep = ghSend('POST', `repos/${repo}/deployments`, {
-      ref: targetSha,
-      environment: DEPLOY_RECORD_ENVIRONMENT,
-      auto_merge: false,
-      production_environment: true,
-      required_contexts: [],
-      payload: {
-        schema: DEPLOY_RECORD_SCHEMA,
-        deployMode,
-        deployRequestId,
-        targetSha,
-        baseDeployedSha: liveState.lastDeployed.sha,
-        candidateBaseDeployedSha: baseDeployedSha || liveState.lastDeployed.sha,
-        prNumber: Number.isInteger(prNumber) && prNumber > 0 ? prNumber : null,
-        preReleaseDecision,
-        notifyPostDeploy: true,
-        claimedAt,
-        sourceRunId: selfRunId,
-        sourceJobId: selfJobId,
-        artifactSha256: expectedManifestSha256,
-      },
+    const depId = createDeployment(repo, {
+      schema: DEPLOY_RECORD_SCHEMA,
+      deployMode,
+      deployRequestId,
+      targetSha,
+      baseDeployedSha: liveState.lastDeployed.sha,
+      candidateBaseDeployedSha: baseDeployedSha || liveState.lastDeployed.sha,
+      prNumber: Number.isInteger(prNumber) && prNumber > 0 ? prNumber : null,
+      preReleaseDecision,
+      notifyPostDeploy: true,
+      claimedAt,
+      sourceRunId: selfRunId,
+      sourceJobId: selfJobId,
+      artifactSha256: expectedManifestSha256,
     });
-    if (createdDep?.sha !== targetSha) {
-      throw new Error(
-        `GitHub Deployment 登録 SHA 不一致: expected=${targetSha}, actual=${createdDep?.sha}`,
-      );
-    }
-    const depId = createdDep.id;
-    ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-      state: 'queued',
-      auto_inactive: false,
-      description: `v1 phase=${PHASE_PRE_FENCE}`,
-    });
+    postStatus(repo, depId, 'queued', `v1 phase=${PHASE_PRE_FENCE}`);
 
     // Dekker フェンス: queued 永続化後に保留管理 Issue をライブ再読込する
     const fenceHold = fetchHoldState(repo);
@@ -2212,39 +2153,22 @@ export function createDeployProductionCli(overrides = {}) {
     const deployRequestId = `rb-${selfRunId}-${runAttempt}-${targetSha.slice(0, 12)}`;
     const claimedAt = now();
 
-    const createdDep = ghSend('POST', `repos/${repo}/deployments`, {
-      ref: targetSha,
-      environment: DEPLOY_RECORD_ENVIRONMENT,
-      auto_merge: false,
-      production_environment: true,
-      required_contexts: [],
-      payload: {
-        schema: DEPLOY_RECORD_SCHEMA,
-        deployMode: 'rollback',
-        deployRequestId,
-        targetSha,
-        baseDeployedSha: fromSha,
-        rollbackFromSha: fromSha,
-        rollbackToVersionId: rollbackVersionId,
-        preReleaseDecision: '公開保留',
-        notifyPostDeploy: true,
-        claimedAt,
-        sourceRunId: selfRunId,
-        sourceJobId: selfJobId,
-        reason,
-      },
+    const depId = createDeployment(repo, {
+      schema: DEPLOY_RECORD_SCHEMA,
+      deployMode: 'rollback',
+      deployRequestId,
+      targetSha,
+      baseDeployedSha: fromSha,
+      rollbackFromSha: fromSha,
+      rollbackToVersionId: rollbackVersionId,
+      preReleaseDecision: '公開保留',
+      notifyPostDeploy: true,
+      claimedAt,
+      sourceRunId: selfRunId,
+      sourceJobId: selfJobId,
+      reason,
     });
-    if (createdDep?.sha !== targetSha) {
-      throw new Error(
-        `GitHub Deployment 登録 SHA 不一致: expected=${targetSha}, actual=${createdDep?.sha}`,
-      );
-    }
-    const depId = createdDep.id;
-    ghSend('POST', `repos/${repo}/deployments/${depId}/statuses`, {
-      state: 'queued',
-      auto_inactive: false,
-      description: `v1 phase=${PHASE_PRE_FENCE}`,
-    });
+    postStatus(repo, depId, 'queued', `v1 phase=${PHASE_PRE_FENCE}`);
 
     const recheckHold = fetchHoldState(repo);
     const holdGate = evaluateDeployHoldGate({
@@ -2535,35 +2459,13 @@ export function createDeployProductionCli(overrides = {}) {
       }
       deploymentId = existing.databaseId;
     } else {
-      const created = ghSend('POST', `repos/${repo}/deployments`, {
-        ref: targetSha,
-        environment: DEPLOY_RECORD_ENVIRONMENT,
-        auto_merge: false,
-        production_environment: true,
-        required_contexts: [],
-        payload: {
-          ...baselineIdentity,
-          claimedAt: now(),
-          sourceRunId,
-        },
+      deploymentId = createDeployment(repo, {
+        ...baselineIdentity,
+        claimedAt: now(),
+        sourceRunId,
       });
-      if (created?.sha !== targetSha) {
-        throw new Error(
-          `GitHub Deployment 登録 SHA 不一致: expected=${targetSha}, actual=${created?.sha}`,
-        );
-      }
-      if (!Number.isSafeInteger(created.id) || created.id <= 0) {
-        throw new Error(
-          'BASELINE_INVALID_DEPLOYMENT_ID: GitHub Deployment ID が不正です',
-        );
-      }
-      deploymentId = created.id;
     }
-    ghSend('POST', `repos/${repo}/deployments/${deploymentId}/statuses`, {
-      state: 'success',
-      auto_inactive: false,
-      description,
-    });
+    postStatus(repo, deploymentId, 'success', description);
     writeGithubOutputs({ outcome: 'baseline_seeded' });
     appendSummary([
       `### Baseline Seed 完了 (Deployment #${deploymentId})`,
