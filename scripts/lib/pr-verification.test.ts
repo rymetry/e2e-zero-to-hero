@@ -931,8 +931,13 @@ describe('analyzeImpact', () => {
       });
     }
 
+    const workflowPaths = [
+      '.github/dependabot.yml',
+      'tools/wrangler/package.json',
+      'tools/wrangler/pnpm-lock.yaml',
+    ];
     const dependabotRes = analyzeImpact({
-      prFiles: [{ status: 'M', path: '.github/dependabot.yml' }],
+      prFiles: workflowPaths.map((path) => ({ status: 'M', path })),
       diffStatus: 'ok',
       chapterOrder: CHAPTER_ORDER,
     });
@@ -944,7 +949,7 @@ describe('analyzeImpact', () => {
       target: 'ワークフロー・運用スクリプト',
       checks: ['権限最小化の確認', '起動条件の確認', '運用手順との整合確認'],
       reason: 'GitHub Actions ワークフロー・運用スクリプトの変更',
-      paths: ['.github/dependabot.yml'],
+      paths: workflowPaths,
       needsConfirmation: false,
     });
 
@@ -954,6 +959,7 @@ describe('analyzeImpact', () => {
       'tsconfig.json.bak',
       'tsconfig/a.json',
       'nested/scripts/check.mjs',
+      'tools/wrangler-other/package.json',
       'scripts/check.mjs.bak',
       'nested/src/content/chapters/01.mdx',
       'src/content/chapters/01.mdx.bak',

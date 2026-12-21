@@ -158,7 +158,7 @@ case "$2" in
   ${targets.map((pr) => `*/pulls/${pr.number}) printf '%s\\n' '${JSON.stringify(pr)}' ;;`).join('\n  ')}
   */comments*) echo '[]' ;;
   */pulls/*/commits*) echo '[{"sha":"${prs[2].head.sha}","author":{"login":"dependabot[bot]","type":"Bot"},"committer":{"login":"web-flow"},"commit":{"verification":{"verified":true,"reason":"valid"}}}]' ;;
-  */pulls/3/files*) echo '[{"filename":".github/wrangler/package.json","status":"modified"}]' ;;
+  */pulls/3/files*) echo '[{"filename":"tools/wrangler/package.json","status":"modified"}]' ;;
   */files*) echo '[{"filename":"README.md","status":"modified"}]' ;;
   */compare/${shared}...${firstBase})
     if [ "$MODE" = race-error ]; then echo 'gh: failed (HTTP 502)' >&2; exit 1; fi

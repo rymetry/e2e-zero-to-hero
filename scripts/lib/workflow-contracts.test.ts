@@ -294,7 +294,7 @@ describe('workflow contracts', () => {
         deployStepId,
       ]);
       expect(scriptSteps?.[0].run?.trim()).toBe(
-        'set -euo pipefail\npnpm --dir .gate/.github/wrangler install --frozen-lockfile --ignore-scripts --ignore-pnpmfile',
+        'set -euo pipefail\npnpm --dir .gate/tools/wrangler install --frozen-lockfile --ignore-scripts --ignore-pnpmfile',
       );
       expect(scriptSteps?.[0]['working-directory']).toBeUndefined();
       const execute = scriptSteps?.[1];
@@ -636,6 +636,8 @@ describe('workflow contracts', () => {
         cooldown?: unknown;
       }>;
     };
+    const pkg = JSON.parse(readFileSync('tools/wrangler/package.json', 'utf-8'));
+    expect(pkg.devDependencies.wrangler).toMatch(/^\d+\.\d+\.\d+$/);
     expect(config.updates).toHaveLength(3);
     expect(
       config.updates.map((update) => [
@@ -646,7 +648,7 @@ describe('workflow contracts', () => {
     ).toEqual(
       expect.arrayContaining([
         ['github-actions', '/', { 'default-days': 7 }],
-        ['npm', '/.github/wrangler', { 'default-days': 7 }],
+        ['npm', '/tools/wrangler', { 'default-days': 7 }],
         ['npm', '/', undefined],
       ]),
     );

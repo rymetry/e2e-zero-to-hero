@@ -3591,7 +3591,7 @@ describe('strict artifact manifest, hold-status, and cmdDeploy fail-closed guard
       'scripts/yaml-safe.mjs',
       'scripts/lib/skill-sync-manifest.mjs',
       'scripts/lib/skill-sync-manifest.json',
-      '.github/wrangler',
+      'tools/wrangler',
     ]);
   });
 
