@@ -252,7 +252,7 @@ may_force_after_switch() {
 }
 
 check_command() {
-  local state=start force=0 delete=0 remote= repo_option= bulk= word destination current_branch= i
+  local state=start force=0 delete=0 tags=0 remote= repo_option= bulk= word destination current_branch= i
   local refspecs=() query=(git -C "$cwd")
   for word in "$@"; do
     case "$state" in
@@ -311,8 +311,8 @@ check_command() {
           # --mirror は force なしでも上書きする。
           --all|--branches) bulk='refs/heads/*' ;;
           --mirror) refspecs+=('+refs/*') ;;
-          --tags) bulk='refs/tags/*' ;;
-          --no-ta|--no-tag|--no-tags) if [ "$bulk" = 'refs/tags/*' ]; then bulk=; fi ;;
+          --tags) tags=1 ;;
+          --no-ta|--no-tag|--no-tags) tags=0 ;;
           --de|--del|--dele|--delet|--delete) delete=1 ;;
           --no-de|--no-del|--no-dele|--no-delet|--no-delete) delete=0 ;;
           --rep|--repo) state=repo_value ;;
@@ -336,6 +336,8 @@ check_command() {
 
   [[ $state == push || $state == push_positionals ]] || return
   remote=${remote:-$repo_option}
+  # --tags は最後の指定で決まる。--all と併用すると Git が止めるので、--all を優先する。
+  if [[ $tags == 1 && -z $bulk ]]; then bulk='refs/tags/*'; fi
   # tag と直後の名前は、設定で変換されない一つのタグにまとめる。--delete ではブランチ名もそのまま削除先にする。
   for i in "${!refspecs[@]}"; do
     case "${refspecs[i]}" in
