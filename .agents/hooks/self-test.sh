@@ -355,6 +355,11 @@ done
 expect_both allow 'git push'
 expect_both allow 'git push origin HEAD'
 expect_both allow 'git push -f origin feature'
+# --tags は最後の指定で決まり、取り消されたら通常の宛先を検査する。
+expect_both deny 'git push --force-with-lease --tags --no-tags origin'
+expect_both deny 'git push -f --tags --no-tags origin'
+expect_both allow 'git push -f --no-tags --tags origin'
+expect_both allow 'git push -f --tags --no-tags origin feature'
 
 # 同じ名前のタグがあると、短縮した参照名は heads/main になる。
 # 署名や commit hook などの個人設定で準備が失敗しないようにし、タグができたことも確かめる。
@@ -370,6 +375,11 @@ expect_both deny 'git push origin release'
 expect_both deny 'git push origin refs/tags/release'
 expect_both allow 'git push origin release:refs/tags/release'
 expect_both allow 'git push origin +release'
+# tag <名前> は設定で変換されず、そのタグ自身へ送る。
+expect_both allow 'git push origin tag release'
+expect_both allow 'git push -f origin tag release main:feature'
+expect_both deny 'git push -f origin tag release main'
+expect_both deny 'git push -f origin tag release:main'
 git -C "$repository" config --unset-all remote.origin.push
 
 # ブランチが分からないときは main とみなす。
