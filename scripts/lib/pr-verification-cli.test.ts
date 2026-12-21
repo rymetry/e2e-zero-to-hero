@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { fetchProductionDeploymentsGraphql } from '../pr-verification-check.mjs';
 
 const live = '1'.repeat(40);
 const firstBase = '2'.repeat(40);
@@ -371,4 +372,65 @@ describe('PR guide CLI', () => {
     expect(result.stderr).toContain('HTTP 503');
     expect(result.stdout).toContain('PR #3: create');
   });
+});
+
+describe('PR guide recovery evidence', () => {
+  const description =
+    'v1 recovery=exclude-failed target=123 run=456 reason=verified';
+  const record = {
+    ...deployment,
+    payload: { schema: 'unsupported' },
+    latestStatus: { state: 'FAILURE', description },
+  };
+  const receipt = {
+    state: 'failure',
+    description,
+    creator: { login: 'github-actions[bot]' },
+    log_url: 'https://github.com/owner/repo/actions/runs/456',
+  };
+  const failed = { state: 'failure', description: 'failed' };
+  function load(statuses: unknown[]) {
+    return fetchProductionDeploymentsGraphql('owner', 'repo', ([, path]) => {
+      if (path === 'graphql')
+        return {
+          data: {
+            repository: {
+              deployments: {
+                nodes: [record],
+                pageInfo: { hasNextPage: false },
+              },
+            },
+          },
+        };
+      if (
+        path === 'repos/owner/repo/deployments/123/statuses?per_page=100&page=1'
+      )
+        return statuses;
+      throw new Error(path);
+    });
+  }
+
+  it('allows an audited failure when GraphQL and the complete REST history agree', () => {
+    expect(load([receipt, failed]).map((d) => d.id)).toEqual([123]);
+  });
+  it.each([
+    [[], 'missing status'],
+    [[{ ...receipt, creator: { login: 'another' } }, failed], 'wrong author'],
+    [
+      [
+        {
+          ...receipt,
+          log_url: 'https://github.com/owner/repo/actions/runs/457',
+        },
+        failed,
+      ],
+      'another run',
+    ],
+    [[receipt, failed, { state: 'success' }], 'hidden success'],
+  ] as const)(
+    'does not promise eligibility when the audit trail is unusable (%j, %s)',
+    (statuses) => {
+      expect(() => load([...statuses])).toThrow('RECOVERY_STATUS');
+    },
+  );
 });
