@@ -210,7 +210,12 @@ function defaultCheckNoGateDiff(targetSha, cwd, runGit = defaultGit) {
       cwd,
     );
     return true;
-  } catch {
+  } catch (error) {
+    if (error?.status !== 1) {
+      throw new Error('配信設定/スクリプト変更の比較に失敗しました', {
+        cause: error,
+      });
+    }
     return false;
   }
 }
@@ -534,7 +539,10 @@ export function createDeployProductionCli(overrides = {}) {
         parseHoldIssueGraphqlResponse(response),
         options,
       );
-    } catch {
+    } catch (error) {
+      errorLog(
+        `保留管理 Issue #${issueNum} の取得失敗（${apiFailure(error)}）`,
+      );
       return evaluateGraphqlHoldIssue(null, options);
     }
   }
@@ -736,6 +744,21 @@ export function createDeployProductionCli(overrides = {}) {
     return latest?.status === 'completed' && latest?.conclusion === 'success';
   }
 
+  /** @param {string} sha @param {string} cwd */
+  function readMergeCommit(sha, cwd) {
+    try {
+      return {
+        firstParentSha: git(['rev-parse', `${sha}^1`], cwd),
+        mergeTreeSha: git(['rev-parse', `${sha}^{tree}`], cwd),
+      };
+    } catch (error) {
+      errorLog(
+        `マージコミットの第一親・tree の取得失敗（${error?.status ?? apiFailure(error)}）`,
+      );
+      return { firstParentSha: null, mergeTreeSha: null };
+    }
+  }
+
   /**
    * @param {string} repo
    * @param {string} commitSha
@@ -744,7 +767,8 @@ export function createDeployProductionCli(overrides = {}) {
     try {
       const commit = ghJson(['api', `repos/${repo}/git/commits/${commitSha}`]);
       return typeof commit?.tree?.sha === 'string' ? commit.tree.sha : null;
-    } catch {
+    } catch (error) {
+      errorLog(`検証対象の Git tree の取得失敗（${apiFailure(error)}）`);
       return null;
     }
   }
@@ -906,15 +930,10 @@ export function createDeployProductionCli(overrides = {}) {
     )
       return null;
 
-    let firstParentSha = null;
-    let mergeTreeSha = null;
-    try {
-      firstParentSha = git(['rev-parse', `${mergeCommitSha}^1`], gitCwd);
-      mergeTreeSha = git(['rev-parse', `${mergeCommitSha}^{tree}`], gitCwd);
-    } catch {
-      firstParentSha = null;
-      mergeTreeSha = null;
-    }
+    const { firstParentSha, mergeTreeSha } = readMergeCommit(
+      mergeCommitSha,
+      gitCwd,
+    );
 
     const headTreeSha = fetchGitCommitTreeSha(repo, prNode.headRefOid);
     const requiredCheckPassed = checkRequiredCiPassed(repo, prNode.headRefOid);
@@ -980,15 +999,7 @@ export function createDeployProductionCli(overrides = {}) {
       }
       const pr = matching[0];
       if (pr.user?.login === 'dependabot[bot]' && pr.user?.type === 'Bot') {
-        let firstParentSha = null;
-        let mergeTreeSha = null;
-        try {
-          firstParentSha = git(['rev-parse', `${sha}^1`], gitCwd);
-          mergeTreeSha = git(['rev-parse', `${sha}^{tree}`], gitCwd);
-        } catch {
-          firstParentSha = null;
-          mergeTreeSha = null;
-        }
+        const { firstParentSha, mergeTreeSha } = readMergeCommit(sha, gitCwd);
         const headTreeSha = fetchGitCommitTreeSha(repo, pr.head.sha);
         if (
           !isSha40(firstParentSha) ||
@@ -1419,12 +1430,16 @@ export function createDeployProductionCli(overrides = {}) {
           headers: { 'cache-control': 'no-cache' },
         },
       );
-      if (!resp.ok) return null;
+      if (!resp.ok) {
+        errorLog(`公開 build-info.json の取得失敗（HTTP ${resp.status}）`);
+        return null;
+      }
       const json = await resp.json();
       return typeof json?.sha === 'string' && json.sha.trim().length > 0
         ? json.sha.trim()
         : null;
-    } catch {
+    } catch (error) {
+      errorLog(`公開 build-info.json の取得失敗（${apiFailure(error)}）`);
       return null;
     }
   }

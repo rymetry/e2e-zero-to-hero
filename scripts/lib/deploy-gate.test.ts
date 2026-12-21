@@ -4305,13 +4305,13 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
 
     expect(
       validateStaticAssetsWranglerConfig({
-        name: 'e2e-zero-to-hero',
+        name: EXPECTED_WORKER_NAME,
         assets: { directory: './dist' },
       }),
     ).toEqual({ ok: true, reason: 'OK' });
     expect(
       validateStaticAssetsWranglerConfig({
-        name: 'e2e-zero-to-hero',
+        name: EXPECTED_WORKER_NAME,
         main: 'evil.js',
         assets: { directory: './dist' },
       }),
@@ -4714,17 +4714,17 @@ describe('verifyReferencedEvidence & config/artifact guards', () => {
     ).toEqual({ ok: true, reason: 'OK' });
     expect(
       validateStaticAssetsWranglerConfig({
-        name: 'e2e-zero-to-hero',
+        name: EXPECTED_WORKER_NAME,
         main: '',
         assets: { directory: './dist' },
       }),
     ).toEqual({ ok: false, reason: 'UNEXPECTED_WORKER_SCRIPT' });
     expect(
-      validateStaticAssetsWranglerConfig({ name: 'e2e-zero-to-hero' }),
+      validateStaticAssetsWranglerConfig({ name: EXPECTED_WORKER_NAME }),
     ).toEqual({ ok: false, reason: 'ASSETS_DIRECTORY_MISMATCH' });
     expect(
       validateStaticAssetsWranglerConfig({
-        name: 'e2e-zero-to-hero',
+        name: EXPECTED_WORKER_NAME,
         assets: { directory: './public' },
       }),
     ).toEqual({ ok: false, reason: 'ASSETS_DIRECTORY_MISMATCH' });

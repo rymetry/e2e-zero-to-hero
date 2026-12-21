@@ -21,6 +21,7 @@ import {
   DEPLOY_RECORD_ENVIRONMENT,
   DEPLOY_RECORD_SCHEMA,
   deriveLiveDeploymentState,
+  EXPECTED_WORKER_NAME,
   formatSuccessStatusDescription,
   PHASE_CF_DISPATCH_STARTED,
   PHASE_PRE_FENCE,
@@ -268,7 +269,7 @@ function prepareBundleAndGateDirs({
   writeFileSync(
     join(gateDir, 'wrangler.jsonc'),
     JSON.stringify({
-      name: 'e2e-zero-to-hero',
+      name: EXPECTED_WORKER_NAME,
       assets: { directory: './dist' },
     }),
     'utf8',
@@ -2791,7 +2792,7 @@ describe('strict artifact manifest, hold-status, and cmdDeploy fail-closed guard
     writeFileSync(
       wranglerPath,
       JSON.stringify({
-        name: 'e2e-zero-to-hero',
+        name: EXPECTED_WORKER_NAME,
         assets: { directory: './dist' },
       }),
       'utf8',
