@@ -256,7 +256,7 @@ expect 'pr-reminder emits guidance via env wrapper with options' "0 $reminder_ex
   "$(out="$(run_pr_reminder_codex 'env -i -u OLD -C /tmp --ignore-environment --unset BAR --chdir /work FOO=1 gh pr create --fill')"; echo "$? $out")"
 expect 'pr-reminder emits guidance via command wrapper' "0 $reminder_expected" \
   "$(out="$(run_pr_reminder_claude 'command gh pr create --fill')"; echo "$? $out")"
-for wrapper in 'time' 'time -p' 'timeout 30' 'timeout -k 5s 10m' 'nohup' 'sudo -u user' \
+for wrapper in 'time' 'time -p' 'timeout 30' 'timeout .5s' 'timeout 1.' 'timeout -k 5s 10m' 'nohup' 'sudo -u user' \
   'xargs' 'xargs -n 1' 'env FOO=1 /usr/bin/timeout 30 nohup'; do
   expect "pr-reminder sees creation after $wrapper" "0 $reminder_expected" \
     "$(out="$(run_pr_reminder_codex "$wrapper gh pr create --fill")"; echo "$? $out")"
