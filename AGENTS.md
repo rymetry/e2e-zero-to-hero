@@ -11,16 +11,10 @@
 | Check（型・Astro・解答例・Biome） | `pnpm check`（`astro check && tsc -p tsconfig.solutions.json && biome check .`） | ファイルを変更したとき（CI でも PR ごとに実行） |
 | Test（Vitest 5） | `pnpm test`（`vitest run`） | 同上 |
 | Build | `pnpm build`（`astro build && pagefind --site dist && node scripts/check-dist-links.mjs`） | 同上 |
-
-### 追加検証
-
-| 検証 | コマンド | 実行条件 |
-|---|---|---|
 | Mutation | `pnpm mutate`（`mutator --since origin/main`） | `src/lib/`・`scripts/lib/` を変更したとき |
-| サイト操作 | `verify-e2e-zero-to-hero` スキル | 画面の表示や操作に影響する変更（`src/pages/`・`src/components/`・`src/layouts/`・`src/styles/` など）をしたとき |
+| サイト操作 | `verify-e2e-zero-to-hero` スキル | `src/pages/`・`src/components/`・`src/layouts/`・`src/styles/` を変更したとき、またはそれらの画面に波及する変更をしたとき |
 | Release diff（上流 `e2e-inc/e2e` 差分確認） | `pnpm release:diff`（ロック更新は `pnpm release:diff -- --update <tag>`） | 上流のリリースに追従するとき、`tracking/`・`package.json` を変更したとき |
-| Hook 自己検査 | `bash .agents/hooks/self-test.sh` | `.agents/hooks/` や hook の設定（`.claude/settings.json`・`.codex/hooks.json`・`.agents/hooks.json`）を変更したとき |
-| スキル写し検査 | `bash .github/scripts/sync-skills.sh --check` | `.agents/skills/mutator/`・`.agents/skills/mutation-test-loop/`・`.claude/skills/` を変更したとき |
+| スキル・hook の検査 | `bash .github/scripts/sync-skills.sh --check` と `bash .agents/hooks/self-test.sh` | `.agents/`・`.claude/`・`.codex/` を変更したとき |
 
 ### 開発・配信
 
