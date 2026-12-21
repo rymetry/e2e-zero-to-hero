@@ -76,7 +76,7 @@ export function fetchHoldIssueGraphql(
   return parseHoldIssueGraphqlResponse(response);
 }
 
-// コメントでは編集者だけを照合し、本文の版ごとの全文は PR の判定時刻を求める場合だけ取得する。
+// 各版の全文は PR の判定時刻を求める場合だけ取得する。
 function contentFields(includeDiff) {
   return `
     body
@@ -167,14 +167,18 @@ export function checkRequiredCiPassed(repo, headSha, gh) {
     `repos/${repo}/commits/${headSha}/check-runs?check_name=${encodeURIComponent(REQUIRED_CHECK_NAME)}&per_page=100`,
   ]);
   if (!Array.isArray(result?.check_runs)) return false;
-  const latest = result.check_runs
-    .filter(
-      (run) =>
-        run.name === REQUIRED_CHECK_NAME &&
-        run.app?.id === GITHUB_ACTIONS_APP_ID &&
-        run.head_sha === headSha,
+  let latest;
+  for (const run of result.check_runs) {
+    if (!run) return false;
+    if (
+      run.name !== REQUIRED_CHECK_NAME ||
+      run.app?.id !== GITHUB_ACTIONS_APP_ID ||
+      run.head_sha !== headSha
     )
-    .sort((a, b) => Number(b.id ?? 0) - Number(a.id ?? 0))[0];
+      continue;
+    if (!Number.isSafeInteger(run.id) || run.id < 1) return false;
+    if (!latest || run.id > latest.id) latest = run;
+  }
   return latest?.status === 'completed' && latest.conclusion === 'success';
 }
 

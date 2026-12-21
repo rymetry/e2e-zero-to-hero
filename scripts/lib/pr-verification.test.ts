@@ -3137,6 +3137,25 @@ describe('releaseContext guide rendering, cumulative impact, and auto-deploy rea
     ).toBe(false);
   });
 
+  it('requires a valid ID to order a failed check against a successful check', () => {
+    const check = {
+      name: 'check',
+      app: { id: 15368 },
+      head_sha: HEAD_1,
+      status: 'completed',
+    };
+    const passed = (id: number | undefined) =>
+      checkCurrentHead(HEAD_1, 'owner/site', () => ({
+        check_runs: [
+          { ...check, id, conclusion: 'failure' },
+          { ...check, id: 2, conclusion: 'success' },
+        ],
+      }));
+    expect(passed(1)).toBe(true);
+    expect(passed(undefined)).toBe(false);
+    expect(passed(0)).toBe(false);
+  });
+
   it('looks up all undeployed commits beyond twenty and keeps missing lookup errors explicit', () => {
     const commits = Array.from({ length: 21 }, (_, i) => ({
       sha: (i + 1).toString(16).padStart(40, '0'),
