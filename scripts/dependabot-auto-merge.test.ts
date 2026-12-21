@@ -304,6 +304,65 @@ describe('checkLivePausedStatus', () => {
     expect(wfErr.reason).toBe('PAUSE_STATUS_UNKNOWN');
   });
 
+  const forbidden = 'Resource not accessible by integration';
+  const denied = `gh: ${forbidden} (HTTP 403)`;
+  const body = JSON.stringify({ message: forbidden, status: '403' });
+  it.each([
+    ['unknown error', '', 'gh: Forbidden (HTTP 403)'],
+    ['unconfirmed status', '', forbidden],
+    ['malformed body', '{', denied],
+    ['missing message', '{"status":"403"}', denied],
+    [
+      'rate limit in JSON',
+      '{"status":"403","message":"API rate limit exceeded"}',
+      denied,
+    ],
+    ['rate limit in stderr', body, 'gh: API rate limit exceeded (HTTP 403)'],
+    [
+      'conflicting HTTP status',
+      body,
+      'gh: Resource not accessible by integration (HTTP 500)',
+    ],
+    ['conflicting 404', '{"message":"Not Found","status":"404"}', denied],
+    ['unknown stderr', body, 'gh: Forbidden (HTTP 403)'],
+  ])(
+    'rejects an ambiguous variable permission error: %s',
+    (_, stdout, stderr) => {
+      const warnings: string[] = [];
+      const result = checkLivePausedStatus({
+        repo: REPO,
+        ghJson: (args) => {
+          if (args[1].includes('/workflows/')) return { state: 'active' };
+          throw Object.assign(new Error('Command failed'), { stdout, stderr });
+        },
+        warn: (...args) => warnings.push(args.join(' ')),
+      });
+      expect(result).toMatchObject({
+        paused: true,
+        reason: 'PAUSE_STATUS_UNKNOWN',
+      });
+      expect(result.detail).toContain(stderr);
+      expect(warnings).toEqual([]);
+    },
+  );
+
+  it('accepts an explicit integration permission error in GitHub JSON alone', () => {
+    const result = checkLivePausedStatus({
+      repo: REPO,
+      ghJson: (args) => {
+        if (args[1].includes('/workflows/')) return { state: 'active' };
+        throw Object.assign(new Error('Command failed'), {
+          stdout: JSON.stringify({ status: 403, message: forbidden }),
+        });
+      },
+      warn: () => {},
+    });
+    expect(result).toMatchObject({
+      paused: false,
+      reason: 'ACTIVE_WORKFLOW_FALLBACK',
+    });
+  });
+
   it('fails closed with PAUSE_STATUS_UNKNOWN when HTTP 500 error wraps 404 or 403 substrings in stdout or stderr', () => {
     const wrappedErrors = [
       [
@@ -506,9 +565,13 @@ describe('ensureAutoMergeDisabled', () => {
 });
 
 describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause races', () => {
-  it.each([false, true])(
-    'cancels an existing reservation and reports an unavailable pause check (lookup failed: %s)',
-    (failed) => {
+  it.each([
+    ['paused', null],
+    ['workflow unavailable', /PAUSE_STATUS_UNKNOWN.*502/],
+    ['variable rate limit', /PAUSE_STATUS_UNKNOWN.*secondary rate limit/],
+  ] as const)(
+    'cancels an existing reservation and reports an unavailable pause check (%s)',
+    (scenario, failure) => {
       const calls: string[] = [];
       const sent: Array<{ method: string; path: string }> = [];
       const summary: string[] = [];
@@ -520,7 +583,7 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
           env: {
             GH_REPO: REPO,
             PR_NUMBER: '101',
-            DEPENDABOT_AUTO_MERGE_PAUSED: failed ? '' : 'true',
+            DEPENDABOT_AUTO_MERGE_PAUSED: failure ? '' : 'true',
           },
           fetchLiveDependabotPrContext: () => {
             fullContextCalled = true;
@@ -528,8 +591,16 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
           },
           ghJson: (args) => {
             const joined = args.join(' ');
-            if (joined.includes('/workflows/'))
+            if (joined.includes('/workflows/')) {
+              if (scenario === 'variable rate limit')
+                return { state: 'active' };
               throw makeHttpError(502, 'Bad Gateway');
+            }
+            if (joined.includes('/variables/'))
+              throw makeHttpError(
+                403,
+                'You have exceeded a secondary rate limit.',
+              );
             if (joined.includes('ReadDependabotPrLightweightMeta')) {
               calls.push('lightweight-meta');
               return {
@@ -581,8 +652,8 @@ describe('runDependabotAutoMerge: stale auto-merge disabling and mid-run pause r
           log: () => {},
         });
 
-      if (failed) {
-        expect(check).toThrow(/PAUSE_STATUS_UNKNOWN.*502/);
+      if (failure) {
+        expect(check).toThrow(failure);
       } else {
         const result = check();
         expect(result.action).toBe('skipped');
@@ -1838,6 +1909,13 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
       detail: 'true',
     },
     {
+      name: 'variable rate limit',
+      workflow: 'disabled_manually',
+      variable: 'rate-limited',
+      expected: 'STOP_INDETERMINATE',
+      detail: 'API rate limit exceeded',
+    },
+    {
       name: 'variable access forbidden',
       workflow: 'disabled_manually',
       variable: 'forbidden',
@@ -1873,6 +1951,8 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
               if (variable === 'error')
                 throw makeHttpError(500, 'Internal Server Error');
               if (variable === 'unset') throw makeHttpError(404, 'Not Found');
+              if (variable === 'rate-limited')
+                throw makeHttpError(403, 'API rate limit exceeded');
               if (variable === 'forbidden')
                 throw makeHttpError(
                   403,

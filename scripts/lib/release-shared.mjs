@@ -632,8 +632,9 @@ function isReleaseRecordLine(line) {
  * HTML コメントとコードフェンス内の例示は公開判定に使わない。
  * インラインコード内の HTML コメント記法はそのまま残す。
  * @param {string} markdown
+ * @param {Set<number>} [topLevelOffsets]
  */
-function scanVisibleMarkdown(markdown) {
+function scanVisibleMarkdown(markdown, topLevelOffsets) {
   const text = markdown.replace(/\r\n/g, '\n');
   const len = text.length;
   /** @type {string[]} */
@@ -745,6 +746,8 @@ function scanVisibleMarkdown(markdown) {
       if (/^ {0,3}<\/?[a-z][\w-]*(?=[\s/>])/i.test(line)) htmlUntilBlank = true;
       if ((htmlUntilBlank || containers.length) && isReleaseRecordLine(line))
         nestedRecord = true;
+      if (!listIndent && !quote && !containers.length && !htmlUntilBlank)
+        topLevelOffsets?.add(i);
       htmlLine =
         /^\s*</.test(line) &&
         (!line.includes('>') ||
@@ -823,6 +826,21 @@ function scanVisibleMarkdown(markdown) {
     complete: state === 'normal' && !nestedRecord,
     source: text,
   };
+}
+
+/**
+ * 通知の識別行自体が HTML コメントなので、除去前の行頭が例示の外にあるかを使う。
+ * @param {string[]} lines
+ */
+export function topLevelMarkdownLines(lines) {
+  const offsets = new Set();
+  scanVisibleMarkdown(lines.join('\n'), offsets);
+  let start = 0;
+  return lines.map((line) => {
+    const topLevel = offsets.has(start);
+    start += line.length + 1;
+    return topLevel ? line : '';
+  });
 }
 
 /** @param {string} markdown */

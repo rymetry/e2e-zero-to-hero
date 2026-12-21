@@ -3812,6 +3812,135 @@ describe('corrupt SUCCESS deployment record handling in cmdReconcile and cmdRead
     },
   );
 
+  it.each(['SUCCESS', 'FAILURE'])(
+    'reports a structurally corrupt finalized %s record even when another valid success exists',
+    async (latestState) => {
+      const corrupted = makeGraphqlDeploymentNode({
+        databaseId: 301,
+        sha: SHA_OTHER,
+        latestState,
+      });
+      corrupted.payload = JSON.stringify({
+        ...JSON.parse(corrupted.payload),
+        schema: 'unknown-schema',
+      });
+      const nodes = [
+        corrupted,
+        makeGraphqlDeploymentNode({ databaseId: 300, sha: SHA_LIVE }),
+      ];
+      const sent: unknown[] = [];
+      const outputs: Record<string, string> = {};
+      const summary: string[] = [];
+      const cli = createDeployProductionCli({
+        env: { GH_REPO: REPO, SITE_URL: 'https://example.test' },
+        ghJson: (args) => {
+          if (args.join(' ').includes('deployments(')) {
+            return makeDeploymentsGraphqlResponse(nodes);
+          }
+          throw new Error(args.join(' '));
+        },
+        fetchImpl: async () => makeJsonResponse({ sha: SHA_LIVE }),
+        ghSend: (...args) => sent.push(args),
+        writeOutputs: (out) => Object.assign(outputs, out),
+        appendSummary: (lines) => summary.push(...lines),
+        log: () => {},
+      });
+      await expect(cli.cmdReadonlyReconcile()).rejects.toThrow(
+        /production-release.*配信記録が不正/,
+      );
+      expect(summary.join('\n')).toContain('不正な確定済みレコード');
+      expect(summary.join('\n')).toContain(
+        'GitHub 記録の最新稼働 SHA: `取得不可',
+      );
+      summary.length = 0;
+      await expect(cli.cmdReconcile()).rejects.toThrow(
+        /production-release.*配信記録が不正/,
+      );
+      expect(outputs).toEqual({ outcome: 'indeterminate' });
+      expect(summary.join('\n')).toContain('不正な確定済みレコード');
+      expect(summary.join('\n')).not.toContain('未確定の配信はありません');
+      expect(sent).toEqual([]);
+    },
+  );
+
+  it('backfills a uniquely identified pending deployment but reports structurally corrupt finalized history as indeterminate', async () => {
+    const corrupt = makeGraphqlDeploymentNode({
+      databaseId: 302,
+      sha: SHA_LIVE,
+    });
+    corrupt.payload = '{}';
+    const requestId = 'fwd-303-1-333333333333';
+    const pending = makeGraphqlDeploymentNode({
+      databaseId: 303,
+      sha: SHA_NEW,
+      deployRequestId: requestId,
+      sourceRunId: 900,
+      latestState: 'IN_PROGRESS',
+      latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+    });
+    const sent: unknown[] = [];
+    const outputs: Record<string, string> = {};
+    const summary: string[] = [];
+    const cli = createDeployProductionCli({
+      env: { GH_REPO: REPO, GITHUB_RUN_ID: '901' },
+      ghJson: (args) => {
+        if (args.join(' ').includes('deployments(')) {
+          return makeDeploymentsGraphqlResponse([corrupt, pending]);
+        }
+        if (
+          args[1] ===
+          `repos/${REPO}/deployments/303/statuses?per_page=100&page=1`
+        ) {
+          return [
+            {
+              state: 'in_progress',
+              description: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+            },
+          ];
+        }
+        if (args[1] === `repos/${REPO}/actions/runs/900`) {
+          return { id: 900, status: 'completed' };
+        }
+        throw new Error(args.join(' '));
+      },
+      fetchCloudflareState: async () => ({
+        cfDeployments: [
+          {
+            id: CF_DEP_NEW,
+            createdOn: '2026-12-19T02:00:00Z',
+            message: `deployRequestId=${requestId} mode=forward targetSha=${SHA_NEW}`,
+            versions: [{ versionId: CF_VER_NEW, percentage: 100 }],
+          },
+        ],
+        cfVersions: [{ id: CF_VER_NEW, tag: requestId }],
+      }),
+      ghSend: (...args) => sent.push(args),
+      writeOutputs: (out) => Object.assign(outputs, out),
+      appendSummary: (lines) => summary.push(...lines),
+    });
+    await expect(cli.cmdReconcile()).rejects.toThrow(
+      /production-release.*配信記録が不正/,
+    );
+    expect(sent).toEqual([
+      [
+        'POST',
+        `repos/${REPO}/deployments/303/statuses`,
+        {
+          state: 'success',
+          auto_inactive: false,
+          description: formatSuccessStatusDescription({
+            cfDeployedAt: '2026-12-19T02:00:00Z',
+            cfVersionId: CF_VER_NEW,
+            cfDeploymentId: CF_DEP_NEW,
+          }),
+        },
+      ],
+    ]);
+    expect(outputs).toEqual({ outcome: 'indeterminate' });
+    expect(summary.join('\n')).toContain('#303');
+    expect(summary.join('\n')).toContain('不正な確定済みレコード');
+  });
+
   it('cmdReconcile fails closed with outcome indeterminate when corrupt SUCCESS exists with 0 unresolved deployments, and returns noop when healthy', async () => {
     const corruptCases = [
       {
@@ -4168,6 +4297,7 @@ describe('corrupt SUCCESS deployment record handling in cmdReconcile and cmdRead
   it('cmdReadonlyReconcile emits corrupt SUCCESS warning with reason in summary and log instead of silently reporting unregistered SHA', async () => {
     const runReadonly = async (
       nodes: ReturnType<typeof makeGraphqlDeploymentNode>[],
+      errorReason?: string,
     ) => {
       const summary: string[] = [];
       const logs: string[] = [];
@@ -4192,25 +4322,32 @@ describe('corrupt SUCCESS deployment record handling in cmdReconcile and cmdRead
         appendSummary: (lines) => summary.push(...lines),
         log: (...args) => logs.push(args.map(String).join(' ')),
       });
-      await cli.cmdReadonlyReconcile();
+      if (errorReason) {
+        await expect(cli.cmdReadonlyReconcile()).rejects.toThrow(errorReason);
+      } else {
+        await cli.cmdReadonlyReconcile();
+      }
       return { summaryText: summary.join('\n'), logText: logs.join('\n') };
     };
 
     // Corrupt SUCCESS (MISSING_OR_INVALID_CF_DEPLOYED_AT) + older unresolved #199
-    const corruptWithUnresolved = await runReadonly([
-      makeGraphqlDeploymentNode({
-        databaseId: 200,
-        sha: SHA_LIVE,
-        latestState: 'SUCCESS',
-        latestDescription: 'corrupt-without-cf-meta',
-      }),
-      makeGraphqlDeploymentNode({
-        databaseId: 199,
-        sha: SHA_NEW,
-        latestState: 'IN_PROGRESS',
-        latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
-      }),
-    ]);
+    const corruptWithUnresolved = await runReadonly(
+      [
+        makeGraphqlDeploymentNode({
+          databaseId: 200,
+          sha: SHA_LIVE,
+          latestState: 'SUCCESS',
+          latestDescription: 'corrupt-without-cf-meta',
+        }),
+        makeGraphqlDeploymentNode({
+          databaseId: 199,
+          sha: SHA_NEW,
+          latestState: 'IN_PROGRESS',
+          latestDescription: `v1 phase=${PHASE_CF_DISPATCH_STARTED}`,
+        }),
+      ],
+      'MISSING_OR_INVALID_CF_DEPLOYED_AT',
+    );
     for (const text of [
       corruptWithUnresolved.summaryText,
       corruptWithUnresolved.logText,
@@ -4222,14 +4359,17 @@ describe('corrupt SUCCESS deployment record handling in cmdReconcile and cmdRead
     }
 
     // Corrupt SUCCESS (INVALID_SUCCESS_DEPLOYMENT_SHA) with 0 unresolved
-    const corruptSha = await runReadonly([
-      makeGraphqlDeploymentNode({
-        databaseId: 201,
-        sha: SHA_LIVE,
-        payloadTargetSha: SHA_OTHER,
-        latestState: 'SUCCESS',
-      }),
-    ]);
+    const corruptSha = await runReadonly(
+      [
+        makeGraphqlDeploymentNode({
+          databaseId: 201,
+          sha: SHA_LIVE,
+          payloadTargetSha: SHA_OTHER,
+          latestState: 'SUCCESS',
+        }),
+      ],
+      'INVALID_SUCCESS_DEPLOYMENT_SHA',
+    );
     for (const text of [corruptSha.summaryText, corruptSha.logText]) {
       expect(text).toContain('INVALID_SUCCESS_DEPLOYMENT_SHA');
       expect(text).toContain('不正な SUCCESS レコード');

@@ -6,7 +6,7 @@ import {
   parseDeploymentPayload,
   parseStrictIsoMs,
   parseStructuredKeyValues,
-  stripVisibleMarkdownIgnoredRegions,
+  topLevelMarkdownLines,
 } from './release-shared.mjs';
 
 export { DEPLOY_RECORD_ENVIRONMENT, DEPLOY_RECORD_SCHEMA };
@@ -267,32 +267,11 @@ export function formatReminderMarker(deployEventId, sha) {
 }
 
 /**
- * 識別行だけを一時的に通常の行へ置き換え、例示の中にない元の行を取り出す。
- * 置換後もコメント終端を残し、入れ子に見えるコメントの後続行を巻き込まない。
- * @param {string[]} lines
- * @param {(line: string) => boolean} isMarker
- * @returns {string[]}
- */
-function standaloneReminderLines(lines, isMarker) {
-  const masked = lines.map((line, index) =>
-    isMarker(line) ? `post-deploy-marker-${index} -->` : line,
-  );
-  const outsideExamples = stripVisibleMarkdownIgnoredRegions(
-    masked.join('\n'),
-  ).split('\n');
-  return lines.map((line, index) =>
-    outsideExamples[index] === masked[index] ? line : '',
-  );
-}
-
-/**
  * @param {string | null | undefined} text
  * @returns {{ deployEventId: string, sha: string } | null}
  */
 export function parseReminderMarker(text) {
-  const lines = standaloneReminderLines(text?.split(/\r?\n/) ?? [], (line) =>
-    REMINDER_MARKER_V2_LINE.test(line),
-  );
+  const lines = topLevelMarkdownLines(text?.split(/\r?\n/) ?? []);
   const markers = lines.flatMap((line) => {
     const match = REMINDER_MARKER_V2_LINE.exec(line);
     return match ? [match] : [];
@@ -528,10 +507,7 @@ export function findTrackingIssueCandidates(
     const source = (issue.body ?? '')
       .split(/\r?\n/)
       .map((line) => line.trimEnd());
-    const lines = standaloneReminderLines(
-      source,
-      (line) => line === TRACKING_ISSUE_MARKER,
-    );
+    const lines = topLevelMarkdownLines(source);
     const marker = lines.indexOf(TRACKING_ISSUE_MARKER);
     const first = source.findIndex((line) => line !== '');
     const heading = `# ${TRACKING_ISSUE_TITLE}`;

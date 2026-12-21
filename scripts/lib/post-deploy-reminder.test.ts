@@ -164,6 +164,12 @@ describe('formatReminderMarker & parseReminderMarker', () => {
 
 describe('reminder markers in examples', () => {
   it.each([
+    ['preformatted HTML', (text: string) => `<pre>\n${text}\n</pre>`],
+    [
+      'HTML blockquote',
+      (text: string) => `<blockquote>\n\n${text}\n\n</blockquote>`,
+    ],
+    ['CDATA', (text: string) => `<![CDATA[\n${text}\n]]>`],
     ['fenced code', (marker: string) => `\`\`\`markdown\n${marker}\n\`\`\``],
     ['tilde fence', (marker: string) => `~~~\n${marker}\n~~~`],
     ['blockquote', (marker: string) => `> ${marker}`],
@@ -1451,6 +1457,12 @@ ${TRACKING_ISSUE_MARKER}
   });
 
   it.each([
+    ['preformatted HTML', (text: string) => `<pre>\n${text}\n</pre>`],
+    [
+      'HTML blockquote',
+      (text: string) => `<blockquote>\n\n${text}\n\n</blockquote>`,
+    ],
+    ['CDATA', (text: string) => `<![CDATA[\n${text}\n]]>`],
     ['fenced code', (body: string) => `\`\`\`markdown\n${body}\n\`\`\``],
     ['tilde fence', (body: string) => `~~~\n${body}\n~~~`],
     ['blockquote', (body: string) => body.replace(/^/gm, '> ')],

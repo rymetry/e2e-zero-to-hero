@@ -10,10 +10,7 @@ import {
   DEPENDABOT_LOGIN,
   evaluateDependabotPolicy,
 } from './lib/dependabot-policy.mjs';
-import {
-  isGhHttpStatus,
-  resolveNextGraphqlCursor,
-} from './lib/release-shared.mjs';
+import { resolveNextGraphqlCursor } from './lib/release-shared.mjs';
 import {
   DEFAULT_REQUIRED_CHECK_NAME,
   GITHUB_ACTIONS_APP_ID,
@@ -265,6 +262,33 @@ function fetchLiveWorkflowState({ repo, ghJson = defaultGhJson }) {
 }
 
 /**
+ * 変数 API はレート制限でも 403 を返す。GitHub の応答と gh の診断が両方あれば両方を照合する。
+ * @param {unknown} error
+ * @param {number} status
+ * @param {string} message
+ */
+function matchesVariableApiError(error, status, message) {
+  if (!error || typeof error !== 'object') return false;
+  const stdout = 'stdout' in error ? String(error.stdout ?? '').trim() : '';
+  const stderr = 'stderr' in error ? String(error.stderr ?? '').trim() : '';
+  const diagnostic = `gh: ${message} (HTTP ${status})`;
+  if (stderr && stderr !== diagnostic) return false;
+  if (!stdout) return stderr === diagnostic;
+
+  try {
+    const body = JSON.parse(stdout);
+    return (
+      body?.message === message &&
+      (body.status === status ||
+        body.status === String(status) ||
+        (body.status === undefined && stderr === diagnostic))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * リポジトリ変数 `DEPENDABOT_AUTO_MERGE_PAUSED` のライブ参照を試みる。
  * `GITHUB_TOKEN` は Actions Variables 読み取り権限を持たないため HTTP 403 になる。
  * @param {{ repo: string, ghJson?: (args: string[], input?: string) => any }} input
@@ -299,14 +323,20 @@ function fetchLivePausedVariableState({ repo, ghJson = defaultGhJson }) {
       label: `${trimmed || '(空文字)'} (Actions Variables 読み取り権限でライブ取得)`,
     };
   } catch (error) {
-    if (isGhHttpStatus(error, 404)) {
+    if (matchesVariableApiError(error, 404, 'Not Found')) {
       return {
         status: 'unset',
         value: null,
         label: '未設定 (HTTP 404)',
       };
     }
-    if (isGhHttpStatus(error, 403)) {
+    if (
+      matchesVariableApiError(
+        error,
+        403,
+        'Resource not accessible by integration',
+      )
+    ) {
       return {
         status: 'forbidden_403',
         value: null,

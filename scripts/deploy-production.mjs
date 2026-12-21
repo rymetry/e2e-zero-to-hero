@@ -2552,6 +2552,29 @@ export function createDeployProductionCli(overrides = {}) {
     ]);
   }
 
+  /** @param {ReturnType<typeof fetchReleaseDeployments>} records */
+  function inspectRecoveryHistory(records) {
+    const liveState = deriveLiveDeploymentState(records);
+    let pendingError = null;
+    try {
+      assertDeploymentRecords(records, { pendingOnly: true });
+    } catch (error) {
+      pendingError = error instanceof Error ? error : new Error(String(error));
+    }
+
+    let historyError = !liveState.ok
+      ? `本番配信履歴に不正な SUCCESS レコード (${liveState.reason})`
+      : null;
+    if (pendingError === null && historyError === null) {
+      try {
+        assertDeploymentRecords(records);
+      } catch (error) {
+        historyError = `本番配信履歴に不正な確定済みレコード (${error instanceof Error ? error.message : String(error)})`;
+      }
+    }
+    return { liveState, pendingError, historyError };
+  }
+
   async function cmdReconcile() {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const accountId = (env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
@@ -2622,29 +2645,27 @@ export function createDeployProductionCli(overrides = {}) {
       writeGithubOutputs({ outcome: 'cleared' });
       return;
     }
-    const liveState = deriveLiveDeploymentState(rawDeps);
-    try {
-      assertDeploymentRecords(rawDeps, { pendingOnly: true });
-    } catch (error) {
+    const { liveState, pendingError, historyError } =
+      inspectRecoveryHistory(rawDeps);
+    if (pendingError !== null) {
       writeGithubOutputs({ outcome: 'indeterminate' });
       appendSummary([
         '### Reconcile: 未確定の配信記録を識別できないため停止を維持します',
       ]);
-      throw error;
+      throw pendingError;
     }
-    const corruptSuccessSummaryLines = !liveState.ok
-      ? [
-          `### Reconcile: 本番配信履歴に不正な SUCCESS レコードがあります (\`${liveState.reason}\`)`,
-          '- `production-release` Deployment の履歴に不正な `SUCCESS` レコードが存在するため、通常配信はフェイルクローズで停止中です。該当 Deployment の記録内容を確認してください。',
-        ]
-      : null;
+    const corruptHistorySummaryLines =
+      historyError !== null
+        ? [
+            `### Reconcile: ${historyError}`,
+            '- `production-release` Deployment の履歴に不正な記録が存在するため、通常配信はフェイルクローズで停止中です。該当 Deployment の記録内容を確認してください。',
+          ]
+        : null;
     if (liveState.unresolved.length === 0) {
-      if (corruptSuccessSummaryLines !== null) {
-        appendSummary(corruptSuccessSummaryLines);
+      if (corruptHistorySummaryLines !== null) {
+        appendSummary(corruptHistorySummaryLines);
         writeGithubOutputs({ outcome: 'indeterminate' });
-        throw new Error(
-          `本番配信履歴に不正な SUCCESS レコード (${liveState.reason}) があるため停止を維持します`,
-        );
+        throw new Error(`${historyError} があるため停止を維持します`);
       }
       appendSummary(['### Reconcile: 未確定の配信はありません']);
       writeGithubOutputs({ outcome: 'noop' });
@@ -2880,26 +2901,24 @@ export function createDeployProductionCli(overrides = {}) {
       }
     }
 
-    if (corruptSuccessSummaryLines !== null) {
-      appendSummary(corruptSuccessSummaryLines);
+    if (corruptHistorySummaryLines !== null) {
+      appendSummary(corruptHistorySummaryLines);
     }
     writeGithubOutputs({
       outcome:
-        !liveState.ok || unresolvedRemaining > 0
+        historyError !== null || unresolvedRemaining > 0
           ? 'indeterminate'
           : backfilledAny
             ? 'success'
             : 'cleared',
     });
-    if (!liveState.ok && unresolvedRemaining > 0) {
+    if (historyError !== null && unresolvedRemaining > 0) {
       throw new Error(
-        `未確定の配信が ${unresolvedRemaining} 件残っており、さらに本番配信履歴に不正な SUCCESS レコード (${liveState.reason}) があるため停止を維持します`,
+        `未確定の配信が ${unresolvedRemaining} 件残っており、さらに${historyError} があるため停止を維持します`,
       );
     }
-    if (!liveState.ok) {
-      throw new Error(
-        `本番配信履歴に不正な SUCCESS レコード (${liveState.reason}) があるため停止を維持します`,
-      );
+    if (historyError !== null) {
+      throw new Error(`${historyError} があるため停止を維持します`);
     }
     if (unresolvedRemaining > 0) {
       throw new Error(
@@ -2912,12 +2931,14 @@ export function createDeployProductionCli(overrides = {}) {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const siteUrl = (env.SITE_URL ?? '').trim();
     const holdState = fetchHoldState(repo);
-    let records = fetchReleaseDeployments(repo);
-    let liveState = deriveLiveDeploymentState(records);
+    let { liveState, pendingError, historyError } = inspectRecoveryHistory(
+      fetchReleaseDeployments(repo),
+    );
     let publicSha = await probePublicBuildSha(siteUrl);
     let inFlight = false;
     let changedDuringCheck = false;
     if (
+      historyError === null &&
       publicSha &&
       liveState.lastDeployed &&
       publicSha !== liveState.lastDeployed.sha
@@ -2925,8 +2946,9 @@ export function createDeployProductionCli(overrides = {}) {
       const observedDeployment = liveState.lastDeployed.databaseId;
       publicSha = await probePublicBuildSha(siteUrl);
       const jobs = fetchActiveDeployJobs(repo);
-      records = fetchReleaseDeployments(repo);
-      liveState = deriveLiveDeploymentState(records);
+      ({ liveState, pendingError, historyError } = inspectRecoveryHistory(
+        fetchReleaseDeployments(repo),
+      ));
       changedDuringCheck =
         observedDeployment !== liveState.lastDeployed?.databaseId;
       inFlight =
@@ -2941,15 +2963,10 @@ export function createDeployProductionCli(overrides = {}) {
         );
     }
 
-    let pendingError = null;
-    try {
-      assertDeploymentRecords(records, { pendingOnly: true });
-    } catch (error) {
-      pendingError = error;
-    }
-    const liveShaLabel = !liveState.ok
-      ? `取得不可 (${liveState.reason})`
-      : (liveState.lastDeployed?.sha ?? '未登録');
+    const liveShaLabel =
+      historyError !== null
+        ? `取得不可 (${historyError})`
+        : (liveState.lastDeployed?.sha ?? '未登録');
     const lines = [
       '### Read-Only Periodic Reconciliation',
       `- 公開状態: \`${holdState.kind}\` (${holdState.reason})`,
@@ -2957,13 +2974,14 @@ export function createDeployProductionCli(overrides = {}) {
       `- 公開 URL \`/build-info.json\` SHA: \`${publicSha ?? '未取得'}\``,
       `- 未確定 Deployment 件数: ${pendingError ? '取得不可' : liveState.unresolved.length}`,
     ];
-    if (!liveState.ok) {
+    if (historyError !== null) {
       lines.push(
-        `> 警告: 本番配信履歴に不正な SUCCESS レコードがあります (\`${liveState.reason}\`)。通常配信は自動停止中です。\`production-release\` Deployment の記録内容を確認してください。`,
+        `> 警告: ${historyError} があるため通常配信は自動停止中です。\`production-release\` Deployment の記録内容を確認してください。`,
       );
     }
     const liveShaDrift = Boolean(
-      publicSha &&
+      historyError === null &&
+        publicSha &&
         liveState.lastDeployed?.sha &&
         publicSha !== liveState.lastDeployed.sha,
     );
@@ -3002,6 +3020,7 @@ export function createDeployProductionCli(overrides = {}) {
       );
     }
     if (pendingError) throw pendingError;
+    if (historyError !== null) throw new Error(historyError);
   }
 
   function cmdHoldStatus() {
