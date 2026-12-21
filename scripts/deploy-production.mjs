@@ -2603,13 +2603,14 @@ export function createDeployProductionCli(overrides = {}) {
   /**
    * @param {string} repo
    * @param {Record<string,any>|null} payload
-   * @param {boolean} missing
+   * @param {string} kind
    * @param {number} self
    */
-  function verifyRecoverySource(repo, payload, missing, self) {
+  function verifyRecoverySource(repo, payload, kind, self) {
     const runId = payload?.sourceRunId;
     const jobId = payload?.sourceJobId;
-    if (runId === undefined && jobId === undefined && !missing) return;
+    if (runId === undefined && jobId === undefined && kind === 'exclude-failed')
+      return;
     if (!Number.isSafeInteger(runId) || runId < 1 || runId === self)
       throw new Error('RECOVERY_SOURCE_RUN: 実行元 ID が不正です');
     const notFound = Symbol('HTTP 404');
@@ -2617,17 +2618,19 @@ export function createDeployProductionCli(overrides = {}) {
       try {
         return ghJson(['api', `repos/${repo}/actions/${path}`]);
       } catch (error) {
-        if (missing && isGhHttpStatus(error, 404)) return notFound;
+        if (kind !== 'duplicate' && isGhHttpStatus(error, 404)) return notFound;
         throw new Error(`RECOVERY_SOURCE_${label}: ${apiFailure(error)}`, {
           cause: error,
         });
       }
     }
     const run = read(`runs/${runId}`, 'RUN');
+    const missing = run === notFound;
     if (
-      missing
-        ? run !== notFound
-        : run?.id !== runId || run.status !== 'completed'
+      !missing &&
+      (kind === 'missing-run' ||
+        run?.id !== runId ||
+        run.status !== 'completed')
     ) {
       throw new Error(
         'RECOVERY_SOURCE_RUN: 実行元の状態が指定した復旧方法と一致しません',
@@ -2708,7 +2711,7 @@ export function createDeployProductionCli(overrides = {}) {
     if (initial.kind !== 'OPEN')
       throw new Error('RECOVERY_HOLD: 保留管理 Issue を再オープンしてください');
     if (!plan.live) checkBaselineHistory(repo, records);
-    verifyRecoverySource(repo, target.payload, kind === 'missing-run', self);
+    verifyRecoverySource(repo, target.payload, kind, self);
     const observation = await readLiveBaseline(
       peer ? [target.payload.deployRequestId] : [],
     );

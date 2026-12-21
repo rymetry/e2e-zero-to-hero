@@ -392,6 +392,11 @@ export function planDeploymentRecovery(records, id, kind) {
   const conflict =
     'RECOVERY_CONFLICT: 実行元、対象版、稼働履歴または重複記録を一意に照合できません';
   if (receipt || !live.ok) throw new Error(conflict);
+  const baseline =
+    live.lastDeployed?.deployMode === 'baseline'
+      ? others.find((d) => d.databaseId === live.lastDeployed.databaseId)
+          ?.payload
+      : null;
   if (kind === 'exclude-failed') {
     if (
       !['FAILURE', 'ERROR', 'INACTIVE'].includes(target.latestState) ||
@@ -405,6 +410,7 @@ export function planDeploymentRecovery(records, id, kind) {
     return {
       target,
       live: live.lastDeployed,
+      baseline,
       peer: null,
       successes: live.succeeded,
     };
@@ -420,7 +426,7 @@ export function planDeploymentRecovery(records, id, kind) {
   if (payload.deployMode === 'baseline') {
     if (kind !== 'missing-run' || selectPendingBaseline(records) !== target)
       throw new Error(conflict);
-    return { target, live: null, peer: null, successes: [] };
+    return { target, live: null, baseline: null, peer: null, successes: [] };
   }
   const peers = others.filter(
     (d) =>
@@ -452,7 +458,13 @@ export function planDeploymentRecovery(records, id, kind) {
         ].some((key) => peer.payload?.[key] !== payload[key])))
   )
     throw new Error(conflict);
-  return { target, live: live.lastDeployed, peer, successes: live.succeeded };
+  return {
+    target,
+    live: live.lastDeployed,
+    baseline,
+    peer,
+    successes: live.succeeded,
+  };
 }
 
 /**
@@ -461,16 +473,26 @@ export function planDeploymentRecovery(records, id, kind) {
  * @param {{sha:string, deploymentId:string, versionId:string, deployedAt:string, confirm:boolean, legacyBuildId:string}} input
  */
 export function assertRecoveryObservation(
-  { target, live, peer, successes },
+  { target, live, baseline, peer, successes },
   observed,
   input,
 ) {
   const { current, version, publicBuild, cfVersions, cfDeployments } = observed;
   const payload = target.payload;
-  const legacy =
-    publicBuild.legacy && !live && /^[A-Za-z0-9_-]+$/.test(input.legacyBuildId);
   const needsBackfill =
     peer && peer.latestState !== 'SUCCESS' && !input.confirm;
+  // 初回配信が中断した時点では、稼働中の旧版にまだ build-info.json がない。
+  const legacy =
+    publicBuild.legacy &&
+    /^[A-Za-z0-9_-]+$/.test(input.legacyBuildId) &&
+    (!live ||
+      (!needsBackfill &&
+        baseline?.baselineShaVerification === 'legacy-build-record' &&
+        baseline.legacyBaselineBuildId === input.legacyBuildId &&
+        baseline.legacyBuildInfoEvidence === publicBuild.legacy &&
+        baseline.cfDeploymentId === current.id &&
+        baseline.cfVersionId === version.versionId &&
+        compareStrictIso(baseline.cfDeployedAt, current.createdOn) === 0));
   if (
     !isSha40(input.sha) ||
     current.id !== input.deploymentId ||
