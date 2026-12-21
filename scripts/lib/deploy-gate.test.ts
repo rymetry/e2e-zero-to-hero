@@ -1517,6 +1517,8 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
       expect(parseCanonicalPrMemo(body, REPO)).toEqual({
         ok: false,
         reason: 'MULTIPLE_MEMO_SECTIONS',
+        diagnostic:
+          'PR 本文 30 行目の見出しが重複しています。差分検証メモを一つにまとめてください',
       });
     },
   );
@@ -1548,7 +1550,12 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
       ]);
     }
     expect(parseCanonicalPrMemo(`${body}\n\n### 差分検証メモ\n`, REPO)).toEqual(
-      { ok: false, reason: 'MULTIPLE_MEMO_SECTIONS' },
+      {
+        ok: false,
+        reason: 'MULTIPLE_MEMO_SECTIONS',
+        diagnostic:
+          'PR 本文 23 行目の見出しが重複しています。差分検証メモを一つにまとめてください',
+      },
     );
   });
 
@@ -1619,6 +1626,8 @@ describe('parseCanonicalPrMemo & resolveExplicitDecisionTimestamp', () => {
     expect(parseCanonicalPrMemo('### 差分検証メモ\n\nメモのみ', REPO)).toEqual({
       ok: false,
       reason: 'INVALID_MEMO_TABLE',
+      diagnostic:
+        'PR 本文 3 行目の説明を表の後に移し、見出し直下に表を置いてください',
     });
 
     const memoWithNotes = makePrBody().replace(

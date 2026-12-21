@@ -50,6 +50,9 @@ function resolveHistory(prior: string, body = memo, audit = {}) {
 
 describe('explicit decision history', () => {
   it.each([
+    ['closing a gap between rows', memo.replace('| base SHA', '\n| base SHA')],
+    ['removing a caption', memo.replace('| 項目', '補足\n| 項目')],
+    ['restoring a label', memo.replace('head SHA', 'head　SHA')],
     ['closing a fence after the record', memo.slice(0, -1)],
     ['closing a comment after the record', `${memo}\n<!--`],
     ['correcting the heading', memo.replace('差分検証メモ', '差分検証メ')],
@@ -63,11 +66,12 @@ describe('explicit decision history', () => {
   ])('does not establish a decision by %s', (_, prior) => {
     expect(resolveHistory(prior)).toEqual({
       ok: false,
-      reason: 'UNPROVABLE_EDIT_HISTORY',
+      reason: 'AMBIGUOUS_DECISION_HISTORY',
     });
   });
 
   it.each([
+    ['a malformed draft without a decision', '### 差分検証メモ\n\n準備中'],
     ['an empty body', ''],
     ['a draft without a record', '準備中'],
     ['a quoted example', `\n~~~~markdown\n${memo}\n~~~~`],
@@ -90,6 +94,36 @@ describe('explicit decision history', () => {
     expect(resolveHistory('準備中', memo, audit)).toEqual({
       ok: false,
       reason: 'UNPROVABLE_EDIT_HISTORY',
+    });
+  });
+
+  it('does not renew a decision at the release boundary by breaking and restoring a table', () => {
+    const revision = (time: string, diff: string) => ({
+      createdAt: time,
+      diff,
+      editor: 'owner',
+      deletedAt: null,
+    });
+    const broken = memo.replace('| head SHA', '\n| head SHA');
+    const audit = (middle: string) => ({
+      editsTotalCount: 3,
+      edits: [
+        revision(editedAt, memo),
+        revision('2026-12-19T02:00:00.500Z', middle),
+        revision(createdAt, memo),
+      ],
+    });
+    expect(resolveHistory('', memo, audit(broken))).toEqual({
+      ok: false,
+      reason: 'AMBIGUOUS_DECISION_HISTORY',
+    });
+    expect(
+      resolveHistory('', memo, audit(memo.replace('公開可能', '公開保留'))),
+    ).toEqual({
+      ok: true,
+      reason: 'EXPLICIT_DECISION_UPDATE',
+      decisionEstablishedAt: editedAt,
+      decisionEstablishedMs: Date.parse(editedAt),
     });
   });
 
