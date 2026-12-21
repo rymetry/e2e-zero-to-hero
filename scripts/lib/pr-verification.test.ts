@@ -3,11 +3,11 @@ import {
   auditPrDecision,
   checkCurrentHead,
   deleteComment,
-  fetchHoldIssueGraphql,
   fetchProductionDeploymentsGraphql,
   fetchUndeployedCumulativeBestEffort,
   verifyPrEvidenceReferences,
 } from '../pr-verification-check.mjs';
+import { fetchHoldIssueGraphql } from '../release-github.mjs';
 import {
   deriveLiveDeploymentState,
   evaluateHoldIssue,

@@ -16,7 +16,10 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { fetchCompleteActionsList } from './actions-list.mjs';
 import { fetchLiveDependabotPrContext as defaultFetchLiveDependabotPrContext } from './dependabot-fetch.mjs';
-import { verifyRecoveryReceipt } from './deployment-history.mjs';
+import {
+  deploymentNodes,
+  verifyRecoveryReceipt,
+} from './deployment-history.mjs';
 import { evaluateDependabotPolicy } from './lib/dependabot-policy.mjs';
 import {
   assertDeploymentRecords,
@@ -34,7 +37,6 @@ import {
   evaluateStopConfirmation,
   extractRealCfDeploymentMeta,
   formatSuccessStatusDescription,
-  GITHUB_ACTIONS_APP_ID,
   isSha40,
   PHASE_CF_DISPATCH_STARTED,
   PHASE_PRE_FENCE,
@@ -45,7 +47,6 @@ import {
   parseStrictIsoMs,
   parseStructuredKeyValues,
   planDeploymentRecovery,
-  REQUIRED_CHECK_NAME,
   selectHighestEligibleCommit,
   selectPendingBaseline,
   validateRollbackTarget,
@@ -55,15 +56,22 @@ import {
 import {
   evaluateDeployHoldGate,
   evaluateGraphqlHoldIssue,
-  HOLD_ISSUE_QUERY,
-  parseHoldIssueGraphqlResponse,
 } from './lib/release-hold.mjs';
 import {
   apiFailure,
   compareStrictIso,
   isGhHttpStatus,
-  resolveNextGraphqlCursor,
 } from './lib/release-shared.mjs';
+import {
+  checkRequiredCiPassed,
+  contentHistory,
+  ghJson as defaultGhJson,
+  fetchCommentHistory,
+  fetchEvidenceReference,
+  fetchHoldIssueGraphql,
+  fetchPrHistory,
+  resolveReleaseOwners,
+} from './release-github.mjs';
 
 const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 const WRANGLER_BIN = '.gate/.github/wrangler/node_modules/.bin/wrangler';
@@ -132,20 +140,6 @@ function commentsDigest({ commentsById }) {
 
 /**
  * @param {string[]} args
- * @param {string} [input]
- */
-function defaultGhJson(args, input) {
-  const out = execFileSync('gh', args, {
-    encoding: 'utf8',
-    input,
-    maxBuffer: MAX_BUFFER_BYTES,
-    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-  });
-  return JSON.parse(out);
-}
-
-/**
- * @param {string[]} args
  * @param {string} [cwd]
  */
 function defaultGit(args, cwd) {
@@ -186,6 +180,7 @@ const GATE_DIFF_WATCHED_PATHS = Object.freeze([
   'scripts/deploy-production.mjs',
   'scripts/actions-list.mjs',
   'scripts/deployment-history.mjs',
+  'scripts/release-github.mjs',
   'scripts/lib/deploy-gate.mjs',
   'scripts/lib/release-hold.mjs',
   'scripts/lib/release-shared.mjs',
@@ -507,46 +502,21 @@ export function createDeployProductionCli(overrides = {}) {
     });
 
   /** @param {string} repo */
-  function resolveOwners(repo) {
-    const raw = env.RELEASE_OWNERS ?? '';
-    const list = raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    return list.length > 0 ? list : [repo.split('/')[0]];
-  }
-
-  /** @param {string} repo */
   function fetchHoldState(repo) {
-    const owners = resolveOwners(repo);
+    const [owner, name] = repo.split('/');
     const rawNum = (env.RELEASE_HOLD_ISSUE_NUMBER ?? '').trim();
     const issueNum = /^\d+$/.test(rawNum) ? Number(rawNum) : NaN;
     const options = {
       expectedRepo: repo,
       expectedIssueNumber: issueNum,
-      owners,
+      owners: resolveReleaseOwners(owner, env.RELEASE_OWNERS),
     };
     if (!Number.isSafeInteger(issueNum) || issueNum < 1) {
       return evaluateGraphqlHoldIssue(null, options);
     }
-    const [owner, name] = repo.split('/');
     try {
-      const response = ghJson([
-        'api',
-        'graphql',
-        '-f',
-        `owner=${owner}`,
-        '-f',
-        `name=${name}`,
-        '-F',
-        `number=${issueNum}`,
-        '-f',
-        `query=${HOLD_ISSUE_QUERY}`,
-      ]);
-      return evaluateGraphqlHoldIssue(
-        parseHoldIssueGraphqlResponse(response),
-        options,
-      );
+      const issue = fetchHoldIssueGraphql(owner, name, issueNum, ghJson);
+      return evaluateGraphqlHoldIssue(issue, options);
     } catch (error) {
       errorLog(
         `保留管理 Issue #${issueNum} の取得失敗（${apiFailure(error)}）`,
@@ -555,75 +525,21 @@ export function createDeployProductionCli(overrides = {}) {
     }
   }
 
-  /**
-   * GraphQL ページネーションで production-release の全 GitHub Deployments を 100 件単位で取得する。
-   * @param {string} repo
-   */
+  /** @param {string} repo */
   function fetchReleaseDeployments(repo) {
     const [owner, name] = repo.split('/');
     const all = [];
-    let cursor = null;
-    /** @type {Set<string>} */
-    const seenCursors = new Set();
-    for (;;) {
-      const args = [
-        'api',
-        'graphql',
-        '-f',
-        `owner=${owner}`,
-        '-f',
-        `name=${name}`,
-        '-f',
-        `env=${DEPLOY_RECORD_ENVIRONMENT}`,
-        '-f',
-        `query=
-          query($owner: String!, $name: String!, $env: String!, $cursor: String) {
-            repository(owner: $owner, name: $name) {
-              deployments(
-                environments: [$env]
-                first: 100
-                after: $cursor
-                orderBy: { field: CREATED_AT, direction: DESC }
-              ) {
-                pageInfo { hasNextPage endCursor }
-                nodes {
-                  databaseId
-                  environment
-                  createdAt
-                  payload
-                  commit { oid }
-                  latestStatus { state description createdAt }
-                }
-              }
-            }
-          }
-        `,
-      ];
-      if (cursor) args.push('-f', `cursor=${cursor}`);
-      const res = ghJson(args);
-      const conn = res?.data?.repository?.deployments;
-      if (res?.errors?.length || !conn || !Array.isArray(conn.nodes)) {
-        throw new Error('GitHub Deployments の GraphQL 取得に失敗しました');
-      }
-      for (const node of conn.nodes) {
-        const payload = parseDeploymentPayload(node.payload);
-        all.push({
-          databaseId: node.databaseId,
-          environment: node.environment,
-          sha: node.commit?.oid ?? '',
-          createdAt: node.createdAt ?? null,
-          payload,
-          latestState: parseDeploymentState(node.latestStatus),
-          latestDescription: node.latestStatus?.description ?? null,
-        });
-      }
-      const nextCursor = resolveNextGraphqlCursor(
-        conn.pageInfo,
-        seenCursors,
-        'GitHub Deployments',
-      );
-      if (nextCursor === null) break;
-      cursor = nextCursor;
+    for (const node of deploymentNodes(owner, name, ghJson, 'commit { oid }')) {
+      if (!node) throw new Error('GitHub Deployments に欠落があります');
+      all.push({
+        databaseId: node.databaseId,
+        environment: node.environment,
+        sha: node.commit?.oid ?? '',
+        createdAt: node.createdAt ?? null,
+        payload: parseDeploymentPayload(node.payload),
+        latestState: parseDeploymentState(node.latestStatus),
+        latestDescription: node.latestStatus?.description ?? null,
+      });
     }
     for (const record of all) verifyRecoveryReceipt(repo, record, ghJson);
     return all;
@@ -637,8 +553,6 @@ export function createDeployProductionCli(overrides = {}) {
   }
 
   /**
-   * 指定 Actions run の全ジョブをページネーションで取得する。
-   * 非配列応答を空配列へフォールバックせず失敗させる。
    * @param {string} repo
    * @param {number} runId
    */
@@ -673,7 +587,6 @@ export function createDeployProductionCli(overrides = {}) {
   }
 
   /**
-   * 通常・手動の両デプロイワークフローから実行中ジョブ一覧を全ページ取得する。
    * @param {string} repo
    */
   function fetchActiveDeployJobs(repo) {
@@ -730,29 +643,6 @@ export function createDeployProductionCli(overrides = {}) {
     return matches[0].id;
   }
 
-  /**
-   * 指定 headSha 上で必須 CI check（app_id=15368）が成功しているか確認する。
-   * @param {string} repo
-   * @param {string} headSha
-   */
-  function checkRequiredCiPassed(repo, headSha) {
-    const res = ghJson([
-      'api',
-      `repos/${repo}/commits/${headSha}/check-runs?check_name=${encodeURIComponent(REQUIRED_CHECK_NAME)}&per_page=100`,
-    ]);
-    const runs = Array.isArray(res?.check_runs) ? res.check_runs : [];
-    const matching = runs
-      .filter(
-        (r) =>
-          r?.name === REQUIRED_CHECK_NAME &&
-          r?.app?.id === GITHUB_ACTIONS_APP_ID &&
-          r?.head_sha === headSha,
-      )
-      .sort((a, b) => Number(b.id ?? 0) - Number(a.id ?? 0));
-    const latest = matching[0];
-    return latest?.status === 'completed' && latest?.conclusion === 'success';
-  }
-
   /** @param {string} sha @param {string} cwd */
   function readMergeCommit(sha, cwd) {
     try {
@@ -783,7 +673,6 @@ export function createDeployProductionCli(overrides = {}) {
   }
 
   /**
-   * PR 本文の参照証跡（コメント・Actions run）をライブ取得する。
    * @param {string} repo
    * @param {ReturnType<typeof parseCanonicalPrMemo>} parsedMemo
    */
@@ -792,145 +681,57 @@ export function createDeployProductionCli(overrides = {}) {
     const runsById = new Map();
     if (!parsedMemo.ok) return { commentsById, runsById };
 
-    const [owner, name] = repo.split('/');
     for (const ref of parsedMemo.memo.evidenceRefs) {
-      if (ref.kind === 'comment') {
-        try {
-          const rest = ghJson([
-            'api',
-            `repos/${repo}/issues/comments/${ref.commentId}`,
-          ]);
-          const nodeId = rest?.node_id;
-          if (!nodeId) {
-            commentsById.set(ref.commentId, { exists: false, body: null });
-            continue;
-          }
-          const gql = ghJson([
-            'api',
-            'graphql',
-            '-f',
-            `id=${nodeId}`,
-            '-f',
-            `query=
-              query($id: ID!) {
-                node(id: $id) {
-                  ... on IssueComment {
-                    body
-                    createdAt
-                    lastEditedAt
-                    author { login }
-                    editor { login }
-                    userContentEdits(last: 100) {
-                      totalCount
-                      nodes { createdAt deletedAt editor { login } }
-                    }
-                  }
-                }
-              }
-            `,
-          ]);
-          const node = gql?.data?.node;
-          if (!node) {
-            commentsById.set(ref.commentId, { exists: false, body: null });
-            continue;
-          }
-          commentsById.set(ref.commentId, {
-            exists: true,
-            issue_url: rest.issue_url,
-            body: node.body ?? null,
-            createdAt: node.createdAt ?? null,
-            lastEditedAt: node.lastEditedAt ?? null,
-            author: node.author?.login ?? null,
-            editor: node.editor?.login ?? null,
-            editsTotalCount: Array.isArray(node.userContentEdits?.nodes)
-              ? node.userContentEdits.totalCount
-              : null,
-            edits: (node.userContentEdits?.nodes ?? []).map((e) => ({
-              createdAt: e.createdAt ?? null,
-              deletedAt: e.deletedAt ?? null,
-              editor: e.editor?.login ?? null,
-            })),
-          });
-        } catch (error) {
+      try {
+        const rest = fetchEvidenceReference(repo, ref, ghJson);
+        if (ref.kind === 'run') {
+          runsById.set(ref.runId, { ...rest, exists: true });
+          continue;
+        }
+        const node = rest?.node_id
+          ? fetchCommentHistory(rest.node_id, ghJson)
+          : null;
+        if (!node) {
+          commentsById.set(ref.commentId, { exists: false, body: null });
+          continue;
+        }
+        commentsById.set(ref.commentId, {
+          exists: true,
+          issue_url: rest.issue_url,
+          body: node.body ?? null,
+          createdAt: node.createdAt ?? null,
+          ...contentHistory(node),
+        });
+      } catch (error) {
+        const unavailable = !isGhHttpStatus(error, 404);
+        if (ref.kind === 'comment') {
           errorLog(
             `参照コメント #${ref.commentId} の取得失敗（${apiFailure(error)}）`,
           );
           commentsById.set(ref.commentId, {
             exists: false,
             body: null,
-            unavailable: !isGhHttpStatus(error, 404),
+            unavailable,
           });
+        } else {
+          errorLog(
+            `参照 Actions run #${ref.runId} の取得失敗（${apiFailure(error)}）`,
+          );
+          runsById.set(ref.runId, { exists: false, unavailable });
         }
-        continue;
-      }
-
-      try {
-        const run = ghJson([
-          'api',
-          `repos/${owner}/${name}/actions/runs/${ref.runId}`,
-        ]);
-        runsById.set(ref.runId, { ...run, exists: true });
-      } catch (error) {
-        errorLog(
-          `参照 Actions run #${ref.runId} の取得失敗（${apiFailure(error)}）`,
-        );
-        runsById.set(ref.runId, {
-          exists: false,
-          unavailable: !isGhHttpStatus(error, 404),
-        });
       }
     }
     return { commentsById, runsById };
   }
 
   /**
-   * GraphQL で通常 PR の本文・全編集履歴・マージ情報を取得する。
    * @param {string} repo
    * @param {number} prNumber
    * @param {string} mergeCommitSha
    * @param {string} [gitCwd]
    */
   function fetchNormalPrContext(repo, prNumber, mergeCommitSha, gitCwd) {
-    const [owner, name] = repo.split('/');
-    const gql = ghJson([
-      'api',
-      'graphql',
-      '-f',
-      `owner=${owner}`,
-      '-f',
-      `name=${name}`,
-      '-F',
-      `pr=${prNumber}`,
-      '-f',
-      `query=
-        query($owner: String!, $name: String!, $pr: Int!) {
-          repository(owner: $owner, name: $name) {
-            pullRequest(number: $pr) {
-              number
-              body
-              createdAt
-              lastEditedAt
-              mergedAt
-              mergedBy { login }
-              baseRefOid
-              headRefOid
-              mergeCommit { oid }
-              author { login }
-              editor { login }
-              userContentEdits(last: 100) {
-                totalCount
-                nodes {
-                  createdAt
-                  deletedAt
-                  editor { login }
-                  diff
-                }
-              }
-            }
-          }
-        }
-      `,
-    ]);
+    const gql = fetchPrHistory(repo, prNumber, ghJson, { merged: true });
     const prNode = gql?.data?.repository?.pullRequest;
     if (
       !prNode ||
@@ -945,7 +746,11 @@ export function createDeployProductionCli(overrides = {}) {
     );
 
     const headTreeSha = fetchGitCommitTreeSha(repo, prNode.headRefOid);
-    const requiredCheckPassed = checkRequiredCiPassed(repo, prNode.headRefOid);
+    const requiredCheckPassed = checkRequiredCiPassed(
+      repo,
+      prNode.headRefOid,
+      ghJson,
+    );
     const parsedMemo = parseCanonicalPrMemo(
       prNode.body ?? '',
       repo,
@@ -958,7 +763,6 @@ export function createDeployProductionCli(overrides = {}) {
         number: prNode.number,
         body: prNode.body ?? '',
         createdAt: prNode.createdAt ?? '',
-        lastEditedAt: prNode.lastEditedAt ?? null,
         mergedAt: prNode.mergedAt ?? '',
         mergedBy: prNode.mergedBy?.login ?? null,
         mergeCommitSha: prNode.mergeCommit?.oid ?? '',
@@ -967,17 +771,7 @@ export function createDeployProductionCli(overrides = {}) {
         headSha: prNode.headRefOid ?? '',
         mergeTreeSha,
         headTreeSha,
-        author: prNode.author?.login ?? null,
-        editor: prNode.editor?.login ?? null,
-        editsTotalCount: Array.isArray(prNode.userContentEdits?.nodes)
-          ? prNode.userContentEdits.totalCount
-          : null,
-        edits: (prNode.userContentEdits?.nodes ?? []).map((e) => ({
-          createdAt: e.createdAt ?? null,
-          deletedAt: e.deletedAt ?? null,
-          editor: e.editor?.login ?? null,
-          diff: e.diff ?? null,
-        })),
+        ...contentHistory(prNode),
         requiredCheckPassed,
       },
       evidenceContext,
@@ -985,7 +779,6 @@ export function createDeployProductionCli(overrides = {}) {
   }
 
   /**
-   * 候補コミット列の各コミットについて通常 PR / Dependabot PR のコンテキストを構築する。
    * @param {string} repo
    * @param {string[]} commitsNewestFirst
    * @param {string} [gitCwd]
@@ -1020,7 +813,11 @@ export function createDeployProductionCli(overrides = {}) {
           map.set(sha, { kind: 'other' });
           continue;
         }
-        const requiredCheckPassed = checkRequiredCiPassed(repo, pr.head.sha);
+        const requiredCheckPassed = checkRequiredCiPassed(
+          repo,
+          pr.head.sha,
+          ghJson,
+        );
         const depCtx = fetchLiveDependabotPrContext(
           repo,
           pr.number,
@@ -1479,7 +1276,7 @@ export function createDeployProductionCli(overrides = {}) {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
     const mode = (env.DEPLOY_MODE ?? 'auto').trim();
     const gitCwd = env.GIT_CWD || '.';
-    const owners = resolveOwners(repo);
+    const owners = resolveReleaseOwners(repo.split('/')[0], env.RELEASE_OWNERS);
 
     const holdState = fetchHoldState(repo);
     const rawDeps = fetchGateDeployments(repo);
@@ -1785,7 +1582,7 @@ export function createDeployProductionCli(overrides = {}) {
 
   async function cmdDeploy() {
     const repo = env.GH_REPO || env.GITHUB_REPOSITORY || '';
-    const owners = resolveOwners(repo);
+    const owners = resolveReleaseOwners(repo.split('/')[0], env.RELEASE_OWNERS);
     const targetSha = (env.TARGET_SHA ?? '').trim();
     const deployMode = (env.DEPLOY_MODE ?? '').trim();
     const deployRequestId = (env.DEPLOY_REQUEST_ID ?? '').trim();
