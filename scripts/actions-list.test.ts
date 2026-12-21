@@ -25,4 +25,29 @@ describe('fetchCompleteActionsList', () => {
       expect(() => fetchList(2)).toThrow(InvalidActionsListError);
     },
   );
+
+  it.each([null, { total_count: 1, jobs: [null] }])(
+    'reports malformed API data as an invalid list (%j)',
+    (response) => {
+      expect(() =>
+        fetchCompleteActionsList(() => response, 'jobs', 'jobs'),
+      ).toThrow(InvalidActionsListError);
+    },
+  );
+
+  it('stops before requesting another page once the total is exceeded', () => {
+    const jobs = Array.from({ length: 100 }, (_, i) => ({ id: i + 1 }));
+    const pages: number[] = [];
+    expect(() =>
+      fetchCompleteActionsList(
+        (page) => {
+          pages.push(page);
+          return { total_count: 99, jobs: page === 1 ? jobs : [] };
+        },
+        'jobs',
+        'jobs',
+      ),
+    ).toThrow(InvalidActionsListError);
+    expect(pages).toEqual([1]);
+  });
 });
