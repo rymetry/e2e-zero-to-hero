@@ -74,7 +74,7 @@ import {
 } from './release-github.mjs';
 
 const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
-const WRANGLER_BIN = '.gate/.github/wrangler/node_modules/.bin/wrangler';
+const WRANGLER_BIN = '.gate/tools/wrangler/node_modules/.bin/wrangler';
 const CLOUDFLARE_MAX_PAGES = 100;
 const STATUS_DESCRIPTION_MAX_LENGTH = 140;
 const VALID_LIVE_PROBE_STATUSES = new Set(['match', 'mismatch', 'unknown']);
@@ -189,7 +189,7 @@ const GATE_DIFF_WATCHED_PATHS = Object.freeze([
   'scripts/yaml-safe.mjs',
   'scripts/lib/skill-sync-manifest.mjs',
   'scripts/lib/skill-sync-manifest.json',
-  '.github/wrangler',
+  'tools/wrangler',
 ]);
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;

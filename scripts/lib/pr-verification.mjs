@@ -388,6 +388,7 @@ const STATIC_IMPACT_RULES = [
       path.startsWith('.github/workflows/') ||
       path.startsWith('.github/scripts/') ||
       path === '.github/dependabot.yml' ||
+      path.startsWith('tools/wrangler/') ||
       /^scripts\/[^/]+\.mjs$/.test(path),
     target: 'ワークフロー・運用スクリプト',
     checks: () => [
