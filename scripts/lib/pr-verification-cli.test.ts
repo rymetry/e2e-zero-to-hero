@@ -429,7 +429,7 @@ describe('PR guide recovery evidence', () => {
     [[receipt, failed, { state: 'success' }], 'hidden success'],
   ] as const)(
     'does not promise eligibility when the audit trail is unusable (%j, %s)',
-    (statuses) => {
+    (statuses, _reason) => {
       expect(() => load([...statuses])).toThrow('RECOVERY_STATUS');
     },
   );
