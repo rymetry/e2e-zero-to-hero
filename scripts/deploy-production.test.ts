@@ -2402,6 +2402,7 @@ describe('fetchActiveDeployJobs pagination and fail-closed cmdHoldStatus', () =>
         id: i + 1,
       }));
       const responses = [
+        [{ [key]: [] }],
         [{ total_count: 1, [key]: [] }],
         [{ total_count: 0, [key]: [item] }],
         [{ total_count: '0', [key]: [] }],
@@ -9434,6 +9435,7 @@ describe('approved single-record recovery', () => {
       sourceStatus: 'completed',
       sourceVisible: false,
       missingPage: false,
+      missingActiveCount: '',
       jobRunning: false,
       restFailed: false,
       nullRun: false,
@@ -9513,11 +9515,12 @@ describe('approved single-record recovery', () => {
               : records,
           );
         }
-        if (url.includes('/actions/runs?status='))
-          return {
-            total_count: Number(options.running),
-            workflow_runs: options.running ? [self] : [],
-          };
+        if (url.includes('/actions/runs?status=')) {
+          const runs = options.running ? [self] : [];
+          if (options.missingActiveCount === 'workflow_runs')
+            return { workflow_runs: runs };
+          return { total_count: runs.length, workflow_runs: runs };
+        }
         if (url.includes('/actions/runs?per_page=')) {
           const all = options.sourceVisible
             ? [self, { ...self, id: 500 }]
@@ -9543,6 +9546,7 @@ describe('approved single-record recovery', () => {
           const jobs = [{ id: 910, name: 'deploy', status: 'in_progress' }];
           if (options.otherJob)
             jobs.push({ ...jobs[0], id: 911, name: 'rollback' });
+          if (options.missingActiveCount === 'jobs') return { jobs };
           return { total_count: jobs.length, jobs };
         }
         const id = url.match(/deployments\/(\d+)\/statuses\?/);
@@ -9766,6 +9770,8 @@ describe('approved single-record recovery', () => {
     [{ sourceCode: 200, sourceStatus: 'in_progress' }, 'SOURCE_RUN'],
     [{ sourceVisible: true }, 'SOURCE_RUN'],
     [{ missingPage: true }, 'total_count'],
+    [{ missingActiveCount: 'workflow_runs' }, 'total_count'],
+    [{ missingActiveCount: 'jobs' }, 'total_count'],
     [{ otherJob: true }, 'ACTIVE_JOB'],
     [{ jobRunning: true }, 'SOURCE_JOB'],
     [{ closed: true }, 'HOLD'],

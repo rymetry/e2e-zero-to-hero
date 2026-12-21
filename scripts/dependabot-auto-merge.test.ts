@@ -2146,6 +2146,11 @@ describe('runDependabotAutoMerge: --emergency-stop mode', () => {
 
   it.each([
     {
+      name: 'missing count',
+      pages: [{ workflow_runs: [] }],
+      error: /total_count/,
+    },
+    {
       name: 'short page',
       pages: [{ total_count: 1, workflow_runs: [] }],
       error: /total_count/,
