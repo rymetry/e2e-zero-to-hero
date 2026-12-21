@@ -127,7 +127,9 @@ function fetchPrPages(path, limit) {
   const items = [];
   for (let page = 1; items.length < limit; page += 1) {
     const batch = ghJson(['api', `${path}?per_page=100&page=${page}`]);
-    if (!Array.isArray(batch)) break;
+    if (!Array.isArray(batch)) {
+      throw new Error(`${path} の応答が配列ではありません (page=${page})`);
+    }
     items.push(...batch);
     if (batch.length < 100) break;
   }
