@@ -29,9 +29,9 @@ const INVISIBLE_ENTITY =
   /&(?:[a-z]*space|nbsp|ensp|emsp(?:13|14)?|thinsp|hairsp|numsp|puncsp|tab|newline|shy|zwn?j|lrm|rlm|nobreak|af|it|ic|applyfunction|invisibletimes|invisiblecomma);/gi;
 
 const COMMENT_VALUE_PATTERNS = new Map([
-  ['head SHA', /[a-f0-9]{40}/i],
-  ['公開前必須結果', /不?合格|未検証/],
-  ['公開前判定', /公開(?:可能|保留)/],
+  ['head SHA', /[a-f0-9]{40}/gi],
+  ['公開前必須結果', /不?合格|未検証/g],
+  ['公開前判定', /公開(?:可能|保留)/g],
 ]);
 const COMMENT_FIELDS = new Set(COMMENT_VALUE_PATTERNS.keys());
 const NOTE_FIELDS = new Set([
@@ -961,7 +961,6 @@ function competingLabel(label, fields, tableValue, headSha) {
     const namesField = parts.some((part) => part.endsWith(name));
     if (plain.endsWith('訂正') || (namesField && plain.includes('訂正')))
       return true;
-    // 項目名に説明があり、正本と同じ完全な SHA を再掲した場合だけ重複と区別できる。
     if (field === 'head SHA') {
       if (
         headSha &&
@@ -972,15 +971,27 @@ function competingLabel(label, fields, tableValue, headSha) {
       if (namesField) return true;
     }
     if (parts.includes(name)) return true;
+    const pattern = COMMENT_VALUE_PATTERNS.get(field);
+    if (!pattern) return false;
     const value = visibleCellText(tableValue);
-    const match = COMMENT_VALUE_PATTERNS.get(field)?.exec(value);
-    // 判定値が説明の途中に出るだけなら、確認方法などの補足を訂正とみなさない。
-    if (!match) return false;
+    const matches = [...value.matchAll(pattern)];
+    const last = matches.at(-1);
+    if (!last) return false;
     const punctuation = /^[\s\p{P}\p{S}]*$/u;
-    return (
+    if (
       namesField ||
-      punctuation.test(value.slice(0, match.index)) ||
-      punctuation.test(value.slice(match.index + match[0].length))
+      plain.includes('訂正') ||
+      punctuation.test(value.slice(0, matches[0].index))
+    )
+      return true;
+    if (!punctuation.test(value.slice(last.index + last[0].length)))
+      return false;
+    const separator = /[\p{P}\p{S}]\s*$/u;
+    const sourceIndex = tableValue.lastIndexOf(last[0]);
+    return (
+      field === 'head SHA' ||
+      separator.test(value.slice(0, last.index)) ||
+      (sourceIndex > 0 && separator.test(tableValue.slice(0, sourceIndex)))
     );
   });
 }
@@ -1039,7 +1050,6 @@ function readReleaseRows(lines, source, memoStart) {
   let conflictEnd = end;
   while (conflictEnd < lines.length && !startsNewBlock(source[conflictEnd]))
     conflictEnd++;
-  // HTML や字下げ直後の補足は余分な行としないが、競合する訂正は引き続き調べる。
   let tableEnd = end;
   while (tableEnd < conflictEnd && !TABLE_BLOCK_START.test(source[tableEnd]))
     tableEnd++;
@@ -1070,27 +1080,34 @@ function readReleaseRows(lines, source, memoStart) {
       notes.push({ label: '表の外', value: raw, line: index + 1 });
     if (!line.includes('|')) continue;
     const [label, ...cells] = splitMarkdownTableCells(raw);
+    // GFM は HTML コメントより先に列を分ける。機械判定値はコメントの両側から合成しない。
+    const original =
+      source[index] === line ? null : splitMarkdownTableCells(source[index]);
+    const intact =
+      !original ||
+      (original.length === cells.length + 1 &&
+        original[0] === label &&
+        (NOTE_FIELDS.has(label) ||
+          original[1]?.replace(/<!--.*?-->/g, ' ').trim() === cells[0]));
     if (!fields.has(label)) {
-      if (source[index] !== line && raw.startsWith('|')) {
-        const original = splitMarkdownTableCells(source[index]);
-        if (
-          original.length !== cells.length + 1 &&
-          original.some((cell) =>
-            [...fields].some((field) => containsLabel(cell, field)),
-          )
-        ) {
-          return memoProblem(
-            index,
-            'のコメントが列を分けています。縦棒をエスケープしてください',
-          );
-        }
-      }
+      if (
+        original &&
+        raw.startsWith('|') &&
+        original.length !== cells.length + 1 &&
+        original.some((cell) =>
+          [...fields].some((field) => containsLabel(cell, field)),
+        )
+      )
+        return memoProblem(
+          index,
+          'のコメントが列を分けています。縦棒をエスケープしてください',
+        );
       const nearTable = start <= index && index < conflictEnd;
       let conflict = competingLabel(
         label,
         fields,
         nearTable ? (cells[0] ?? '') : undefined,
-        cells.length === 1 && source[index] === line ? headSha : undefined,
+        cells.length === 1 && intact ? headSha : undefined,
       );
       if (BLOCKQUOTE_LINE_PATTERN.test(raw) || LIST_ITEM_LINE_PATTERN.test(raw))
         conflict ??= competingLabel(
@@ -1153,24 +1170,11 @@ function readReleaseRows(lines, source, memoStart) {
         `の「${label}」が重複しています。表に一度だけ記入してください`,
         'DUPLICATE_MEMO_ROW',
       );
-    // GFM は HTML コメントより先に列を分ける。機械判定値はコメントの両側から合成しない。
-    if (source[index] !== line) {
-      const [originalLabel, ...original] = splitMarkdownTableCells(
-        source[index],
+    if (!intact || (original && !TABLE_ROW_LINE_PATTERN.test(source[index])))
+      return memoProblem(
+        index,
+        'の項目名・値・列がコメントで分断されています。注記は値の前後に置き、縦棒をエスケープしてください',
       );
-      if (
-        !TABLE_ROW_LINE_PATTERN.test(source[index]) ||
-        originalLabel !== label ||
-        original.length !== cells.length ||
-        (!NOTE_FIELDS.has(label) &&
-          original[0].replace(/<!--.*?-->/g, ' ').trim() !== cells[0])
-      ) {
-        return memoProblem(
-          index,
-          'の項目名・値・列がコメントで分断されています。注記は値の前後に置き、縦棒をエスケープしてください',
-        );
-      }
-    }
     // 2 列の表で表示される値だけで記入の有無を判定し、後続列の参照も検査する。
     const first = cells[0];
     const missing =
