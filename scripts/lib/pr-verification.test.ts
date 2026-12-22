@@ -7447,7 +7447,7 @@ describe('releaseContext guide rendering, cumulative impact, and auto-deploy rea
     expect(checkCommentBody(7404, held)).toEqual({
       status: 'invalid',
       reasons: [
-        '参照コメント #issuecomment-7404 の列見出し（項目・内容または記入内容）と区切り行を確認し、同じ表に head SHA と公開前必須結果を記入してください。公開前判定を含める場合は公開可能に限ります (EVIDENCE_COMMENT_FAILED_OR_INVALIDATED)',
+        '参照コメント #issuecomment-7404 の 7 行目の「公開前判定」が「公開可能」ではありません (EVIDENCE_COMMENT_FAILED_OR_INVALIDATED)',
       ],
     });
 
