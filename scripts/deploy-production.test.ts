@@ -10,7 +10,7 @@ import {
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createDeployProductionCli,
   formatSuccessStatusDescriptionWithProbe,
@@ -283,6 +283,19 @@ function makeJsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'content-type': 'application/json' },
   });
+}
+
+async function runRollbackWithClock(
+  cli: ReturnType<typeof createDeployProductionCli>,
+) {
+  vi.useFakeTimers({ now: 0 });
+  try {
+    const result = cli.cmdRollback();
+    await vi.runAllTimersAsync();
+    await result;
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 describe('parseTargetDeploymentId', () => {
@@ -1155,6 +1168,8 @@ describe('cmdReconcile pagination, single-target override, and conflict protecti
 
 it('reports a sanitized hold API failure and denies automatic deployment', async () => {
   const errors: string[] = [];
+  const log = vi.fn();
+  const summary: string[] = [];
   const outputs: Record<string, string> = {};
   const writes: unknown[] = [];
   await createDeployProductionCli({
@@ -1172,10 +1187,15 @@ it('reports a sanitized hold API failure and denies automatic deployment', async
     git: () => SHA_NEW,
     writeOutputs: (out) => Object.assign(outputs, out),
     ghSend: (...args) => writes.push(args),
-    appendSummary: () => {},
+    log,
+    appendSummary: (lines) => summary.push(...lines),
     errorLog: (message) => errors.push(String(message)),
   }).cmdVerifyAndBuild();
   expect(outputs.should_deploy).toBe('false');
+  expect(log.mock.calls).toEqual([
+    ['[deploy] outcome=skipped reason=HOLD_ISSUE_UNAVAILABLE'],
+  ]);
+  expect(summary.join('\n')).toContain('HOLD_ISSUE_UNAVAILABLE');
   expect(writes).toEqual([]);
   expect(errors).toEqual(['保留管理 Issue #99 の取得失敗（HTTP 502）']);
 });
@@ -2032,105 +2052,182 @@ describe('cmdRollback pair verification, CF version check, and post-rollback liv
     expect(wranglerCalls).toEqual([]);
   });
 
-  it('emits live_sha mismatch warning when post-rollback /build-info.json differs from targetSha, and clean match when equal', async () => {
-    const runRollbackWithLiveSha = async (
-      publicSha: string | null,
-      siteUrl = 'https://example.test/',
-    ) => {
-      const outputs: Record<string, string> = {};
-      const summary: string[] = [];
-      const wranglerCalls: string[][] = [];
-      const sent: Array<{ method: string; path: string; payload: unknown }> =
-        [];
-      const eventOrder: string[] = [];
-      let cfCalls = 0;
+  async function runRollbackWithLiveSha(
+    publicShas: (string | null)[],
+    siteUrl = 'https://example.test/',
+  ) {
+    const outputs: Record<string, string> = {};
+    const summary: string[] = [];
+    const log = vi.fn();
+    const probeTimes: number[] = [];
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const wranglerCalls: string[][] = [];
+    const sent: Array<{ method: string; path: string; payload: unknown }> = [];
+    const eventOrder: string[] = [];
+    let cfCalls = 0;
 
-      const cli = createDeployProductionCli({
-        env: {
-          GH_REPO: REPO,
-          CLOUDFLARE_ACCOUNT_ID: 'acc-1',
-          CLOUDFLARE_API_TOKEN: 'tok-1',
-          RELEASE_HOLD_ISSUE_NUMBER: '99',
-          RELEASE_OWNERS: 'rymetry',
-          TARGET_SHA: SHA_PREV,
-          ROLLBACK_VERSION_ID: CF_VER_PREV,
-          DEPLOY_REASON: 'Rollback to known good version',
-          GITHUB_RUN_ID: '850',
-          GITHUB_RUN_ATTEMPT: '1',
-          SELF_JOB_NAME: 'rollback',
-          SITE_URL: siteUrl,
-        },
-        ghJson: makeRollbackBaseGhJson(),
-        ghSend: (method, path, payload) => {
-          sent.push({ method, path, payload });
-          if (
-            path === `repos/${REPO}/deployments/600/statuses` &&
-            (payload as { state?: string }).state === 'success'
-          ) {
-            eventOrder.push('post-success-status');
-          }
-          if (path === `repos/${REPO}/deployments`) {
-            return { id: 600, sha: SHA_PREV };
-          }
-          return {};
-        },
-        execWrangler: (args) => {
-          wranglerCalls.push(args);
-        },
-        fetchCloudflareState: async () => {
-          cfCalls += 1;
-          if (cfCalls === 1) {
-            return {
-              cfDeployments: [],
-              cfVersions: [
-                { id: CF_VER_PREV, tag: 'fwd-101' },
-                { id: CF_VER_LIVE, tag: 'fwd-102' },
-              ],
-            };
-          }
+    const cli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        CLOUDFLARE_ACCOUNT_ID: 'acc-1',
+        CLOUDFLARE_API_TOKEN: 'tok-1',
+        RELEASE_HOLD_ISSUE_NUMBER: '99',
+        RELEASE_OWNERS: 'rymetry',
+        TARGET_SHA: SHA_PREV,
+        ROLLBACK_VERSION_ID: CF_VER_PREV,
+        DEPLOY_REASON: 'Rollback to known good version',
+        GITHUB_RUN_ID: '850',
+        GITHUB_RUN_ATTEMPT: '1',
+        SELF_JOB_NAME: 'rollback',
+        SITE_URL: siteUrl,
+      },
+      ghJson: makeRollbackBaseGhJson(),
+      ghSend: (method, path, payload) => {
+        sent.push({ method, path, payload });
+        if (
+          path === `repos/${REPO}/deployments/600/statuses` &&
+          (payload as { state?: string }).state === 'success'
+        ) {
+          eventOrder.push('post-success-status');
+        }
+        if (path === `repos/${REPO}/deployments`) {
+          return { id: 600, sha: SHA_PREV };
+        }
+        return {};
+      },
+      execWrangler: (args) => {
+        wranglerCalls.push(args);
+      },
+      fetchCloudflareState: async () => {
+        cfCalls += 1;
+        if (cfCalls === 1) {
           return {
-            cfDeployments: [
-              {
-                id: 'cfdep-rb-600',
-                createdOn: '2026-12-19T03:05:00Z',
-                message: wranglerCalls[0].at(-1),
-                versions: [{ versionId: CF_VER_PREV, percentage: 100 }],
-              },
-            ],
+            cfDeployments: [],
             cfVersions: [
               { id: CF_VER_PREV, tag: 'fwd-101' },
               { id: CF_VER_LIVE, tag: 'fwd-102' },
             ],
           };
-        },
-        fetchImpl: async () => {
-          eventOrder.push('probe-public-build-info');
-          if (publicSha === null) {
-            throw new Error('network error');
-          }
-          return makeJsonResponse({ sha: publicSha });
-        },
-        writeOutputs: (out) => Object.assign(outputs, out),
-        appendSummary: (lines) => summary.push(...lines),
-        now: () => '2026-12-19T03:04:00Z',
-      });
+        }
+        return {
+          cfDeployments: [
+            {
+              id: 'cfdep-rb-600',
+              createdOn: '2026-12-19T03:05:00Z',
+              message: wranglerCalls[0].at(-1),
+              versions: [{ versionId: CF_VER_PREV, percentage: 100 }],
+            },
+          ],
+          cfVersions: [
+            { id: CF_VER_PREV, tag: 'fwd-101' },
+            { id: CF_VER_LIVE, tag: 'fwd-102' },
+          ],
+        };
+      },
+      log,
+      fetchImpl: async (_url, options) => {
+        eventOrder.push('probe-public-build-info');
+        signals.push(options?.signal);
+        const publicSha = publicShas[probeTimes.length];
+        probeTimes.push(Date.now());
+        if (publicSha === null) {
+          throw new Error('network error');
+        }
+        return makeJsonResponse({ sha: publicSha });
+      },
+      writeOutputs: (out) => Object.assign(outputs, out),
+      appendSummary: (lines) => summary.push(...lines),
+      now: () => '2026-12-19T03:04:00Z',
+    });
 
-      await cli.cmdRollback();
-      const successStatus = sent.find(
-        (s) =>
-          s.path === `repos/${REPO}/deployments/600/statuses` &&
-          (s.payload as { state?: string }).state === 'success',
-      )?.payload as { state: string; description: string } | undefined;
-      return {
-        outputs,
-        summary: summary.join('\n'),
-        wranglerCalls,
-        successStatus,
-        eventOrder,
-      };
+    await runRollbackWithClock(cli);
+    const successStatus = sent.find(
+      (s) =>
+        s.path === `repos/${REPO}/deployments/600/statuses` &&
+        (s.payload as { state?: string }).state === 'success',
+    )?.payload as { state: string; description: string } | undefined;
+    return {
+      outputs,
+      summary: summary.join('\n'),
+      wranglerCalls,
+      successStatus,
+      eventOrder,
+      probeTimes,
+      signals,
+      logs: log.mock.calls,
     };
+  }
 
-    const mismatch = await runRollbackWithLiveSha(SHA_LIVE);
+  it.each([
+    [SHA_OTHER, SHA_PREV],
+    [null, SHA_PREV],
+  ])(
+    'stops observing when the second public SHA matches after %s',
+    async (first, second) => {
+      const result = await runRollbackWithLiveSha([first, second]);
+      expect(result.probeTimes).toEqual([0, 3000]);
+      expect(result.wranglerCalls).toHaveLength(1);
+      expect(result.outputs).toMatchObject({
+        outcome: 'success',
+        live_sha: SHA_PREV,
+        live_sha_matches_target: 'true',
+      });
+      expect(result.successStatus?.description).toMatch(/ probe=match$/);
+      const initial = first ? 'mismatch' : 'unknown';
+      expect(result.summary).toContain(`${initial} → match`);
+      expect(result.logs).toEqual([
+        [`[rollback] attempt=1 probe=${initial}`],
+        ['[rollback] attempt=2 probe=match'],
+      ]);
+    },
+  );
+
+  it('keeps earlier mismatch evidence when the last rollback probe fails', async () => {
+    const result = await runRollbackWithLiveSha([SHA_OTHER, null, null]);
+    expect(result.probeTimes).toEqual([0, 3000, 6000]);
+    expect(result.wranglerCalls).toHaveLength(1);
+    expect(result.outputs).toMatchObject({
+      outcome: 'success_live_unverified',
+      live_sha: '',
+      live_sha_matches_target: 'unknown',
+    });
+    expect(result.successStatus?.description).toMatch(/ probe=unknown$/);
+    expect(result.summary).toContain('mismatch → unknown → unknown');
+    expect(result.summary).toContain(SHA_OTHER);
+    expect(result.logs).toEqual([
+      ['[rollback] attempt=1 probe=mismatch'],
+      ['[rollback] attempt=2 probe=unknown'],
+      ['[rollback] attempt=3 probe=unknown'],
+    ]);
+  });
+
+  it('accepts a match on the last rollback probe without dispatching again', async () => {
+    const result = await runRollbackWithLiveSha([null, SHA_LIVE, SHA_PREV]);
+    expect(result.probeTimes).toEqual([0, 3000, 6000]);
+    expect(result.wranglerCalls).toHaveLength(1);
+    expect(result.outputs.outcome).toBe('success');
+    expect(result.successStatus?.description).toMatch(/ probe=match$/);
+    expect(result.summary).toContain('unknown → mismatch → match');
+    expect(new Set(result.signals).size).toBe(3);
+    for (const signal of result.signals)
+      expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('does not copy invalid build metadata into rollback logs or outputs', async () => {
+    const invalid = 'private text\noutcome=success';
+    const result = await runRollbackWithLiveSha([invalid, invalid, invalid]);
+    expect(result.outputs.live_sha_matches_target).toBe('unknown');
+    expect(result.outputs.live_sha).toBe('');
+    expect(result.summary).not.toContain('private text');
+    expect(JSON.stringify(result.logs)).not.toContain('private text');
+  });
+
+  it('emits live_sha mismatch warning when post-rollback /build-info.json differs from targetSha, and clean match when equal', async () => {
+    const mismatch = await runRollbackWithLiveSha([
+      SHA_OTHER,
+      SHA_OTHER,
+      SHA_LIVE,
+    ]);
     expect(mismatch.wranglerCalls).toHaveLength(1);
     const rollbackArgs = mismatch.wranglerCalls[0];
     const message = rollbackArgs[rollbackArgs.indexOf('--message') + 1];
@@ -2139,6 +2236,8 @@ describe('cmdRollback pair verification, CF version check, and post-rollback liv
       `deployRequestId=rb-850-1-${SHA_PREV.slice(0, 12)} mode=rollback targetSha=${SHA_PREV}`,
     );
     expect(mismatch.eventOrder).toEqual([
+      'probe-public-build-info',
+      'probe-public-build-info',
       'probe-public-build-info',
       'post-success-status',
     ]);
@@ -2160,7 +2259,8 @@ describe('cmdRollback pair verification, CF version check, and post-rollback liv
     expect(mismatch.summary).toContain(SHA_LIVE);
     expect(mismatch.summary).not.toMatch(/\u2014|(?<=\s)\u2013(?=\s)/);
 
-    const matched = await runRollbackWithLiveSha(SHA_PREV);
+    const matched = await runRollbackWithLiveSha([SHA_PREV]);
+    expect(matched.probeTimes).toEqual([0]);
     expect(matched.eventOrder).toEqual([
       'probe-public-build-info',
       'post-success-status',
@@ -2177,8 +2277,10 @@ describe('cmdRollback pair verification, CF version check, and post-rollback liv
     );
     expect(matched.summary).not.toContain('警告');
 
-    const probeFailed = await runRollbackWithLiveSha(null);
+    const probeFailed = await runRollbackWithLiveSha([null, null, null]);
     expect(probeFailed.eventOrder).toEqual([
+      'probe-public-build-info',
+      'probe-public-build-info',
       'probe-public-build-info',
       'post-success-status',
     ]);
@@ -2197,7 +2299,8 @@ describe('cmdRollback pair verification, CF version check, and post-rollback liv
     expect(probeFailed.summary).not.toContain('SITE_URL が未設定');
 
     for (const emptySiteUrl of ['', '   ']) {
-      const noSiteUrl = await runRollbackWithLiveSha(SHA_LIVE, emptySiteUrl);
+      const noSiteUrl = await runRollbackWithLiveSha([], emptySiteUrl);
+      expect(noSiteUrl.logs).toEqual([]);
       expect(noSiteUrl.eventOrder, JSON.stringify(emptySiteUrl)).toEqual([
         'post-success-status',
       ]);
@@ -3849,6 +3952,8 @@ describe('strict artifact manifest, hold-status, and cmdDeploy fail-closed guard
   });
 
   it('cmdDeploy marks outcome superseded when checkIsAncestor returns true and allows clean gate diff when targetSha differs from gate HEAD', async () => {
+    const log = vi.fn();
+    const summary: string[] = [];
     const requestId = 'early-905-1-333333333333';
     const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
       bundleSubdir: 'deploy-bundle',
@@ -3902,11 +4007,16 @@ describe('strict artifact manifest, hold-status, and cmdDeploy fail-closed guard
         wranglerCalls.push(args);
       },
       writeOutputs: (out) => Object.assign(outputs, out),
-      appendSummary: () => {},
+      log,
+      appendSummary: (lines) => summary.push(...lines),
     });
 
     await cli.cmdDeploy();
     expect(outputs).toEqual({ outcome: 'superseded' });
+    expect(log.mock.calls).toEqual([
+      ['[deploy] outcome=superseded reason=ALREADY_SUPERSEDED'],
+    ]);
+    expect(summary.join('\n')).toContain('ALREADY_SUPERSEDED');
     expect(sent).toEqual([]);
     expect(wranglerCalls).toEqual([]);
   });
@@ -6117,7 +6227,7 @@ describe('Cloudflare pagination & completeness guarantee', () => {
       now: () => '2026-12-19T03:04:00Z',
     });
 
-    await cli.cmdRollback();
+    await runRollbackWithClock(cli);
     expect(wranglerExecuted).toBe(true);
     expect(queriedUrls.some((u) => u.includes(prunedAncientVerId))).toBe(false);
     const successStatus = sent.find(
@@ -6144,17 +6254,20 @@ describe('catch-up deployment after approval', () => {
     baseSha = SHA_PREV,
     expectedHold = 'CE_HOLD_10',
     mode = 'catch-up',
+    installedWrangler = false,
   } = {}) {
     const summary: string[] = [];
+    const log = vi.fn();
     const wrangler: string[][] = [];
     const cfReads: unknown[] = [];
     const requestId = 'catchup-1200-1-333333333333';
-    const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
-      bundleSubdir: 'deploy-bundle',
-      targetSha: SHA_NEW,
-      deployMode: mode,
-      deployRequestId: requestId,
-    });
+    const { root, bundleDir, gateDir, manifestSha256 } =
+      prepareBundleAndGateDirs({
+        bundleSubdir: 'deploy-bundle',
+        targetSha: SHA_NEW,
+        deployMode: mode,
+        deployRequestId: requestId,
+      });
     const sent: Array<{ method: string; path: string; payload: unknown }> = [];
     const outputs: Record<string, string> = {};
 
@@ -6224,7 +6337,9 @@ describe('catch-up deployment after approval', () => {
       git: () => SHA_NEW,
       checkIsAncestor: (a: string, b: string) =>
         a === SHA_LIVE && b === SHA_NEW ? includesLive : false,
-      execWrangler: (args) => wrangler.push(args),
+      execWrangler: installedWrangler
+        ? undefined
+        : (args) => wrangler.push(args),
       fetchCloudflareState: async (query) => {
         cfReads.push(query);
         return {
@@ -6240,13 +6355,66 @@ describe('catch-up deployment after approval', () => {
         };
       },
       writeOutputs: (out) => Object.assign(outputs, out),
+      log,
       appendSummary: (lines) => summary.push(...lines),
       now: () => '2026-12-19T03:00:00Z',
     });
 
-    await cli.cmdDeploy();
-    return { outputs, sent, wrangler, cfReads, summary: summary.join('\n') };
+    if (installedWrangler) {
+      const bin = join(gateDir, 'tools/wrangler/node_modules/.bin');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(
+        join(bin, 'wrangler'),
+        '#!/bin/sh\nprintf "%s\\n" "$@" >> invocation\n',
+        { mode: 0o755 },
+      );
+      const cwd = process.cwd();
+      try {
+        process.chdir(root);
+        vi.stubEnv('PATH', '');
+        await cli.cmdDeploy();
+      } finally {
+        vi.unstubAllEnvs();
+        process.chdir(cwd);
+      }
+      wrangler.push(
+        readFileSync(join(root, 'invocation'), 'utf8').trimEnd().split('\n'),
+      );
+    } else {
+      await cli.cmdDeploy();
+    }
+    return {
+      outputs,
+      sent,
+      wrangler,
+      cfReads,
+      summary: summary.join('\n'),
+      logs: log.mock.calls,
+      gateDir,
+      bundleDir,
+    };
   }
+
+  it('executes the Wrangler installed by the deployment workflow', async () => {
+    const { wrangler, gateDir, bundleDir, outputs, logs } = await deploy({
+      installedWrangler: true,
+    });
+    expect(wrangler).toEqual([
+      [
+        'deploy',
+        '--config',
+        join(gateDir, 'wrangler.jsonc'),
+        '--assets',
+        join(bundleDir, 'dist'),
+        '--tag',
+        'catchup-1200-1-333333333333',
+        '--message',
+        `deployRequestId=catchup-1200-1-333333333333 mode=catch-up targetSha=${SHA_NEW}`,
+      ],
+    ]);
+    expect(outputs.outcome).toBe('success');
+    expect(logs).toEqual([]);
+  });
 
   it('rejects rollback mode through the forward deployment command', async () => {
     await expect(
@@ -6264,6 +6432,9 @@ describe('catch-up deployment after approval', () => {
       const result = await deploy({ includesLive });
       expect(result.outputs).toEqual({ outcome: 'aborted' });
       expect(result.summary).toContain('MANUAL_TARGET_NOT_FORWARD');
+      expect(result.logs).toEqual([
+        ['[deploy] outcome=aborted reason=MANUAL_TARGET_NOT_FORWARD'],
+      ]);
       expect(result.sent).toEqual([]);
       expect(result.wrangler).toEqual([]);
       expect(result.cfReads).toEqual([]);
@@ -6369,6 +6540,9 @@ describe('catch-up deployment after approval', () => {
     'aborts before claiming a deployment on $reason',
     async (test) => {
       const result = await deploy({ before: test.state });
+      expect(result.logs).toEqual([
+        [`[deploy] outcome=aborted reason=${test.reason}`],
+      ]);
       expect(result.outputs).toEqual({ outcome: 'aborted' });
       expect(result.summary).toContain(test.reason);
       expect(result.sent).toEqual([]);
@@ -6381,6 +6555,9 @@ describe('catch-up deployment after approval', () => {
     'marks the queued claim as failed before dispatch on $reason',
     async ({ state, reason }) => {
       const result = await deploy({ after: state });
+      expect(result.logs).toEqual([
+        [`[deploy] outcome=aborted reason=${reason}`],
+      ]);
       expect(result.outputs).toEqual({ outcome: 'aborted' });
       expect(result.summary).toContain(reason);
       expect(result.sent).toEqual([
@@ -8461,6 +8638,7 @@ describe('Manual early deployment freshness', () => {
   ])(
     'aborts a candidate whose approved live deployment changed: %j',
     async ({ recordedBaseSha, recordedId, currentId, mode }) => {
+      const log = vi.fn();
       const requestId = 'early-801-1-333333333333';
       const { bundleDir, gateDir, manifestSha256 } = prepareBundleAndGateDirs({
         deployRequestId: requestId,
@@ -8517,10 +8695,14 @@ describe('Manual early deployment freshness', () => {
           cfVersions: [],
         }),
         writeOutputs: (out) => Object.assign(outputs, out),
+        log,
         appendSummary: (lines) => summary.push(...lines),
       });
       await cli.cmdDeploy();
       expect(outputs).toEqual({ outcome: 'aborted' });
+      expect(log.mock.calls).toEqual([
+        ['[deploy] outcome=aborted reason=STALE_MANUAL_DEPLOYMENT'],
+      ]);
       expect(summary.join('\n')).toContain('STALE_MANUAL_DEPLOYMENT');
       expect(sent).toEqual([]);
       expect(wranglerCalls).toEqual([]);
@@ -8793,6 +8975,7 @@ describe('Forward release', () => {
     'success',
     'dependabot-success',
     'dependabot-side-live',
+    'dependabot-before-hold-release',
     'dependabot-gap-on-recheck',
     'dependabot-ci-failed',
     'dependabot-pr-changed',
@@ -8888,6 +9071,7 @@ describe('Forward release', () => {
       deployRequestId: requestId,
     });
     const config = {
+      log: vi.fn(),
       errorLog: (error: unknown) => errors.push(error),
       fetchLiveDependabotPrContext: (_repo: string, number: number) => ({
         resolvedTagShas: {},
@@ -9042,7 +9226,10 @@ describe('Forward release', () => {
               merge_commit_sha: SHA_NEW,
               base: { ref: 'main', sha: SHA_LIVE },
               head: { sha: SHA_OTHER },
-              merged_at: '2026-12-19T02:20:00Z',
+              merged_at:
+                scenario === 'dependabot-before-hold-release'
+                  ? '2026-12-19T01:59:59Z'
+                  : '2026-12-19T02:20:00Z',
               user: dependency
                 ? { login: 'dependabot[bot]', type: 'Bot' }
                 : { login: 'rymetry', type: 'User' },
@@ -9192,6 +9379,17 @@ describe('Forward release', () => {
       ...config,
       env: { ...sharedEnv, DEPLOY_MODE: 'auto' },
     }).cmdVerifyAndBuild();
+    if (scenario === 'dependabot-before-hold-release') {
+      const reason = 'DEPENDABOT_MERGED_BEFORE_HOLD_RELEASE';
+      expect(outputs).toEqual({ should_deploy: 'false', skip_reason: reason });
+      expect(summary.join('\n')).toContain(reason);
+      expect(config.log.mock.calls).toEqual([
+        [`[deploy] outcome=skipped reason=${reason}`],
+      ]);
+      expect(wranglerCalls).toEqual([]);
+      expect(sent).toEqual([]);
+      return;
+    }
     if (scenario === 'dependabot-side-live') {
       expect(outputs).toEqual({
         should_deploy: 'false',
@@ -9200,6 +9398,10 @@ describe('Forward release', () => {
       expect(summary).toContain(
         '- `3333333` (dependabot-pr #42): `DEPENDABOT_RANGE_DISCONTINUITY`',
       );
+      expect(config.log.mock.calls).toEqual([
+        ['[deploy] outcome=skipped reason=NOT_A_RELEASABLE_PR_COMMIT'],
+        ['[deploy] candidate_reason=DEPENDABOT_RANGE_DISCONTINUITY'],
+      ]);
       expect(wranglerCalls).toEqual([]);
       expect(sent).toEqual([]);
       return;
@@ -9255,33 +9457,38 @@ describe('Forward release', () => {
       else {
         await deploy;
         expect(outputs.outcome).toBe('aborted');
-        expect(summary.join('\n')).toContain(
-          (
-            {
-              'ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
-              'dependabot-ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
-              'dependabot-pr-changed': 'DEPENDABOT_CANDIDATE_CHANGED',
-              'dependabot-advanced-ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
-              'dependabot-advanced-hold': 'HOLD_EVENT_ID_MISMATCH',
-              'dependabot-advanced-manual': 'DEPENDABOT_CANDIDATE_CHANGED',
-              'dependabot-advanced-rollback': 'DEPENDABOT_ROLLED_BACK_RANGE',
-              'dependabot-advanced-unknown-ancestry':
-                'DEPENDABOT_CANDIDATE_CHANGED',
-              'dependabot-advanced-outside': 'DEPENDABOT_RANGE_DISCONTINUITY',
-              'dependabot-gap-on-recheck': 'DEPENDABOT_RANGE_DISCONTINUITY',
-              'dependabot-rewound': 'DEPENDABOT_CANDIDATE_CHANGED',
-              'dependabot-rewound-unverified':
-                'UNVERIFIED_NON_DEPENDABOT_IN_RANGE',
-              'wrong-run': 'EVIDENCE_RUN_TARGET_MISMATCH',
-              'lookup-error': 'EVIDENCE_RUN_UNAVAILABLE',
-              'history-error': 'EVIDENCE_COMMENT_UNAVAILABLE',
-              'no-pr-history': 'UNPROVABLE_EDIT_HISTORY',
-              'no-comment-history': 'EVIDENCE_COMMENT_HISTORY_INCOMPLETE',
-              deleted: 'EVIDENCE_RUN_MISSING',
-              'held-comment': 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
-            } as Record<string, string>
-          )[scenario],
-        );
+        const reason = (
+          {
+            'ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
+            'dependabot-ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
+            'dependabot-pr-changed': 'DEPENDABOT_CANDIDATE_CHANGED',
+            'dependabot-advanced-ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
+            'dependabot-advanced-hold': 'HOLD_EVENT_ID_MISMATCH',
+            'dependabot-advanced-manual': 'DEPENDABOT_CANDIDATE_CHANGED',
+            'dependabot-advanced-rollback': 'DEPENDABOT_ROLLED_BACK_RANGE',
+            'dependabot-advanced-unknown-ancestry':
+              'DEPENDABOT_CANDIDATE_CHANGED',
+            'dependabot-advanced-outside': 'DEPENDABOT_RANGE_DISCONTINUITY',
+            'dependabot-gap-on-recheck': 'DEPENDABOT_RANGE_DISCONTINUITY',
+            'dependabot-rewound': 'DEPENDABOT_CANDIDATE_CHANGED',
+            'dependabot-rewound-unverified':
+              'UNVERIFIED_NON_DEPENDABOT_IN_RANGE',
+            'wrong-run': 'EVIDENCE_RUN_TARGET_MISMATCH',
+            'lookup-error': 'EVIDENCE_RUN_UNAVAILABLE',
+            'history-error': 'EVIDENCE_COMMENT_UNAVAILABLE',
+            'no-pr-history': 'UNPROVABLE_EDIT_HISTORY',
+            'no-comment-history': 'EVIDENCE_COMMENT_HISTORY_INCOMPLETE',
+            deleted: 'EVIDENCE_RUN_MISSING',
+            'held-comment': 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+          } as Record<string, string>
+        )[scenario];
+        expect(summary.join('\n')).toContain(reason);
+        const expectedLogs = [[`[deploy] outcome=aborted reason=${reason}`]];
+        if (scenario === 'dependabot-rewound-unverified')
+          expectedLogs.push([
+            '[deploy] candidate_reason=NOT_A_RELEASABLE_PR_COMMIT',
+          ]);
+        expect(config.log.mock.calls).toEqual(expectedLogs);
       }
       if (scenario === 'lookup-error')
         expect(errors).toEqual([
