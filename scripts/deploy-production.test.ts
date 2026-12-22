@@ -9913,6 +9913,37 @@ describe('approved single-record recovery', () => {
     expect(sent).toEqual([]);
   });
 
+  it.each([201, 202])(
+    'reports all blockers without alternating recovery targets for #%i',
+    async (id) => {
+      const { cli, env, sent, wrangler } = scenario('exclude-failed', [
+        legacy(),
+        { ...legacy(), databaseId: 202 },
+        { ...legacy(), databaseId: 203 },
+        live(),
+      ]);
+      env.TARGET_DEPLOYMENT_ID = String(id);
+      const blocked = id === 201 ? 202 : 201;
+      await expect(cli.cmdReconcile()).rejects.toThrow(
+        new RegExp(
+          `#${blocked}.*#203.*復旧対象 #${id}.*公開保留.*release-recovery.md`,
+        ),
+      );
+      expect(sent).toEqual([]);
+      expect(wrangler).toEqual([]);
+    },
+  );
+
+  it('names the deployment when its audit history cannot fit in one page', async () => {
+    const { cli, sent, history } = scenario('exclude-failed', [
+      legacy(),
+      live(),
+    ]);
+    history.get(201)?.push(...Array(98).fill({ state: 'failure' }));
+    await expect(cli.cmdReconcile()).rejects.toThrow(/RECOVERY_STATUS: .*#201/);
+    expect(sent).toEqual([]);
+  });
+
   it('identifies the recovery target and recorded success when the live SHA drifts', async () => {
     const { cli, options, sent } = scenario('exclude-failed', [
       legacy(),
@@ -9976,7 +10007,9 @@ describe('approved single-record recovery', () => {
         live(),
       ]);
       history.get(201)?.push({ state, description: 'unknown' });
-      await expect(cli.cmdReconcile()).rejects.toThrow('RECOVERY_STATUS');
+      await expect(cli.cmdReconcile()).rejects.toThrow(
+        /RECOVERY_STATUS: .*#201/,
+      );
       expect(sent).toEqual([]);
     },
   );
@@ -10031,6 +10064,9 @@ describe('approved single-record recovery', () => {
         Object.assign(statuses?.[0] ?? {}, { creator: { login: 'someone' } });
       if (problem === 'prior-success')
         statuses?.push({ state: 'success', description: 'unseen success' });
+      await expect(cli.cmdReconcile()).rejects.toThrow(
+        /RECOVERY_STATUS: .*#201/,
+      );
       options.running = false;
       cli.cmdHoldStatus();
       expect(comments[0]).toContain('STOP_INDETERMINATE');
