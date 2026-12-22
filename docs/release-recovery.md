@@ -8,6 +8,10 @@
 2. Cloudflare の本番 Worker で Deployments と Versions を確認します。要求 ID、配信割合、実配信時刻、Version ID、注釈を照合し、現在の Deployment ID と公開 `/build-info.json` の SHA を記録します。要求 ID の一致が 0 件でも、配信が開始されなかったとは判断できません。
 3. [通常の照合手順](release-gate-operations.md)を使える場合は `recovery_kind=standard` で照合します。中断した基準登録を同じ入力で補完できる場合は `seed-baseline` を再実行します。
 
+`RECOVERY_STATUS` には、監査記録やステータス履歴を確認できなかった GitHub Deployment ID が表示されます。該当 ID の最新状態と全履歴を照合します。履歴が欠けている間は復旧を進めません。
+
+復旧対象とは別の不正な ID が表示された場合は、表示された記録と復旧対象をまとめて調べます。複数の記録が不正な場合、対象 ID を入れ替えても一件ずつ除外できません。公開保留を維持して各記録の調査結果を保留管理 Issue に残し、管理者が個々の配信結果を確認できる復旧手順を PR で追加します。
+
 ## 一件だけ復旧する
 
 リポジトリの管理者が調査した根拠と対象を保留管理 Issue に記録します。配信担当者は `main` の [Deploy Production (Manual Operations)](../.github/workflows/deploy-production-manual.yml) を `mode=reconcile` で起動します。`production-manual` の承認者が根拠と入力を照合してから承認します。
