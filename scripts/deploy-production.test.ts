@@ -2468,6 +2468,54 @@ describe('fetchActiveDeployJobs pagination and fail-closed cmdHoldStatus', () =>
     },
   );
 
+  it.each([
+    [1, 'STOP_CONFIRMED'],
+    [2, 'STOP_CONFIRMED'],
+    [3, 'STOP_INDETERMINATE'],
+  ] as const)(
+    'confirms a hold only after a complete read following %i mismatches',
+    (failures, expected) => {
+      const comments: string[] = [];
+      const logs: string[] = [];
+      let reads = 0;
+      const cli = createDeployProductionCli({
+        env: {
+          GH_REPO: REPO,
+          RELEASE_HOLD_ISSUE_NUMBER: '99',
+          HOLD_STATUS_TRIGGER: 'workflow_dispatch',
+        },
+        ghJson: (args) => {
+          const query = args.join(' ');
+          if (query.includes('issue(number:'))
+            return makeHoldIssueResponse('OPEN');
+          if (query.includes('deployments('))
+            return makeDeploymentsGraphqlResponse([]);
+          if (query.includes('runs?status=in_progress')) {
+            reads++;
+            return {
+              total_count: reads <= failures ? 3 : 0,
+              workflow_runs: [],
+            };
+          }
+          throw new Error(query);
+        },
+        ghSend: (_method, _path, payload) =>
+          comments.push((payload as { body: string }).body),
+        errorLog: (line) => logs.push(String(line)),
+      });
+      cli.cmdHoldStatus();
+      expect(reads).toBe(Math.min(failures + 1, 3));
+      expect(logs).toEqual(
+        Array.from({ length: failures }, (_, index) =>
+          expect.stringMatching(
+            new RegExp(`page=1.*expected=3.*actual=0.*attempt=${index + 1}/3`),
+          ),
+        ),
+      );
+      expect(comments).toEqual([expect.stringContaining(expected)]);
+    },
+  );
+
   it('paginates both in_progress runs and jobs pages and throws on non-array responses', () => {
     const cli = createDeployProductionCli({
       ghJson: (args) => {
@@ -9470,6 +9518,7 @@ describe('approved single-record recovery', () => {
       sourceCode: kind === 'missing-run' ? 404 : 200,
       sourceStatus: 'completed',
       sourceVisible: false,
+      runHistory: null as ((url: string) => unknown) | null,
       listedRun: self,
       omitRunCount: false,
       missingPage: false,
@@ -9566,6 +9615,8 @@ describe('approved single-record recovery', () => {
             return { workflow_runs: runs };
           return { total_count: runs.length, workflow_runs: runs };
         }
+        if (options.runHistory && url.includes('/actions/runs?'))
+          return options.runHistory(url);
         if (url.includes('/actions/runs?per_page=')) {
           const all = options.sourceVisible
             ? [options.listedRun, { ...self, id: 500 }]
@@ -9869,6 +9920,117 @@ describe('approved single-record recovery', () => {
       options.listedRun = { ...options.listedRun, ...patch };
       await expect(cli.cmdReconcile()).rejects.toThrow('RECOVERY_SOURCE_RUN');
       expect(sent).toEqual([]);
+    },
+  );
+
+  it('retries a changed recovery list before writing a single receipt', async () => {
+    const { cli, options, sent, wrangler } = scenario();
+    let reads = 0;
+    options.runHistory = () => ({
+      total_count: ++reads === 1 ? 0 : 1,
+      workflow_runs: [options.listedRun],
+    });
+    await cli.cmdReconcile();
+    expect(reads).toBe(2);
+    expect(sent).toHaveLength(1);
+    expect(wrangler).toEqual([]);
+  });
+
+  it('refuses a saturated second even when no source is visible', async () => {
+    const { cli, options, sent, wrangler } = scenario();
+    const created_at = '2026-12-19T02:00:00Z';
+    const workflow_runs = Array.from({ length: 100 }, (_, i) => ({
+      id: i === 0 ? options.listedRun.id : 1000 + i,
+      created_at,
+    }));
+    options.runHistory = (url) => {
+      const created = new URL(url, 'https://api.github.com/').searchParams.get(
+        'created',
+      );
+      if (!created) return { total_count: 40_000, workflow_runs };
+      return created.endsWith(created_at)
+        ? { total_count: 1000, workflow_runs }
+        : { total_count: 0, workflow_runs: [] };
+    };
+    await expect(cli.cmdReconcile()).rejects.toThrow('1 秒間で検索上限');
+    expect(sent).toEqual([]);
+    expect(wrangler).toEqual([]);
+  });
+
+  it.each([
+    [39_999, 'absent'],
+    [40_000, 'absent'],
+    [40_001, 'absent'],
+    [40_001, 'old source'],
+    [40_001, 'duplicate'],
+    [40_001, 'missing self'],
+    [40_001, 'out of range'],
+    [100_000, 'budget'],
+  ] as const)(
+    'checks %i runs across complete recovery pages: %s',
+    async (size, condition) => {
+      const { cli, options, sent, wrangler } = scenario();
+      const latest = Date.parse('2026-12-19T02:00:00Z') / 1000;
+      const covered = new Set<number>();
+      let calls = 0;
+      let unfiltered = 0;
+      options.runHistory = (url) => {
+        calls++;
+        const params = new URL(url, 'https://api.github.com/').searchParams;
+        const page = Number(params.get('page'));
+        const created = params.get('created');
+        if (!created) unfiltered++;
+        const cap = created ? 1000 : 40_000;
+        if (page * 100 > cap) throw new Error('HTTP 422');
+        const [from, to] = created
+          ?.split('..')
+          .map((s) => Date.parse(s) / 1000) ?? [0, latest];
+        const first = Math.max(0, latest - to);
+        const end = Math.min(size, latest - from + 1);
+        const total_count = Math.min(cap, Math.max(0, end - first));
+        const workflow_runs = [];
+        for (
+          let i = first + (page - 1) * 100;
+          i < Math.min(end, first + page * 100);
+          i++
+        ) {
+          if (total_count < cap) covered.add(i);
+          const run =
+            i === 0 && condition !== 'missing self'
+              ? options.listedRun
+              : { id: 1000 + i };
+          if (i === size - 1 && condition === 'old source') run.id = 500;
+          if (i === size - 1 && condition === 'duplicate') run.id = 1001;
+          workflow_runs.push({
+            ...run,
+            created_at:
+              condition === 'out of range' && i === size - 1
+                ? '2001-01-01T00:00:00Z'
+                : new Date((latest - i) * 1000).toISOString(),
+          });
+        }
+        return { total_count, workflow_runs };
+      };
+      if (condition === 'absent') {
+        await cli.cmdReconcile();
+        expect(covered.size).toBe(size);
+        expect(sent).toHaveLength(1);
+      } else {
+        await expect(cli.cmdReconcile()).rejects.toThrow(
+          {
+            'old source': '実行元の削除を確認できません',
+            duplicate: '重複',
+            'missing self': '実行元の削除を確認できません',
+            'out of range': 'created_at',
+            budget: '800',
+          }[condition],
+        );
+        expect(sent).toEqual([]);
+      }
+      expect(unfiltered).toBe(size < 40_000 ? 400 : 1);
+      expect(calls).toBeLessThanOrEqual(800);
+      if (condition === 'budget') expect(calls).toBe(800);
+      expect(wrangler).toEqual([]);
     },
   );
 
