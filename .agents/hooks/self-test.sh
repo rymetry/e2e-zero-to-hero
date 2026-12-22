@@ -38,6 +38,15 @@ for config in .claude/settings.json .codex/hooks.json; do
     ' "$repository_root/$config" >/dev/null && echo yes || echo no
   )"
 
+  command="/usr/bin/env bash \"$root/.agents/hooks/pre-tool-use-pr-reminder.sh\""
+  expect "$config PreToolUse pre-tool-use-pr-reminder.sh" yes "$(
+    jq -se --arg command "$command" '
+      length == 1 and
+      ([.[0].hooks.PreToolUse[]? | select(.matcher == "^Bash$") | .hooks[]?
+        | select(.type == "command" and .command == $command)] | length == 1)
+    ' "$repository_root/$config" >/dev/null && echo yes || echo no
+  )"
+
   referenced_scripts="$(grep -o '\.[A-Za-z]*/hooks/[A-Za-z0-9_-]*\.sh' "$repository_root/$config" | sort -u)"
   expect "$config refers to a hook script" yes "$([ -n "$referenced_scripts" ] && echo yes || echo no)"
   for script in $referenced_scripts; do
