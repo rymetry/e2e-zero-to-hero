@@ -30,7 +30,9 @@
 | `duplicate`（未配信） | 同じ要求・実行元・ジョブ・要求時刻・対象版の未確定記録が 2 件。実行元が終了し、未配信を実環境でも確認 | `true` |
 | `duplicate`（配信済み） | 同じ要求の 2 件が同一の実行元、ジョブ、要求時刻、対象版を指し、Cloudflare 上に一致が 1 件。既存の成功があればその記録が稼働版と一致 | `false` |
 
-`missing-run` と、実行元 ID が残る古い失敗記録で実行元を取得できない場合は、実行元の HTTP 404 に加え、[絞り込みを使わない実行一覧](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository)の全件取得、復旧 run の存在、実行元の不在を確認します。ジョブ ID がある場合は[ジョブ](https://docs.github.com/en/rest/actions/workflow-jobs#get-a-job-for-a-workflow-run)の終了または消失も確認します。基準登録が未成立、または初回配信が中断して旧版の基準がまだ稼働中の場合は、公開 SHA が提供されていない理由と Workers Builds ID を確認し、`legacy_baseline_build_id` に指定します。登録済みの旧版は、記録したビルド ID・未提供の理由・配信 ID・版・時刻のすべてが現在と一致する場合に限ります。
+実行元を取得できない場合、`missing-run` と実行元 ID の残る古い失敗記録の除外には、実行元の HTTP 404、[実行一覧](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository)の全件照合、復旧 run の存在、実行元の不在がすべて必要です。ジョブ ID がある場合は[ジョブ](https://docs.github.com/en/rest/actions/workflow-jobs#get-a-job-for-a-workflow-run)の終了または消失も確認します。基準登録が未成立、または初回配信が中断して旧版の基準がまだ稼働中の場合は、公開 SHA が提供されていない理由と Workers Builds ID を確認し、`legacy_baseline_build_id` に指定します。登録済みの旧版は、記録したビルド ID・未提供の理由・配信 ID・版・時刻のすべてが現在と一致する場合に限ります。
+
+通常は絞り込みなしで全ページを読みます。総件数が 40,000 件以上の場合はページ送りの上限を避けるため、1970 年初めから照合開始時点までを UTC の秒単位で分割します。各区間が `created` 検索の上限 1,000 件を下回るまで分割し、ID の重複や欠落、区間外の日時、総件数との矛盾を検査します。件数不一致時は先頭から最大 2 回取り直します。1 秒間に 1,000 件以上ある場合や、再取得を含めて一覧の取得が 800 回を超える場合は、履歴の一部で削除を判断せず停止を維持します。
 
 ## 復旧結果と停止を確認する
 

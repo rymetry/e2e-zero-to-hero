@@ -14,7 +14,7 @@ import {
 import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { fetchCompleteActionsList } from './actions-list.mjs';
+import { fetchCompleteActionsList, findRecoveryRun } from './actions-list.mjs';
 import { fetchLiveDependabotPrContext as defaultFetchLiveDependabotPrContext } from './dependabot-fetch.mjs';
 import {
   deploymentNodes,
@@ -598,6 +598,7 @@ export function createDeployProductionCli(overrides = {}) {
         ]),
       'workflow_runs',
       'Actions 実行中ワークフロー一覧',
+      errorLog,
     );
     const jobs = [];
     for (const run of runs) {
@@ -2305,21 +2306,17 @@ export function createDeployProductionCli(overrides = {}) {
         );
     }
     if (!missing) return;
-    // 絞り込み付きの検索は結果に上限がある。全件の取得と、自分の実行が見えていることを別途確かめる。
-    const runs = fetchCompleteActionsList(
-      (page) =>
-        ghJson(['api', `repos/${repo}/actions/runs?per_page=100&page=${page}`]),
-      'workflow_runs',
-      'RECOVERY_SOURCE_RUN: 復旧時の実行一覧',
+    const recovery = findRecoveryRun(
+      (page, created) =>
+        ghJson([
+          'api',
+          `repos/${repo}/actions/runs?per_page=100&page=${page}${created ? `&created=${encodeURIComponent(created)}` : ''}`,
+        ]),
+      { sourceRunId: runId, self, now, warn: errorLog },
     );
     if (
-      runs.some((r) => r.id === runId) ||
-      !runs.some(
-        (r) =>
-          r.id === self &&
-          r.status === 'in_progress' &&
-          r.path === '.github/workflows/deploy-production-manual.yml',
-      )
+      recovery?.status !== 'in_progress' ||
+      recovery.path !== '.github/workflows/deploy-production-manual.yml'
     ) {
       throw new Error('RECOVERY_SOURCE_RUN: 実行元の削除を確認できません');
     }
