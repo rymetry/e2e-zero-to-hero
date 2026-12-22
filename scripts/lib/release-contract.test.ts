@@ -195,7 +195,8 @@ describe('release evidence contract', () => {
       [`${evidence()}\n公開前判定 | 公開保留 |`, 81, false],
       [`${evidence()}\n| <strong>公開前判定</strong> | 公開保留 |`, 81, false],
       [evidence('不合格'), 81, false],
-      [evidence('合格', 'b'.repeat(40)), 81, false],
+      [evidence('合格', 'b'.repeat(40)), 81, false, 3],
+      [`証跡\n\n${evidence('合格', 'b'.repeat(40))}`, 81, false, 5],
       ['Found 3 errors', 81, false],
       [`${evidence()}\n| 公開前必須結果 | 不合格 |`, 81, false],
     ] as const) {
