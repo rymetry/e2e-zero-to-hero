@@ -9,7 +9,7 @@ export class InvalidActionsListError extends Error {}
 
 class ActionsCountMismatch extends InvalidActionsListError {}
 
-// 実行中の run の追加・終了でページ間や同じ応答内でも件数がずれる。異なる取得結果は混ぜない。
+// 状態で絞り込んだ一覧は同じ応答内でも件数がずれることがある。異なる取得結果は混ぜない。
 function readRuns(read, warn) {
   const attempts = 3;
   for (let attempt = 1; ; attempt++) {
@@ -170,10 +170,7 @@ export function findRecoveryRun(fetchPage, { sourceRunId, self, now, warn }) {
           `${label}の区間分割で ID が欠落しています`,
         );
       const actual = ids.size - before;
-      if (
-        actual < count ||
-        (actual > count && count !== limit && count !== RUN_LIST_LIMIT)
-      )
+      if (actual < count || (actual > count && count !== limit))
         throw new ActionsCountMismatch(
           `${label}の区間合計が total_count と一致しません (page=1, expected=${count}, actual=${actual})`,
         );
