@@ -29,9 +29,9 @@ const INVISIBLE_ENTITY =
   /&(?:[a-z]*space|nbsp|ensp|emsp(?:13|14)?|thinsp|hairsp|numsp|puncsp|tab|newline|shy|zwn?j|lrm|rlm|nobreak|af|it|ic|applyfunction|invisibletimes|invisiblecomma);/gi;
 
 const COMMENT_VALUE_PATTERNS = new Map([
-  ['head SHA', /^[a-f0-9]{40}/i],
-  ['公開前必須結果', /^(?:不?合格|未検証)/],
-  ['公開前判定', /^公開(?:可能|保留)/],
+  ['head SHA', /[a-f0-9]{40}/i],
+  ['公開前必須結果', /不?合格|未検証/],
+  ['公開前判定', /公開(?:可能|保留)/],
 ]);
 const COMMENT_FIELDS = new Set(COMMENT_VALUE_PATTERNS.keys());
 const NOTE_FIELDS = new Set([
@@ -64,6 +64,9 @@ const TILDE_FENCE_CLOSE_PATTERN = /^ {0,3}(~{3,})[ \t]*$/;
 const ATX_HEADING_PATTERN = /^ {0,3}#{1,6}(?:\s|$)/;
 const HTML_COMMENT_LINE_START_PATTERN = /^ {0,3}<!--/;
 const TABLE_ROW_LINE_PATTERN = /^ {0,3}\|/;
+// 字下げコードと GFM のブロック要素。行頭のインライン要素は表を終わらせない。
+const TABLE_BLOCK_START =
+  /^(?: {4}| {0,3}\t| {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)| {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|$))/i;
 const BLOCKQUOTE_LINE_PATTERN = /^ {0,3}>/;
 const QUOTE_MARKER = /^ {0,3}>[ \t]?/;
 const LIST_ITEM_LINE_PATTERN = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/;
@@ -933,7 +936,7 @@ function memoProblem(index, message, reason = 'INVALID_MEMO_TABLE') {
   return /** @type {const} */ ({
     ok: false,
     reason,
-    diagnostic: `PR 本文 ${index + 1} 行目${message}`,
+    diagnostic: `${index + 1} 行目${message}`,
   });
 }
 
@@ -942,21 +945,42 @@ function memoProblem(index, message, reason = 'INVALID_MEMO_TABLE') {
  * @param {string} label
  * @param {Set<string>} fields
  * @param {string} [tableValue]
+ * @param {string} [headSha]
  */
-function competingLabel(label, fields, tableValue) {
+function competingLabel(label, fields, tableValue, headSha) {
   const plain = decodeNumericReferences(label)
     .replace(HTML_TAG, '')
     .replace(INVISIBLE_ENTITY, '')
     .replace(/[\s\p{Default_Ignorable_Code_Point}*_~`]/gu, '');
-  return [...fields].some((field) => {
+  return [...fields].find((field) => {
     const name = field.replaceAll(' ', '');
     if (plain === name || (plain.includes('[') && containsLabel(plain, field)))
       return true;
     if (tableValue === undefined || !plain.includes(name)) return false;
-    // 同じ表の注記付き項目や判定値の再掲は、「head SHA の一致」などの確認項目と区別する。
+    const parts = plain.split(/[\p{P}\p{S}]+/u);
+    const namesField = parts.some((part) => part.endsWith(name));
+    if (plain.endsWith('訂正') || (namesField && plain.includes('訂正')))
+      return true;
+    // 項目名に説明があり、正本と同じ完全な SHA を再掲した場合だけ重複と区別できる。
+    if (field === 'head SHA') {
+      if (
+        headSha &&
+        readToken(tableValue) === headSha &&
+        /\p{L}/u.test(plain.replace(name, ''))
+      )
+        return false;
+      if (namesField) return true;
+    }
+    if (parts.includes(name)) return true;
+    const value = visibleCellText(tableValue);
+    const match = COMMENT_VALUE_PATTERNS.get(field)?.exec(value);
+    // 判定値が説明の途中に出るだけなら、確認方法などの補足を訂正とみなさない。
+    if (!match) return false;
+    const punctuation = /^[\s\p{P}\p{S}]*$/u;
     return (
-      plain.split(/[\p{P}\p{S}]+/u).includes(name) ||
-      COMMENT_VALUE_PATTERNS.get(field)?.test(visibleCellText(tableValue))
+      namesField ||
+      punctuation.test(value.slice(0, match.index)) ||
+      punctuation.test(value.slice(match.index + match[0].length))
     );
   });
 }
@@ -967,13 +991,14 @@ function competingLabel(label, fields, tableValue) {
  * @param {number} [memoStart]
  */
 function readReleaseRows(lines, source, memoStart) {
-  /** @type {Map<string, string>} */
+  /** @type {Map<string, ReviewRow>} */
   const rows = new Map();
   /** @type {ReviewRow[]} */
   const notes = [];
   let hiddenReference = false;
   const isMemo = memoStart !== undefined;
   const fields = isMemo ? MEMO_FIELDS : COMMENT_FIELDS;
+  let headSha;
   // 証跡コメントでは head SHA がある表を起点にする。別表から結果を補わない。
   let start =
     memoStart ??
@@ -983,7 +1008,9 @@ function readReleaseRows(lines, source, memoStart) {
         splitMarkdownTableCells(line)[0] === 'head SHA',
     );
   if (!isMemo) {
-    if (start < 0) return memoProblem(0, 'に head SHA がありません');
+    if (start < 0)
+      return /** @type {const} */ ({ ok: false, reason: 'INVALID_MEMO_TABLE' });
+    headSha = readToken(splitMarkdownTableCells(lines[start])[1]);
     while (
       start > 0 &&
       TABLE_ROW_LINE_PATTERN.test(lines[start - 1]) &&
@@ -995,7 +1022,10 @@ function readReleaseRows(lines, source, memoStart) {
       !TABLE_DIVIDER.test(source[start - 1] ?? '') ||
       !(MEMO_HEADER.test(header) || EVIDENCE_HEADER.test(header))
     )
-      return memoProblem(start, 'の上に列見出しと区切り行が必要です');
+      return memoProblem(
+        start,
+        'の上に列見出し（項目・内容または記入内容）と区切り行が必要です',
+      );
   }
   let end = start;
   while (
@@ -1006,8 +1036,12 @@ function readReleaseRows(lines, source, memoStart) {
     end++;
 
   // GFM では行頭の縦棒を省いても表が続く。競合は表示範囲全体で調べ、判定値はひな形の行だけから取る。
+  let conflictEnd = end;
+  while (conflictEnd < lines.length && !startsNewBlock(source[conflictEnd]))
+    conflictEnd++;
+  // HTML や字下げ直後の補足は余分な行としないが、競合する訂正は引き続き調べる。
   let tableEnd = end;
-  while (tableEnd < lines.length && !startsNewBlock(source[tableEnd]))
+  while (tableEnd < conflictEnd && !TABLE_BLOCK_START.test(source[tableEnd]))
     tableEnd++;
 
   const text = lines.join('\n');
@@ -1051,14 +1085,23 @@ function readReleaseRows(lines, source, memoStart) {
           );
         }
       }
-      const candidate =
-        BLOCKQUOTE_LINE_PATTERN.test(raw) || LIST_ITEM_LINE_PATTERN.test(raw)
-          ? (cells[0] ?? '')
-          : label;
-      if (competingLabel(candidate, fields, inTable ? cells[0] : undefined))
+      const nearTable = start <= index && index < conflictEnd;
+      let conflict = competingLabel(
+        label,
+        fields,
+        nearTable ? (cells[0] ?? '') : undefined,
+        cells.length === 1 && source[index] === line ? headSha : undefined,
+      );
+      if (BLOCKQUOTE_LINE_PATTERN.test(raw) || LIST_ITEM_LINE_PATTERN.test(raw))
+        conflict ??= competingLabel(
+          cells[0] ?? '',
+          fields,
+          nearTable ? (cells[1] ?? '') : undefined,
+        );
+      if (conflict)
         return memoProblem(
           index,
-          'の項目名は装飾や空白を加えず、ひな形どおりに一度だけ記入してください',
+          `の項目名が「${conflict}」と競合しています。訂正するときは元の行を編集してください`,
           'DUPLICATE_MEMO_ROW',
         );
       if (isMemo && inTable)
@@ -1142,8 +1185,9 @@ function readReleaseRows(lines, source, memoStart) {
             cell.match(ANY_HTTP_URL_PATTERN) || cell.includes('#issuecomment-'),
         );
     }
-    rows.set(label, value);
-    if (NOTE_FIELDS.has(label)) notes.push({ label, value, line: index + 1 });
+    const row = { label, value, line: index + 1 };
+    rows.set(label, row);
+    if (NOTE_FIELDS.has(label)) notes.push(row);
   }
   return /** @type {const} */ ({ ok: true, rows, notes, hiddenReference });
 }
@@ -1268,22 +1312,25 @@ export function parseCanonicalPrMemo(body, repoFullName, prNumber) {
     return { ok: false, reason: 'EMPTY_PR_BODY' };
   }
   const { visible, diagnostic, source } = scanVisibleMarkdown(body);
-  if (diagnostic) return diagnostic;
   const lines = visible.split('\n');
   const original = source.split('\n');
-  const section = findMemoSection(lines, original);
-  if (!section.ok) return section;
-  const record = readReleaseRows(lines, original, section.start);
-  if (!record.ok) return record;
+  const section = diagnostic ?? findMemoSection(lines, original);
+  const record = section.ok
+    ? readReleaseRows(lines, original, section.start)
+    : section;
+  if (!record.ok)
+    return 'diagnostic' in record
+      ? { ...record, diagnostic: `PR 本文 ${record.diagnostic}` }
+      : record;
   const { rows, notes } = record;
-  const lastDeployedSha = readToken(rows.get('前回配信 SHA'));
-  const baseSha = readToken(rows.get('base SHA'));
-  const headSha = readToken(rows.get('head SHA'));
-  const holdEventId = readToken(rows.get('保留解除基準'));
-  const impactSummary = rows.get('影響範囲と選定理由') ?? '';
-  const evidenceCell = rows.get('確認結果・証跡リンク') ?? '';
-  const unverifiedCell = rows.get('未検証の必須項目と理由') ?? '';
-  const decision = readToken(rows.get('公開前判定'));
+  const lastDeployedSha = readToken(rows.get('前回配信 SHA')?.value);
+  const baseSha = readToken(rows.get('base SHA')?.value);
+  const headSha = readToken(rows.get('head SHA')?.value);
+  const holdEventId = readToken(rows.get('保留解除基準')?.value);
+  const impactSummary = rows.get('影響範囲と選定理由')?.value ?? '';
+  const evidenceCell = rows.get('確認結果・証跡リンク')?.value ?? '';
+  const unverifiedCell = rows.get('未検証の必須項目と理由')?.value ?? '';
+  const decision = readToken(rows.get('公開前判定')?.value);
 
   return {
     ok: true,
@@ -1294,7 +1341,7 @@ export function parseCanonicalPrMemo(body, repoFullName, prNumber) {
       headSha,
       holdEventId,
       impactSummary,
-      requiredResult: readToken(rows.get('公開前必須結果')),
+      requiredResult: readToken(rows.get('公開前必須結果')?.value),
       evidenceCell,
       unverifiedCell,
       decision,
@@ -1456,26 +1503,55 @@ export function validateCanonicalMemoContent({ memo }) {
  * @param {unknown} body
  * @param {string} [expectedHeadSha]
  */
-export function verifyEvidenceCommentBody(body, expectedHeadSha) {
+export function inspectEvidenceCommentBody(body, expectedHeadSha) {
   const { visible, diagnostic, source } = scanVisibleMarkdown(
     typeof body === 'string' ? body : '',
   );
   if (!visible.trim()) return { ok: false, reason: 'EVIDENCE_COMMENT_EMPTY' };
 
-  const record = readReleaseRows(visible.split('\n'), source.split('\n'));
-  const rows = record.ok ? record.rows : null;
-  const headSha = readToken(rows?.get('head SHA'));
+  const invalid = {
+    ok: false,
+    reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED',
+  };
+  const record =
+    diagnostic ?? readReleaseRows(visible.split('\n'), source.split('\n'));
+  if (!record.ok)
+    return 'diagnostic' in record
+      ? { ...invalid, diagnostic: record.diagnostic }
+      : invalid;
+  const head = record.rows.get('head SHA');
+  const result = record.rows.get('公開前必須結果');
+  const decision = record.rows.get('公開前判定');
+  if (!head || !result) return invalid;
+  const headSha = readToken(head.value);
   if (
-    diagnostic ||
-    !rows ||
     !isSha40(headSha) ||
-    (expectedHeadSha !== undefined && headSha !== expectedHeadSha) ||
-    readToken(rows.get('公開前必須結果')) !== '合格' ||
-    (rows.has('公開前判定') && readToken(rows.get('公開前判定')) !== '公開可能')
-  ) {
-    return { ok: false, reason: 'EVIDENCE_COMMENT_FAILED_OR_INVALIDATED' };
-  }
+    (expectedHeadSha !== undefined && headSha !== expectedHeadSha)
+  )
+    return {
+      ...invalid,
+      diagnostic: `${head.line} 行目に対象の head SHA を 40 桁で記入してください`,
+    };
+  if (readToken(result.value) !== '合格')
+    return {
+      ...invalid,
+      diagnostic: `${result.line} 行目の「公開前必須結果」が「合格」ではありません`,
+    };
+  if (decision && readToken(decision.value) !== '公開可能')
+    return {
+      ...invalid,
+      diagnostic: `${decision.line} 行目の「公開前判定」が「公開可能」ではありません`,
+    };
   return { ok: true, reason: 'OK' };
+}
+
+/**
+ * @param {unknown} body
+ * @param {string} [expectedHeadSha]
+ */
+export function verifyEvidenceCommentBody(body, expectedHeadSha) {
+  const { ok, reason } = inspectEvidenceCommentBody(body, expectedHeadSha);
+  return { ok, reason };
 }
 
 /**
@@ -1483,7 +1559,7 @@ export function verifyEvidenceCommentBody(body, expectedHeadSha) {
  * @param {{ headSha: string, prNumber: number }} target
  */
 export function verifyEvidenceComment(comment, target) {
-  const result = verifyEvidenceCommentBody(comment.body, target.headSha);
+  const result = inspectEvidenceCommentBody(comment.body, target.headSha);
   if (!result.ok) return result;
   if (
     !isSha40(target.headSha) ||

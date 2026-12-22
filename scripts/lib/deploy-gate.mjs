@@ -1034,11 +1034,14 @@ export function verifyReferencedEvidence(refs, ctx) {
       const check = verifyEvidenceComment(comment, ctx);
       if (!check.ok) {
         return {
-          ...check,
+          ok: false,
+          reason: check.reason,
           detail:
             check.reason === 'EVIDENCE_COMMENT_EMPTY'
               ? `参照証跡コメント #issuecomment-${ref.commentId} に可視本文がありません`
-              : `参照証跡コメント #issuecomment-${ref.commentId} の PR・head SHA・公開前必須結果・公開前判定を確認してください`,
+              : 'diagnostic' in check
+                ? `参照証跡コメント #issuecomment-${ref.commentId} の ${check.diagnostic}`
+                : `参照証跡コメント #issuecomment-${ref.commentId} の PR・head SHA・公開前必須結果・公開前判定を確認してください`,
         };
       }
       continue;
