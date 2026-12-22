@@ -10172,6 +10172,9 @@ describe('approved single-record recovery', () => {
     [40_001, 'duplicate'],
     [40_001, 'missing self'],
     [40_001, 'out of range'],
+    [40_001, 'after range'],
+    [40_001, 'lost ID'],
+    [40_001, 'filtered drift'],
     [100_000, 'budget'],
   ] as const)(
     'checks %i runs across complete recovery pages: %s',
@@ -10187,6 +10190,12 @@ describe('approved single-record recovery', () => {
         const page = Number(params.get('page'));
         const created = params.get('created');
         if (!created) unfiltered++;
+        if (condition === 'filtered drift' && unfiltered > 1) {
+          return {
+            total_count: 2,
+            workflow_runs: [options.listedRun, { id: 500 }],
+          };
+        }
         const cap = created ? 1000 : 40_000;
         if (page * 100 > cap) throw new Error('HTTP 422');
         const [from, to] = created
@@ -10194,7 +10203,12 @@ describe('approved single-record recovery', () => {
           .map((s) => Date.parse(s) / 1000) ?? [0, latest];
         const first = Math.max(0, latest - to);
         const end = Math.min(size, latest - from + 1);
-        const total_count = Math.min(cap, Math.max(0, end - first));
+        const total_count =
+          condition === 'filtered drift' && end - first === size
+            ? created
+              ? 40_000
+              : size
+            : Math.min(cap, Math.max(0, end - first));
         const workflow_runs = [];
         for (
           let i = first + (page - 1) * 100;
@@ -10208,12 +10222,15 @@ describe('approved single-record recovery', () => {
               : { id: 1000 + i };
           if (i === size - 1 && condition === 'old source') run.id = 500;
           if (i === size - 1 && condition === 'duplicate') run.id = 1001;
+          if (i === 1 && !created && condition === 'lost ID') run.id = 99_999;
           workflow_runs.push({
             ...run,
             created_at:
-              condition === 'out of range' && i === size - 1
-                ? '2001-01-01T00:00:00Z'
-                : new Date((latest - i) * 1000).toISOString(),
+              condition === 'after range' && i === 0
+                ? new Date((to + 1) * 1000).toISOString()
+                : condition === 'out of range' && i === size - 1
+                  ? '2001-01-01T00:00:00Z'
+                  : new Date((latest - i) * 1000).toISOString(),
           });
         }
         return { total_count, workflow_runs };
@@ -10229,12 +10246,17 @@ describe('approved single-record recovery', () => {
             duplicate: '重複',
             'missing self': '実行元の削除を確認できません',
             'out of range': 'created_at',
+            'after range': 'created_at',
+            'lost ID': 'ID が欠落',
+            'filtered drift': '実行元の削除を確認できません',
             budget: '800',
           }[condition],
         );
         expect(sent).toEqual([]);
       }
-      expect(unfiltered).toBe(size < 40_000 ? 400 : 1);
+      expect(unfiltered).toBe(
+        size < 40_000 ? 400 : condition === 'filtered drift' ? 2 : 1,
+      );
       expect(calls).toBeLessThanOrEqual(800);
       if (condition === 'budget') expect(calls).toBe(800);
       expect(wrangler).toEqual([]);

@@ -52,6 +52,13 @@ describe('fetchCompleteActionsList', () => {
     [{ workflow_runs: [] }, 'total_count'],
     [{ total_count: '1', workflow_runs: [] }, 'total_count'],
     [{ total_count: 1, workflow_runs: null }, '配列'],
+    [
+      {
+        total_count: 101,
+        workflow_runs: Array.from({ length: 101 }, (_, i) => ({ id: i + 1 })),
+      },
+      '上限',
+    ],
     [{ total_count: 0, workflow_runs: [{}] }, 'ID'],
     [{ total_count: 1, workflow_runs: [{ id: 1 }, { id: 1 }] }, 'ID'],
     [new Error('HTTP 403'), 'HTTP 403'],
