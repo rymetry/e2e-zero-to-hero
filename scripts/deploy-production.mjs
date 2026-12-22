@@ -1151,9 +1151,10 @@ export function createDeployProductionCli(overrides = {}) {
   /**
    * 公開サイトの /build-info.json から稼働 SHA を観測する（例外を投げない補助観測）。
    * @param {string} siteUrl
+   * @param {AbortSignal} [signal]
    * @returns {Promise<string | null>}
    */
-  async function probePublicBuildSha(siteUrl) {
+  async function probePublicBuildSha(siteUrl, signal) {
     const trimmed = siteUrl.trim();
     if (!trimmed) return null;
     try {
@@ -1161,6 +1162,7 @@ export function createDeployProductionCli(overrides = {}) {
         `${trimmed.replace(/\/$/, '')}/build-info.json`,
         {
           headers: { 'cache-control': 'no-cache' },
+          signal,
         },
       );
       if (!resp.ok) {
@@ -1301,7 +1303,7 @@ export function createDeployProductionCli(overrides = {}) {
               : liveState.unresolved.length > 0
                 ? 'UNRESOLVED_IN_FLIGHT_DEPLOYMENT'
                 : 'NO_UNDEPLOYED_COMMITS';
-        writeGithubOutputs({ should_deploy: 'false', skip_reason: reason });
+        recordNonDelivery('skipped', reason);
         appendSummary([
           `### Production Deploy: スキップ (\`${reason}\`)`,
           `- 公開状態: \`${holdState.kind}\` (${holdState.reason})`,
@@ -1322,10 +1324,7 @@ export function createDeployProductionCli(overrides = {}) {
       );
 
       if (!selection.eligible || !selection.targetSha) {
-        writeGithubOutputs({
-          should_deploy: 'false',
-          skip_reason: selection.reason,
-        });
+        recordNonDelivery('skipped', selection.reason, selection.evaluations);
         appendSummary([
           `### Production Deploy: 自動配信対象外 (\`${selection.reason}\`)`,
           `- 候補コミット件数: ${commitsNewestFirst.length}`,
@@ -1550,6 +1549,26 @@ export function createDeployProductionCli(overrides = {}) {
     return recovery;
   }
 
+  /**
+   * @param {'skipped' | 'superseded' | 'aborted'} outcome
+   * @param {string} reason
+   * @param {{ reason: string, eligible: boolean }[]} [evaluations]
+   */
+  function recordNonDelivery(outcome, reason, evaluations = []) {
+    writeGithubOutputs(
+      outcome === 'skipped'
+        ? { should_deploy: 'false', skip_reason: reason }
+        : { outcome },
+    );
+    log(`[deploy] outcome=${outcome} reason=${reason}`);
+    const reported = new Set([reason]);
+    for (const candidate of evaluations) {
+      if (candidate.eligible || reported.has(candidate.reason)) continue;
+      log(`[deploy] candidate_reason=${candidate.reason}`);
+      reported.add(candidate.reason);
+    }
+  }
+
   function completeDelivery(repo, depId, recovery, liveSha, liveStatus) {
     postStatus(
       repo,
@@ -1665,7 +1684,7 @@ export function createDeployProductionCli(overrides = {}) {
       );
     }
     if (isSuperseded === true) {
-      writeGithubOutputs({ outcome: 'superseded' });
+      recordNonDelivery('superseded', 'ALREADY_SUPERSEDED');
       appendSummary([
         `### Production Deploy: スキップ (\`ALREADY_SUPERSEDED\`)`,
         `- 対象 \`${targetSha}\` はすでに現行稼働版 \`${liveState.lastDeployed.sha}\` に含まれています。`,
@@ -1678,7 +1697,7 @@ export function createDeployProductionCli(overrides = {}) {
       (baseDeployedSha !== liveState.lastDeployed.sha ||
         baseDeploymentId !== String(liveState.lastDeployed.databaseId))
     ) {
-      writeGithubOutputs({ outcome: 'aborted' });
+      recordNonDelivery('aborted', 'STALE_MANUAL_DEPLOYMENT');
       appendSummary([
         '### Production Deploy: `STALE_MANUAL_DEPLOYMENT`',
         '- 選定時点から稼働版が変化したか、選定時の配信記録が不明です。新規 workflow_dispatch で再承認してください。',
@@ -1690,7 +1709,7 @@ export function createDeployProductionCli(overrides = {}) {
       (deployMode === 'early-deploy' || deployMode === 'catch-up') &&
       checkIsAncestor(liveState.lastDeployed.sha, targetSha, gateDir) !== true
     ) {
-      writeGithubOutputs({ outcome: 'aborted' });
+      recordNonDelivery('aborted', 'MANUAL_TARGET_NOT_FORWARD');
       appendSummary([
         '### Production Deploy: 現行稼働版を含むことを確認できないため開始前中止 (`MANUAL_TARGET_NOT_FORWARD`)',
       ]);
@@ -1704,7 +1723,7 @@ export function createDeployProductionCli(overrides = {}) {
       expectedHoldEventId,
     });
     if (!preHoldGate.ok) {
-      writeGithubOutputs({ outcome: 'aborted' });
+      recordNonDelivery('aborted', preHoldGate.reason);
       appendSummary([
         `### Production Deploy: 保留前提不成立のため開始前中止 (\`${preHoldGate.reason}\`)`,
         `- 公開状態: \`${preHoldState.kind}\` (${preHoldState.reason})`,
@@ -1739,7 +1758,7 @@ export function createDeployProductionCli(overrides = {}) {
         const reason = selection.eligible
           ? 'DEPENDABOT_CANDIDATE_CHANGED'
           : selection.reason;
-        writeGithubOutputs({ outcome: 'aborted' });
+        recordNonDelivery('aborted', reason, selection.evaluations);
         appendSummary([
           `### Production Deploy: 依存更新の直前再確認で不適格 (${reason})`,
         ]);
@@ -1773,7 +1792,7 @@ export function createDeployProductionCli(overrides = {}) {
         owners,
       });
       if (!recheck.ok) {
-        writeGithubOutputs({ outcome: 'aborted' });
+        recordNonDelivery('aborted', recheck.reason);
         appendSummary([
           `### Production Deploy: 配信直前再確認で不適格 (\`${recheck.reason}\`)`,
         ]);
@@ -1824,7 +1843,7 @@ export function createDeployProductionCli(overrides = {}) {
           ? 'ABORTED_BY_HOLD_STATE_CHANGE'
           : 'ABORTED_BY_CONCURRENT_HOLD',
       );
-      writeGithubOutputs({ outcome: 'aborted' });
+      recordNonDelivery('aborted', fenceGate.reason);
       appendSummary([
         `### Production Deploy: Dekker フェンスで中止 (Deployment #${depId})`,
         `- 公開状態: \`${fenceHold.kind}\` (${fenceGate.reason})`,
@@ -2014,13 +2033,24 @@ export function createDeployProductionCli(overrides = {}) {
         '--yes',
       ],
     );
-    const liveSha = siteUrl ? await probePublicBuildSha(siteUrl) : null;
-    const liveProbeStatus =
-      liveSha === null
-        ? 'unknown'
-        : liveSha === targetSha
-          ? 'match'
-          : 'mismatch';
+    // Cloudflare の反映後も公開 URL が旧版を返す間は、配信を繰り返さず公開 SHA だけを確かめる。
+    const probes = [];
+    for (let attempt = 1; siteUrl && attempt <= 3; attempt++) {
+      if (attempt > 1)
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      const observed = await probePublicBuildSha(
+        siteUrl,
+        AbortSignal.timeout(5000),
+      );
+      const sha = isSha40(observed) ? observed : null;
+      const status =
+        sha === null ? 'unknown' : sha === targetSha ? 'match' : 'mismatch';
+      probes.push({ sha, status });
+      log(`[rollback] attempt=${attempt} probe=${status}`);
+      if (status === 'match') break;
+    }
+    const liveSha = probes.at(-1)?.sha ?? null;
+    const liveProbeStatus = probes.at(-1)?.status ?? 'unknown';
     const isLiveUnverified = liveProbeStatus !== 'match';
     const liveShaMatchesTarget =
       liveSha === null ? 'unknown' : String(liveSha === targetSha);
@@ -2035,6 +2065,17 @@ export function createDeployProductionCli(overrides = {}) {
       `- 復帰先 Cloudflare Version ID: \`${rollbackVersionId}\``,
       `- 公開 URL \`/build-info.json\` SHA: \`${liveSha ?? '未取得'}\` (一致: \`${liveShaMatchesTarget}\`)`,
     ];
+    if (probes.length > 1) {
+      summaryLines.push(
+        `- 公開 SHA の観測順: ${probes.map((probe) => probe.status).join(' → ')}`,
+      );
+      for (const [index, probe] of probes.slice(0, -1).entries()) {
+        if (probe.status === 'mismatch')
+          summaryLines.push(
+            `- ${index + 1} 回目の不一致 SHA: \`${probe.sha}\``,
+          );
+      }
+    }
     if (liveSha !== null && liveSha !== targetSha) {
       summaryLines.push(
         `> 警告: 切り戻し後の公開 URL \`/build-info.json\` の SHA (\`${liveSha}\`) が targetSha (\`${targetSha}\`) と一致していません。観点 18 で公開サイトの実内容と稼働バージョンを直ちに確認してください。`,
