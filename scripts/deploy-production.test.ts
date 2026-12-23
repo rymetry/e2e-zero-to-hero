@@ -1200,7 +1200,7 @@ it('reports a sanitized hold API failure and denies automatic deployment', async
   expect(errors).toEqual(['保留管理 Issue #99 の取得失敗（HTTP 502）']);
 });
 
-describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () => {
+describe('manual deployment hold validation and BUNDLE_DIR', () => {
   it.each([
     ['early-deploy', false],
     ['early-deploy', null],
@@ -1252,53 +1252,74 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
   };
   const incomplete = { totalCount: 1, nodes: [] };
 
-  it('cmdVerifyAndBuild allows early-deploy only when Hold Issue is OPEN and rejects RELEASED, CLOSED_UNTRUSTED, and UNAVAILABLE', async () => {
-    const runManualVerify = async (
-      holdKind: 'OPEN' | 'RELEASED' | 'CLOSED_UNTRUSTED' | 'UNAVAILABLE',
-      history: unknown = initial,
-      requested?: string,
-    ) => {
-      const outputs: Record<string, string> = {};
-      const cli = createDeployProductionCli({
-        env: {
-          GH_REPO: REPO,
-          DEPLOY_MODE: 'early-deploy',
-          TARGET_SHA: SHA_NEW,
-          DEPLOY_REASON: 'Urgent doc fix during hold',
-          RELEASE_HOLD_ISSUE_NUMBER: '99',
-          RELEASE_OWNERS: 'rymetry',
-          GITHUB_RUN_ID: '800',
-          GITHUB_RUN_ATTEMPT: requested ? '2' : '1',
-        },
-        ghJson: (args) => {
-          const query = args.join(' ');
-          if (query.includes('/actions/runs/800'))
-            return { created_at: requested };
-          if (query.includes('issue(number:')) {
-            const response = makeHoldIssueResponse(holdKind);
-            if (holdKind === 'OPEN' && response.data.repository.issue)
-              Object.assign(response.data.repository.issue, {
-                timelineItems: history,
-              });
-            return response;
-          }
-          if (query.includes('deployments(')) {
-            return makeDeploymentsGraphqlResponse([
-              makeGraphqlDeploymentNode({ databaseId: 100, sha: SHA_LIVE }),
-            ]);
-          }
-          throw new Error(`Unexpected ghJson: ${query}`);
-        },
-        git: () => SHA_NEW,
-        checkIsAncestor: () => true,
-        writeOutputs: (out) => Object.assign(outputs, out),
-        appendSummary: () => {},
-      });
-      await cli.cmdVerifyAndBuild();
-      return outputs;
-    };
+  const runManualVerify = async (
+    mode: 'early-deploy' | 'catch-up',
+    holdKind: 'OPEN' | 'RELEASED' | 'CLOSED_UNTRUSTED' | 'UNAVAILABLE',
+    history: unknown = initial,
+    requested?: string,
+  ) => {
+    const outputs: Record<string, string> = {};
+    const cli = createDeployProductionCli({
+      env: {
+        GH_REPO: REPO,
+        DEPLOY_MODE: mode,
+        TARGET_SHA: SHA_NEW,
+        DEPLOY_REASON: 'Manual operation',
+        RELEASE_HOLD_ISSUE_NUMBER: '99',
+        RELEASE_OWNERS: 'rymetry',
+        GITHUB_RUN_ID: '800',
+        GITHUB_RUN_ATTEMPT: requested ? '2' : '1',
+      },
+      ghJson: (args) => {
+        const query = args.join(' ');
+        if (query.includes('/actions/runs/800'))
+          return { created_at: requested };
+        if (query.includes('issue(number:')) {
+          const response = makeHoldIssueResponse(holdKind);
+          if (holdKind === 'OPEN' && response.data.repository.issue)
+            Object.assign(response.data.repository.issue, {
+              timelineItems: history,
+            });
+          return response;
+        }
+        if (query.includes('deployments(')) {
+          return makeDeploymentsGraphqlResponse([
+            makeGraphqlDeploymentNode({ databaseId: 100, sha: SHA_LIVE }),
+          ]);
+        }
+        throw new Error(`Unexpected ghJson: ${query}`);
+      },
+      git: () => SHA_NEW,
+      checkIsAncestor: () => true,
+      writeOutputs: (out) => Object.assign(outputs, out),
+      appendSummary: () => {},
+    });
+    await cli.cmdVerifyAndBuild();
+    return outputs;
+  };
 
-    const okOut = await runManualVerify('OPEN');
+  it('selects catch-up only after a trusted release and records that event', async () => {
+    await expect(
+      runManualVerify('catch-up', 'RELEASED'),
+    ).resolves.toMatchObject({
+      should_deploy: 'true',
+      deploy_mode: 'catch-up',
+      hold_event_id: 'CE_HOLD_10',
+      pre_release_decision: '公開可能',
+    });
+    await expect(runManualVerify('catch-up', 'OPEN')).rejects.toThrow(
+      /HOLD_OPEN/,
+    );
+    await expect(
+      runManualVerify('catch-up', 'CLOSED_UNTRUSTED'),
+    ).rejects.toThrow(/HOLD_CLOSED_UNTRUSTED/);
+    await expect(runManualVerify('catch-up', 'UNAVAILABLE')).rejects.toThrow(
+      /HOLD_ISSUE_UNAVAILABLE/,
+    );
+  });
+
+  it('cmdVerifyAndBuild allows early-deploy only when Hold Issue is OPEN and rejects RELEASED, CLOSED_UNTRUSTED, and UNAVAILABLE', async () => {
+    const okOut = await runManualVerify('early-deploy', 'OPEN');
     expect(okOut.should_deploy).toBe('true');
     expect(okOut.deploy_mode).toBe('early-deploy');
     expect(okOut.base_deployment_id).toBe('100');
@@ -1306,10 +1327,10 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
     expect(okOut.pre_release_decision).toBe('公開保留');
 
     await expect(
-      runManualVerify('OPEN', reopened, '2026-12-19T02:00:01Z'),
+      runManualVerify('early-deploy', 'OPEN', reopened, '2026-12-19T02:00:01Z'),
     ).resolves.toMatchObject({ hold_event_id: 'open:99:after:CE_1' });
     await expect(
-      runManualVerify('OPEN', reopened, '2026-12-19T02:00:00Z'),
+      runManualVerify('early-deploy', 'OPEN', reopened, '2026-12-19T02:00:00Z'),
     ).rejects.toThrow(/HOLD_EVENT_ID_MISMATCH/);
     for (const history of [
       null,
@@ -1321,19 +1342,19 @@ describe('early-deploy hold validation at all 3 checkpoints and BUNDLE_DIR', () 
       { totalCount: 1, nodes: [{ id: 'CE_1' }] },
       { totalCount: 1, nodes: [{ ...reopened.nodes[0], id: '' }] },
     ]) {
-      await expect(runManualVerify('OPEN', history)).rejects.toThrow(
-        /HOLD_ISSUE_UNAVAILABLE/,
-      );
+      await expect(
+        runManualVerify('early-deploy', 'OPEN', history),
+      ).rejects.toThrow(/HOLD_ISSUE_UNAVAILABLE/);
     }
-    await expect(runManualVerify('RELEASED')).rejects.toThrow(
+    await expect(runManualVerify('early-deploy', 'RELEASED')).rejects.toThrow(
       /EARLY_DEPLOY_NOT_ON_HOLD/,
     );
-    await expect(runManualVerify('CLOSED_UNTRUSTED')).rejects.toThrow(
-      /HOLD_CLOSED_UNTRUSTED/,
-    );
-    await expect(runManualVerify('UNAVAILABLE')).rejects.toThrow(
-      /HOLD_ISSUE_UNAVAILABLE/,
-    );
+    await expect(
+      runManualVerify('early-deploy', 'CLOSED_UNTRUSTED'),
+    ).rejects.toThrow(/HOLD_CLOSED_UNTRUSTED/);
+    await expect(
+      runManualVerify('early-deploy', 'UNAVAILABLE'),
+    ).rejects.toThrow(/HOLD_ISSUE_UNAVAILABLE/);
   });
 
   it.each([
@@ -8979,6 +9000,8 @@ describe('Forward release', () => {
     'dependabot-gap-on-recheck',
     'dependabot-ci-failed',
     'dependabot-pr-changed',
+    'dependabot-stale-target',
+    'mismatched-candidate-kind',
     'dependabot-advanced',
     'dependabot-advanced-ci-failed',
     'dependabot-advanced-hold',
@@ -9005,6 +9028,8 @@ describe('Forward release', () => {
   ])('rechecks evidence before calling Cloudflare (%s)', async (scenario) => {
     let selected = false;
     const dependency = scenario.startsWith('dependabot-');
+    // 新しい候補の CI が失効し、再選定した旧 PR の番号だけが渡された場合も元の成果物は配信できない。
+    const staleTarget = scenario === 'dependabot-stale-target';
     const advanced = scenario.startsWith('dependabot-advanced');
     const rewound = scenario.startsWith('dependabot-rewound');
     const sideLive = '7'.repeat(40);
@@ -9014,7 +9039,7 @@ describe('Forward release', () => {
     const firstBase =
       scenario === 'dependabot-side-live'
         ? sideLive
-        : advanced || scenario === 'dependabot-gap-on-recheck'
+        : advanced || staleTarget || scenario === 'dependabot-gap-on-recheck'
           ? SHA_PREV
           : SHA_LIVE;
     const lock = (v: string) => ({
@@ -9170,7 +9195,7 @@ describe('Forward release', () => {
           );
         if (query.includes('deployments(')) {
           const sha =
-            !selected || scenario === 'dependabot-gap-on-recheck'
+            !selected || staleTarget || scenario === 'dependabot-gap-on-recheck'
               ? firstBase
               : rewound
                 ? SHA_PREV
@@ -9297,7 +9322,7 @@ describe('Forward release', () => {
                 head_sha: SHA_OTHER,
                 status: 'completed',
                 conclusion:
-                  selected && scenario.endsWith('ci-failed')
+                  selected && (staleTarget || scenario.endsWith('ci-failed'))
                     ? 'failure'
                     : 'success',
               },
@@ -9432,9 +9457,13 @@ describe('Forward release', () => {
         EXPECTED_PR_BODY_SHA256:
           scenario === 'no-hash' ? '' : outputs.pr_body_sha256,
         EXPECTED_COMMENTS_SHA256: outputs.comments_sha256,
-        PR_NUMBER: outputs.pr_number,
+        PR_NUMBER: staleTarget ? '41' : outputs.pr_number,
         CANDIDATE_KIND:
-          scenario === 'missing-kind' ? '' : outputs.candidate_kind,
+          scenario === 'missing-kind'
+            ? ''
+            : scenario === 'mismatched-candidate-kind'
+              ? 'dependabot-pr'
+              : outputs.candidate_kind,
         PRE_RELEASE_DECISION: outputs.pre_release_decision,
         EXPECTED_MANIFEST_SHA256: built.manifestSha256,
         BUNDLE_DIR: built.bundleDir,
@@ -9462,6 +9491,8 @@ describe('Forward release', () => {
             'ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
             'dependabot-ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
             'dependabot-pr-changed': 'DEPENDABOT_CANDIDATE_CHANGED',
+            'dependabot-stale-target': 'DEPENDABOT_CANDIDATE_CHANGED',
+            'mismatched-candidate-kind': 'DEPENDABOT_CANDIDATE_CHANGED',
             'dependabot-advanced-ci-failed': 'REQUIRED_CI_CHECK_NOT_PASSED',
             'dependabot-advanced-hold': 'HOLD_EVENT_ID_MISMATCH',
             'dependabot-advanced-manual': 'DEPENDABOT_CANDIDATE_CHANGED',
@@ -9484,6 +9515,10 @@ describe('Forward release', () => {
         )[scenario];
         expect(summary.join('\n')).toContain(reason);
         const expectedLogs = [[`[deploy] outcome=aborted reason=${reason}`]];
+        if (staleTarget)
+          expectedLogs.push([
+            '[deploy] candidate_reason=REQUIRED_CI_CHECK_NOT_PASSED',
+          ]);
         if (scenario === 'dependabot-rewound-unverified')
           expectedLogs.push([
             '[deploy] candidate_reason=NOT_A_RELEASABLE_PR_COMMIT',
