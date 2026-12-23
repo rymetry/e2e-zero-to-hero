@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env bash \"$(git rev-parse --show-toplevel)/.agents/hooks/stop-verify.sh\"",
+            "command": "/usr/bin/env bash -c 'root=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY git rev-parse --show-toplevel && echo x); exec bash \"${root%?x}/.agents/hooks/stop-verify.sh\"'",
             "timeout": 120
           }
         ]
