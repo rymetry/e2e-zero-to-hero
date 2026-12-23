@@ -10,7 +10,7 @@
 |---|---|---|
 | Check（型・Astro・解答例・Biome） | `pnpm check`（`astro check && tsc -p tsconfig.solutions.json && biome check .`） | ファイルを変更したとき（CI でも PR ごとに実行） |
 | Test（Vitest 5） | `pnpm test`（`vitest run`） | 同上 |
-| Build | `pnpm build`（`astro build && pagefind --site dist && node scripts/check-dist-links.mjs`） | 同上 |
+| Build | `pnpm build`（`astro build && pagefind --site dist && node scripts/write-build-info.mjs && node scripts/check-dist-links.mjs`） | 同上 |
 | Mutation | `pnpm mutate`（`mutator --since origin/main`） | `src/lib/`・`scripts/lib/` を変更したとき |
 | サイト操作 | `verify-e2e-zero-to-hero` スキル | `src/pages/`・`src/components/`・`src/layouts/`・`src/styles/` を変更したとき、またはそれらの画面に波及する変更をしたとき |
 | Release diff（上流 `e2e-inc/e2e` 差分確認） | `pnpm release:diff`（ロック更新は `pnpm release:diff -- --update <tag>`） | 上流のリリースに追従するとき、`tracking/`・`package.json` を変更したとき |
@@ -22,7 +22,7 @@
 |---|---|
 | Dev | `pnpm dev`（`astro dev`） |
 | Preview（Workers ローカル） | `pnpm preview`（`wrangler dev`） |
-| Deploy（手動） | `pnpm cf:deploy`（`wrangler deploy`） |
+| Deploy（本番） | GitHub Actions の `deploy-production.yml`（通常配信）または `deploy-production-manual.yml`（承認付き例外操作）。`pnpm cf:deploy` やローカルの `wrangler deploy` を本番 Worker に対して直接実行しない。 |
 
 ## ルール
 
@@ -102,7 +102,7 @@
 ### このサイト固有のルール
 
 - 構成の正本は [docs/architecture/overview.md](docs/architecture/overview.md)。最初の土台を作る前、新しい種類の I/O(DB・外部 API・LLM など)を足す前、構造を変える前に読む。overview.md の層と入口に反しないと実装できないときは、勝手に変えずに相談する。
-- 公開前・カリキュラムの大幅改定時・日常 PR の差分検証は、[docs/release-checklist.md](docs/release-checklist.md) を正本として確認し、記録様式は [docs/curriculum-verification-matrix.md](docs/curriculum-verification-matrix.md) を使う。
+- 公開前・カリキュラムの大幅改定時・日常 PR の差分検証は、[docs/release-checklist.md](docs/release-checklist.md) を正本として確認し、記録様式は [docs/curriculum-verification-matrix.md](docs/curriculum-verification-matrix.md)、公開制御・本番配信・配信後リマインド・ブランチ保護の運用と復旧手順は [docs/release-gate-operations.md](docs/release-gate-operations.md) を使う。
 - PR 作成前（`gh pr create` を含む）、レビュー、追加コミット、マージ前判定、配信後確認の各段階では、[`pr-verification` スキル](.agents/skills/pr-verification/SKILL.md) に従って影響範囲を確認し、差分検証記録を更新する。
 - `verify-e2e-zero-to-hero` スキルはローカルビルド限定の検証であり、公開環境の確認である [docs/release-checklist.md](docs/release-checklist.md) 第 12 節・観点 18 とは別に扱う。スキルの手順が古くなっていたら、あわせて直す。
 - サイトの変更でアクセシビリティを損なわない。

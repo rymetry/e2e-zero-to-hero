@@ -1,92 +1,65 @@
 name: Dependabot Auto-Merge
 
-on: pull_request
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '実行モード（evaluate: 単一 PR 評価、emergency-stop: 全 open Dependabot PR の自動マージ予約を一括解除）'
+        type: choice
+        required: false
+        default: evaluate
+        options:
+          - evaluate
+          - emergency-stop
+      pr_number:
+        description: '評価対象の Dependabot PR 番号（mode=evaluate 時は必須）'
+        required: false
+        type: string
+        default: ''
 
-permissions:
-  contents: write
-  pull-requests: write
+concurrency:
+  group: ${{ inputs.mode == 'emergency-stop' && 'dependabot-auto-merge-emergency-stop' || format('dependabot-auto-merge-pr-{0}', github.event.pull_request.number || inputs.pr_number) }}
+  cancel-in-progress: false
+
+permissions: {}
 
 jobs:
   auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.user.login == 'dependabot[bot]' &&
+       github.event.pull_request.user.type == 'Bot' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+      checks: read
+      actions: read
     steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # このジョブは書き込み権限を持つため、判定には PR 側ではなくベースブランチのスクリプトを使う。
-      - name: Checkout base scripts
+      - name: Checkout trusted default branch scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.repository.default_branch }}
           path: .base
           sparse-checkout: scripts
           persist-credentials: false
 
-      # 教材が追従する e2e と @e2e-dev/* の更新は、教材との差分を人が確認してからマージする。
-      - name: Detect release-tracked dependencies
-        id: release-tracked
-        run: node .base/scripts/dependabot-release-tracked.mjs
-        env:
-          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
-
-      # スキルを同梱するパッケージの更新では、.agents/skills/ の写しを PR ブランチ上で直す。
-      - name: Checkout PR branch
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.head_ref }}
-          # トークンは push する手順にだけ渡す。
-          persist-credentials: false
-
-      - name: Set up pnpm
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       - name: Set up Node.js
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          package-manager-cache: false
 
-      - name: Sync bundled skills
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        run: |
-          # このジョブは書き込み権限を持つため、更新直後のパッケージのスクリプトは実行しない。
-          pnpm install --frozen-lockfile --ignore-scripts
-          bash .github/scripts/sync-skills.sh
-
-      - name: Commit synced skills
-        if: contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator')
-        run: |
-          git add .agents/skills .claude/skills
-          if ! git diff --cached --quiet; then
-            # [dependabot skip] を付けると、Dependabot はこのコミットがあってもリベースを続けられる。
-            git -c user.name='github-actions[bot]' \
-              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -m 'chore: スキルの写しを更新 [dependabot skip]'
-            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${HEAD_REF}"
-          fi
+      - name: Evaluate Dependabot auto-merge eligibility or execute emergency stop
         env:
-          HEAD_REF: ${{ github.head_ref }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # スキル(エージェントへの指示)を変える更新は、写しの差分を人が確認してからマージする。
-      - name: Approve PR
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major' && !contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator') && steps.release-tracked.outputs.release-tracked != 'true'
-        run: gh pr review "$PR_URL" --approve
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Enable auto-merge
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major' && !contains(steps.metadata.outputs.dependency-names, '@mizchi/mutator') && steps.release-tracked.outputs.release-tracked != 'true'
-        run: gh pr merge "$PR_URL" --auto --squash
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          DEPENDABOT_MODE: ${{ inputs.mode || 'evaluate' }}
+          DEPENDABOT_AUTO_MERGE_PAUSED: ${{ vars.DEPENDABOT_AUTO_MERGE_PAUSED }}
+        run: node .base/scripts/dependabot-auto-merge.mjs

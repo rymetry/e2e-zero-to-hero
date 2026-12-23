@@ -11,7 +11,7 @@
 - **Framework**: Astro（SSG）+ `@astrojs/mdx` + `astro-expressive-code` + `@astrojs/sitemap`
 - **Styling**: Tailwind CSS v4（`@tailwindcss/vite`）
 - **Search**: Pagefind（静的日本語全文検索）
-- **Hosting**: Cloudflare Workers Static Assets（Cloudflare Workers Builds）
+- **Hosting**: Cloudflare Workers Static Assets（GitHub Actions `deploy-production.yml` による明示配信）
 - **Quality**: TypeScript (`strict`、解答例は `tsconfig.solutions.json`), Biome, `astro check`, Vitest 5, `@mizchi/mutator`
 
 ## 開発コマンド
@@ -137,7 +137,7 @@ husky や lefthook のような hook の管理ツールを足す場合は、下�
 
 ### 緊急対応
 
-緊急対応時は、管理者が GitHub 側のブランチ保護の例外を利用できます。管理者が手元で push するときもこの hook は動くため、緊急対応に限り `--no-verify` を付けてください。
+移行手順 5 の適用後は、管理者にも `main` のブランチ保護が適用されます。障害対応で一時的に保護設定を変更する場合は、[ブランチ保護の緊急復旧手順](docs/release-gate-operations.md#7-ブランチ保護の緊急復旧手順)に従い、設定の退避、理由の記録、復元と読み戻しを行います。
 
 ## ディレクトリ構成
 
@@ -158,17 +158,15 @@ public/                   # _headers / _redirects / favicon.svg / ogp.png 等の
 docs/                     # アーキテクチャ正本（overview.md）・公開前チェックリスト（release-checklist.md）・検証マトリクス（curriculum-verification-matrix.md）・設計プラン
 ```
 
-## デプロイ（Cloudflare Workers Builds）
+## デプロイ（Cloudflare Workers Static Assets）
 
-- **Build command**: `pnpm build`
-- **Deploy command（本番 `main`）**: `pnpm exec wrangler deploy`
-- **Build variable**: `SITE_URL`（本番 URL を指定。未設定時は `https://e2e-zero-to-hero.rymetry.workers.dev`）
-- **API トークン**: この Worker 専用のビルドトークンを使い、他のプロジェクトと共有しません。
-- **プレビューブランチのビルド**: 無効
+マージ可否と本番配信可否を分離するため、本番配信は GitHub Actions の自動配信ワークフロー（`.github/workflows/deploy-production.yml`）と承認付き例外操作ワークフロー（`.github/workflows/deploy-production-manual.yml`）から 3 ジョブ権限分離で実行します（移行前に Cloudflare Workers Builds の旧 `main` 自動配信を停止する必要があります。切り替え手順と復旧手順は [docs/release-gate-operations.md](./docs/release-gate-operations.md) を参照してください）。
 
-プレビューのビルドは、依存のインストールスクリプトとビルドを、デプロイ用の API トークンがある Cloudflare 側の環境で実行します。`dependabot/*` ブランチだけを除外する設定は、2026-11-30 時点の Workers Builds の画面に見当たらなかったため、無効にしています（testing-sandbox と同じ判断）。
-
-再び有効にする場合は、「プレビューのベース」で「プレビューブランチのビルド」をオンにし、ビルドコマンドに `pnpm build`、プレビューコマンドに `pnpm exec wrangler preview` を設定します。その前に、`dependabot/*` を除外できるかを確認してください。有効にしたプレビュー環境は、`WORKERS_CI` / `WORKERS_CI_BRANCH` および `public/_headers` の 3 層で `noindex` 保護されます。
+- **Build command**: `pnpm build`（`dist/build-info.json` へ対象 SHA を出力し、`scripts/check-dist-links.mjs` で全リンクを検査）
+- **Deploy command**: ワークフロー内で隔離した `tools/wrangler/` の `wrangler deploy` を実行します（既知バージョンへの切り戻しは `rollback` モード）。ローカルからの `pnpm cf:deploy` や直接の `wrangler deploy` は本番配信記録を経由しないため実行しません。
+- **必須変数**: `SITE_URL`（本番 URL を明示設定。`WORKERS_CI` は未設定に保つ）、`RELEASE_HOLD_ISSUE_NUMBER`（公開保留管理 Issue の 10 進整数番号）。`RELEASE_OWNERS` は任意で許可オーナーの GitHub ログイン名をカンマ区切りで指定します。未設定時はリポジトリの所有者です。
+- **API トークン**: この Worker（`e2e-zero-to-hero`）1 件の Editor 権限に絞った `CLOUDFLARE_API_TOKEN` を `production`（通常自動配信・`main` 限定・承認者なし）および `production-manual`（例外操作・`main` 限定・Required Reviewer あり）の Environment Secret へ隔離します。同じ Environment に対象アカウントの `CLOUDFLARE_ACCOUNT_ID` を登録し、どちらもビルドジョブには渡しません。
+- **プレビューブランチのビルド**: 無効（Workers Builds のプレビュー機能を使う場合は、`dependabot/*` を除外できることを確認したうえで、`WORKERS_CI` / `WORKERS_CI_BRANCH` と `public/_headers` の 3 層 `noindex` 保護を維持します）
 
 ## リリース追従
 
