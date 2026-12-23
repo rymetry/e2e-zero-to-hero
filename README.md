@@ -59,20 +59,64 @@ bash .github/scripts/install-pre-push.sh --check
 
 `pre-push: 有効` と表示されれば、Git が参照する場所に正本と同じ内容の実行可能なファイルがあります。`--check` は確認だけを行います。未導入や競合の場合は理由を表示し、終了コード 1 を返します。
 
+確認の対象は、スクリプトを置いたリポジトリだけです。`有効` の表示に、そのパスも出ます。`GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR` が残るシェルでは、Git が別のリポジトリの hook を使うことがあります。`unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR` を実行してから、`git rev-parse --git-path hooks/pre-push` で参照先を確認してください。
+
 正本は [`.agents/hooks/pre-push`](.agents/hooks/pre-push) です。Git の hooks ディレクトリにコピーするので、正本がない古いブランチや、同じディレクトリを共有する別の worktree でも動きます。ブランチや worktree ごとに `core.hooksPath` を変えている場合は、それぞれの環境で `git rev-parse --git-path hooks` の出力を確認してください。
 
 再実行しても、同じコピーがあれば何も変更しません。正本を更新したときはコピーとの差分を確認し、以前のコピーを退避してから再実行してください。
 
-`pre-push` に `jq` は不要です。ただし、Claude Code と Codex が終了時に行うコンフリクトマーカーの検査は `jq` を使います。`jq` がないと、マーカーが残っていても終了を止めず、警告だけを表示します。
+`pre-push` に `jq` は不要です。ただし、Claude Code と Codex が終了時に行うコンフリクトマーカーの検査は `jq` を使います。`jq` がないと、セッションの作業フォルダーではなく hook の起動場所を検査し、マーカーの有無にかかわらず、終了を止めずに警告だけを表示します。
+
+Codex の hook は、設定が変わると、`/hooks` で[承認し直すまで動きません](https://developers.openai.com/codex/hooks#review-and-trust-hooks)。
+
+### 改行が CRLF のまま残ったとき
+
+`core.autocrlf=true` で作った以前の clone を更新しても、内容が変わらないスクリプトは CRLF のまま残り、実行できません。新しく clone してください。コミットしていない変更や push していないブランチを移し終えるまで、元の clone は残してください。
+
+1. 元の clone に独自の `pre-push` やローカルの `core.hooksPath` がないか確認します。どちらも自動では引き継がれません。
+2. 必要な設定を移し、新しい clone にある LF の正本を導入します。独自の処理があれば、[既存の hook と競合したとき](#既存の-hook-と競合したとき) の手順で正本と統合します。
+3. テスト用のリモートで `main` への更新が拒否されることを確認します。独自の拒否条件があれば、該当する push も別に試してください。
 
 ### 既存の hook と競合したとき
 
 既存の `pre-push` や `core.hooksPath` は上書きしません。自動で連結すると、先に動く hook が標準入力を読み切り、後続の hook が更新先を確認できないためです。
 
 1. `git config --show-origin --get core.hooksPath` で設定元を確認します。未設定なら `git rev-parse --git-path hooks/pre-push` で配置先を確認します。
-2. 独自の hooks ディレクトリに `pre-push` がなければ、適用範囲を確認して正本を `pre-push` としてコピーし、実行権限を付けます。複数のリポジトリで共有する場所には、このリポジトリだけの判定を直接置かないでください。
-3. 既存の hook があれば退避し、両方の処理に同じ引数と標準入力の全行を渡すように統合します。どちらかが失敗したら push を止めてください。
-4. 独自の設定や手動で統合した hook は、`--check` では未導入と表示されます。テスト用のリモートで既存の処理が動き、`main` への更新が拒否されることを確認してください。
+2. 配置先をこのリポジトリだけが使い、`pre-push` もなければ、正本を `pre-push` としてコピーし、実行権限を付けます。
+3. 既存の `pre-push` がある場合や、配置先を複数のリポジトリで共有する場合は、次の「統合の例」のように、両方の処理に同じ引数と標準入力の全行を渡します。グローバルやシステムの設定で指定した場所は、ほかのリポジトリも使います。正本を直接置くと、それらの push にも制限が及びます。
+4. 独自の設定や手動で統合した hook は、`--check` では未導入と表示されます。テスト用のリモートで、既存の処理が動き、対象のリポジトリで `main` への更新が拒否されることを確認してください。共有する場所なら、ほかのリポジトリの push が変わらないことも確認します。
+
+#### 統合の例
+
+husky や lefthook のような hook の管理ツールを足す場合は、下の手順を使わず、ツールの設定から正本を呼び出してください。ツールが hook を作り直すと、保護が外れるためです。書き方は [repo-template の README](https://github.com/rymetry/repo-template/blob/f5dfd2431c2155f49dcfdfa02814914b5deffd2c/README.md#統合の例) にあります。
+
+手順 1 を対象の clone ごとに、手順 2 を配置先ごとに 1 回行います。既存の hook の名前と場所は変えません。名前や場所によって動作が変わる hook があるためです。
+
+1. 対象のリポジトリのルートで、正本を `.git` の直下にコピーします。`.git/hooks` は、リンクでほかのリポジトリと共有していることや、存在しないことがあるため使いません。正本は、このコピーがあるリポジトリとその worktree でだけ動きます。正本を更新したときも、clone ごとにコピーし直してください。
+
+   ```bash
+   install -m 755 .agents/hooks/pre-push "$(git rev-parse --git-common-dir)/pre-push.project"
+   ```
+
+2. 配置先の `pre-push` に、次の処理を足します。
+
+   - **実行権限のある `pre-push` がある場合**：1 行目（`#!`）の直後に、2 行目以降を足します。`sh`、`bash`、`zsh` のスクリプトでなければ、既存の処理の前に同じことを行うよう、その言語で書きます。正本が拒否した push では、既存の処理は動きません。
+   - **ない場合**：次の内容で作り、実行権限を付けます。実行権限のない `pre-push` は、Git が使っていないファイルです。権限を付けると中の処理も動き出すため、別の名前で残してから作ります。
+
+   ```sh
+   #!/bin/sh
+   # 正本が標準入力を読み切るため、保存して、この下の既存の処理にも渡す。
+   # 変数はこの下の処理にも見えるため、重ならない名前にする。
+   case "${0##*/}" in pre-push*)
+     _guard_hook=$(git rev-parse --git-common-dir)/pre-push.project || exit 1
+     if [ -e "$_guard_hook" ]; then
+       _guard_updates=$(mktemp) && cat >|"$_guard_updates" || exit 1
+       "$_guard_hook" "$@" <"$_guard_updates" || { rm -f "$_guard_updates"; exit 1; }
+       exec <"$_guard_updates"
+       rm -f "$_guard_updates"
+     fi ;;
+   esac
+   ```
 
 ### 保護の範囲
 
