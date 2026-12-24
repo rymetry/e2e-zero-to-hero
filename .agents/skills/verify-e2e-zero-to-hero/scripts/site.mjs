@@ -317,6 +317,13 @@ async function poll(deadline, read, matches, describe) {
   }
 }
 
+// ページの応答が止まると、Playwright の評価処理は時間切れにならない。
+// 条件が成り立たない理由を先に返せるように、期限より少し後で打ち切る
+async function failIfUnresponsive(deadline) {
+  await sleep(deadline + 1_000 - Date.now());
+  fail('ブラウザが応答しません。');
+}
+
 // 残りが短くても、要素があれば読み取れるだけの時間は渡す
 function timeLeft(deadline) {
   return { timeout: Math.max(500, deadline - Date.now()) };
@@ -346,16 +353,19 @@ async function resizeWindow(page, { width, height }, deadline) {
   const matches = (inner) => inner.width === width && inner.height === height;
 
   const inner = await innerSize();
-  if (matches(inner)) return;
-  const session = await page.context().newCDPSession(page);
-  const { windowId, bounds } = await session.send('Browser.getWindowForTarget');
-  await session.send('Browser.setWindowBounds', {
-    windowId,
-    bounds: {
-      width: width + bounds.width - inner.width,
-      height: height + bounds.height - inner.height,
-    },
-  });
+  if (!matches(inner)) {
+    const session = await page.context().newCDPSession(page);
+    const { windowId, bounds } = await session.send(
+      'Browser.getWindowForTarget',
+    );
+    await session.send('Browser.setWindowBounds', {
+      windowId,
+      bounds: {
+        width: width + bounds.width - inner.width,
+        height: height + bounds.height - inner.height,
+      },
+    });
+  }
   await poll(
     deadline,
     innerSize,
@@ -518,27 +528,33 @@ async function runPageCommand(name, args) {
   const state = requireState();
   const { run } = PAGE_COMMANDS[name];
   const { chromium } = requirePlaywright('playwright-core');
-  const browser = await chromium.connectOverCDP(state.cdpUrl);
-  const page = browser.contexts()[0].pages()[0];
-  page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-  const pageErrors = [];
-  page.on('pageerror', (error) => pageErrors.push(error.message));
+  let page;
+  const execute = async () => {
+    const browser = await chromium.connectOverCDP(state.cdpUrl);
+    page = browser.contexts()[0].pages()[0];
+    page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    if (name !== 'resize') await resizeWindow(page, state.viewport, deadline);
+    const outcome = await run(page, args, { state, deadline });
+    if (pageErrors.length > 0) {
+      fail(`ページで例外が発生しました: ${pageErrors.join(' / ')}`);
+    }
+    return outcome;
+  };
 
   let outcome;
   let error;
   try {
-    if (name !== 'resize') await resizeWindow(page, state.viewport, deadline);
-    outcome = await run(page, args, { state, deadline });
-    if (pageErrors.length > 0) {
-      fail(`ページで例外が発生しました: ${pageErrors.join(' / ')}`);
-    }
+    outcome = await Promise.race([execute(), failIfUnresponsive(deadline)]);
   } catch (caught) {
     error = caught;
   }
   const entry = {
     at: new Date().toISOString(),
     command: [name, ...args],
-    url: page.url(),
+    url: page?.url(),
     ok: !error,
     result: error ? error.message : (outcome ?? ''),
   };
