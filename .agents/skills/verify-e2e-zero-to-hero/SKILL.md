@@ -120,10 +120,12 @@ $site resize 390 844
 $site goto /curriculum/
 # 画面に収まらない要素
 $site expect-in-view 'role=main' 2>&1 | grep '全体が見えていません'
+test "${PIPESTATUS[0]}" -eq 1
 # 検索の画面に隠れた要素
 $site expect-in-view 'role=heading[level=1]'
 $site click 'role=button[name="サイト内検索を開く"]'
 $site expect-in-view 'css=h1' 2>&1 | grep '全体が見えていません'
+test "${PIPESTATUS[0]}" -eq 1
 $site press Escape
 $site resize 1440 900
 SH
