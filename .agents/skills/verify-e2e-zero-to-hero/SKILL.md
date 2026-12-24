@@ -69,12 +69,14 @@ SH
 | `press <キー>` | フォーカスのある場所でキーを押す(例: `Escape`、`Control+k`) |
 | `resize <幅> <高さ>` | 表示領域を変える。次に変えるまで続く |
 | `expect <ロケータ> [文字列]` | 1 つだけ見えていて、文字列を含むまで待つ |
-| `expect-in-view <ロケータ>` | スクロールが止まった後に、要素の全体が画面内に見え、ほかの要素に隠れていないことを確かめる。`expect` は画面の外にある要素でも成功する。半透明やぼかしの効果がある要素は、見えていても失敗することがある |
+| `expect-in-view <ロケータ>` | スクロールが止まった後に、要素の全体が画面内に見え、ほかの要素に隠れていないことを確かめる |
 | `expect-count <ロケータ> <数>` | 見えている要素がその数になるまで待つ。`0` は見えないことの確認 |
 | `expect-url <パス>` | そのパス(`#` 以降も含む)に移動するまで待つ |
 | `capture <機能 ID>/<状態>` | 今の画面を証跡として保存する |
 
 ロケータは Playwright の書式で、`role=button[name="検索を閉じる"]`、`text="解答例を見る"`、`css=[data-error-count]` のように書き、`>>` で範囲を絞る。どのコマンドも 5 秒以内に成り立たなければ失敗し、終了コード 1 を返す。操作中にページで例外が起きたときも失敗する。
+
+`expect` は、画面の外にある要素でも成功する。画面内に見えることは `expect-in-view` で確かめ、見出しや段落などのブロックを指定する。文中で折り返したリンクやコードと、半透明やぼかしの効果の中にある要素(サイトのヘッダーなど)は、見えていても失敗することがある。
 
 マップにない画面を確かめるときも、同じコマンドを使う。使えるロケータは、`capture` が保存する `.aria.txt` で調べる。
 
@@ -108,3 +110,21 @@ $site down
 ## Helpers
 
 `scripts/site.mjs` が唯一の補助スクリプトで、引数なしで実行すると使い方を表示する。ブラウザの操作には、`@e2e-dev/web` に含まれる Playwright を使う。このリポジトリの CI では実行しない。
+
+`site.mjs` を変えたら、検証マップの手順に加えて、`expect-in-view` が見えていない要素で失敗することも確かめる。
+
+```bash
+bash -eu <<'SH'
+site=.agents/skills/verify-e2e-zero-to-hero/scripts/site.mjs
+$site resize 390 844
+$site goto /curriculum/
+# 画面に収まらない要素
+if $site expect-in-view 'role=main'; then exit 1; fi
+# 検索の画面に隠れた要素
+$site expect-in-view 'role=heading[level=1]'
+$site click 'role=button[name="サイト内検索を開く"]'
+if $site expect-in-view 'css=h1'; then exit 1; fi
+$site press Escape
+$site resize 1440 900
+SH
+```

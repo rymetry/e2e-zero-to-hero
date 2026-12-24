@@ -302,13 +302,19 @@ async function down() {
 
 async function poll(read, matches, describe) {
   const deadline = Date.now() + ACTION_TIMEOUT_MS;
-  let value = await read();
-  while (!matches(value)) {
-    if (Date.now() > deadline) fail(describe(value));
+  while (true) {
+    const value = await read();
+    const matched = matches(value);
+    if (Date.now() > deadline) {
+      fail(
+        matched
+          ? `${ACTION_TIMEOUT_MS / 1000} 秒以内に成り立ちませんでした。`
+          : describe(value),
+      );
+    }
+    if (matched) return value;
     await sleep(100);
-    value = await read();
   }
-  return value;
 }
 
 // ページ内リンクはなめらかにスクロールするため、途中で撮ると表示が欠ける
