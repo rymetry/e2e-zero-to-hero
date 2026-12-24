@@ -111,7 +111,7 @@ $site down
 
 `scripts/site.mjs` が唯一の補助スクリプトで、引数なしで実行すると使い方を表示する。ブラウザの操作には、`@e2e-dev/web` に含まれる Playwright を使う。このリポジトリの CI では実行しない。
 
-`site.mjs` を変えたら、検証マップの手順に加えて、`expect-in-view` が見えていない要素で失敗し、`resize` が使えない大きさを受け付けず、5 秒の期限が効くことも確かめる。
+`site.mjs` を変えたら、検証マップの手順に加えて、`expect` と `expect-in-view` が見えていない要素で失敗し、`resize` が使えない大きさを受け付けず、5 秒の期限が効くことも確かめる。
 
 ```bash
 bash -eu <<'SH'
@@ -135,12 +135,13 @@ test "${PIPESTATUS[0]}" -eq 1
 $site resize 0 844 2>&1 | grep '1 以上の整数'
 test "${PIPESTATUS[0]}" -eq 1
 $site resize 1440 900
-# 3 秒後に見え、7 秒後に文字列が変わる要素。data: の画面はステータスがなく undefined になる
-late='data:text/html,<h1 hidden>loading</h1><script>const h1 = document.querySelector("h1"); setTimeout(() => { h1.hidden = false; }, 3000); setTimeout(() => { h1.textContent = "done"; }, 7000)</script>'
+# 3 秒後から 1 秒間だけ loading と見え、隠れている間に done に変わり、7 秒後にまた見える要素。
+# data: の画面はステータスがなく undefined になる
+late='data:text/html,<h1 hidden>loading</h1><script>const h1 = document.querySelector("h1"); setTimeout(() => { h1.hidden = false; }, 3000); setTimeout(() => { h1.hidden = true; h1.textContent = "done"; }, 4000); setTimeout(() => { h1.hidden = false; }, 7000)</script>'
 $site goto "$late" undefined
 $site expect css=h1 loading
 $site goto "$late" undefined
-$site expect css=h1 done 2>&1 | grep '「done」を含みません'
+$site expect css=h1 done 2>&1 | grep 'TimeoutError'
 test "${PIPESTATUS[0]}" -eq 1
 # 応答が 10 秒間止まるページ
 $site goto 'data:text/html,<h1>busy</h1><script>setTimeout(() => { const end = Date.now() + 10000; while (Date.now() < end); }, 200)</script>' undefined

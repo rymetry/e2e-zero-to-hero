@@ -426,8 +426,7 @@ const PAGE_COMMANDS = {
     usage: 'expect <ロケータ> [含まれる文字列]',
     arity: [1, 2],
     async run(page, [selector, text = ''], { deadline }) {
-      const target = page.locator(selector);
-      await target.waitFor({ state: 'visible', ...timeLeft(deadline) });
+      const target = page.locator(selector).filter({ visible: true });
       return poll(
         deadline,
         async () =>
@@ -443,18 +442,18 @@ const PAGE_COMMANDS = {
     usage: 'expect-in-view <ロケータ>',
     arity: [1, 1],
     async run(page, [selector], { deadline }) {
-      let previousScroll;
+      let previous;
       return poll(
         deadline,
         async () => {
-          const { scroll, ...position } = await page.locator(selector).evaluate(
+          const current = await page.locator(selector).evaluate(
             (element) =>
               new Promise((resolve) => {
                 const observer = new IntersectionObserver(
                   ([entry]) => {
                     observer.disconnect();
                     resolve({
-                      scroll: `${scrollX},${scrollY}`,
+                      left: Math.round(entry.boundingClientRect.left),
                       top: Math.round(entry.boundingClientRect.top),
                       // isVisible は、ほかの要素に隠れていないと確かめられたときだけ true になる
                       inView: entry.intersectionRatio === 1 && entry.isVisible,
@@ -467,9 +466,10 @@ const PAGE_COMMANDS = {
             undefined,
             timeLeft(deadline),
           );
-          const settled = scroll === previousScroll;
-          previousScroll = scroll;
-          return { ...position, settled };
+          const settled =
+            current.left === previous?.left && current.top === previous?.top;
+          previous = current;
+          return { ...current, settled };
         },
         ({ inView, settled }) => inView && settled,
         ({ top, settled }) =>
