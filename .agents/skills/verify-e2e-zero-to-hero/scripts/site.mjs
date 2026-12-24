@@ -532,11 +532,11 @@ async function runPageCommand(name, args) {
   const execute = async () => {
     const browser = await chromium.connectOverCDP(state.cdpUrl);
     page = browser.contexts()[0].pages()[0];
-    page.setDefaultTimeout(ACTION_TIMEOUT_MS);
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
 
     if (name !== 'resize') await resizeWindow(page, state.viewport, deadline);
+    page.setDefaultTimeout(timeLeft(deadline).timeout);
     const outcome = await run(page, args, { state, deadline });
     if (pageErrors.length > 0) {
       fail(`ページで例外が発生しました: ${pageErrors.join(' / ')}`);
