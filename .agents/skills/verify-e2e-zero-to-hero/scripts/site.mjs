@@ -165,16 +165,13 @@ async function servesCurrentDist(baseUrl) {
   return true;
 }
 
-function loadChromium() {
+function requirePlaywright(id) {
   // playwright-core は直接の依存ではなく、@e2e-dev/web が固定している版を使う
   const webPackage = path.join(ROOT, 'node_modules/@e2e-dev/web/package.json');
   if (!fs.existsSync(webPackage)) {
     fail('依存が入っていません。pnpm install を実行してください。');
   }
-  const { chromium } = createRequire(fs.realpathSync(webPackage))(
-    'playwright-core',
-  );
-  return chromium;
+  return createRequire(fs.realpathSync(webPackage))(id);
 }
 
 async function up() {
@@ -186,7 +183,10 @@ async function up() {
     await teardown(previous);
   }
 
-  const chromiumPath = loadChromium().executablePath();
+  // 通常の Chromium は、macOS でウィンドウの幅を 500 px より狭くできない
+  const chromiumPath = requirePlaywright('playwright-core/lib/coreBundle')
+    .registry.registry.findExecutable('chromium-headless-shell')
+    .executablePath();
   if (!fs.existsSync(chromiumPath)) {
     fail(
       'Chromium がありません。pnpm exec e2e-web install chromium を実行してください。',
@@ -233,7 +233,6 @@ async function up() {
     state.browser = spawnOwned(
       chromiumPath,
       [
-        '--headless=new',
         '--remote-debugging-port=0',
         `--user-data-dir=${state.profileDir}`,
         '--no-first-run',
@@ -413,34 +412,30 @@ const PAGE_COMMANDS = {
     usage: 'expect-in-view <ロケータ>',
     arity: [1, 1],
     async run(page, [selector]) {
-      const target = page.locator(selector);
-      await target.waitFor({ state: 'visible' });
       return poll(
         async () => {
           await waitForScrollEnd(page);
-          return target.evaluate((element) => {
-            const { top, bottom, left, right } = element.getBoundingClientRect();
-            const rects = [...element.getClientRects()];
-            const isOnTop = (rect, y) =>
-              element.contains(
-                document.elementFromPoint((rect.left + rect.right) / 2, y),
-              );
-            return {
-              position: `上端 ${Math.round(top)} px・左端 ${Math.round(left)} px`,
-              inView:
-                Math.round(top) >= 0 &&
-                Math.round(left) >= 0 &&
-                Math.round(bottom) <= innerHeight &&
-                Math.round(right) <= innerWidth &&
-                isOnTop(rects[0], top + 1) &&
-                isOnTop(rects.at(-1), bottom - 1),
-            };
-          });
+          return page.locator(selector).evaluate(
+            (element) =>
+              new Promise((resolve) => {
+                const observer = new IntersectionObserver(
+                  ([entry]) => {
+                    observer.disconnect();
+                    resolve({
+                      top: Math.round(entry.boundingClientRect.top),
+                      // isVisible は、ほかの要素に隠れていないと確かめられたときだけ true になる
+                      inView: entry.intersectionRatio === 1 && entry.isVisible,
+                    });
+                  },
+                  { trackVisibility: true, delay: 100 },
+                );
+                observer.observe(element);
+              }),
+          );
         },
         ({ inView }) => inView,
-        ({ position }) =>
-          `${position} にあり、画面に収まっていないか、ほかの要素に隠れています。`,
-      ).then(({ position }) => position);
+        ({ top }) => `画面の上端から ${top} px にあり、全体が見えていません。`,
+      ).then(({ top }) => `上端から ${top} px`);
     },
   },
   'expect-count': {
@@ -488,11 +483,10 @@ const PAGE_COMMANDS = {
 async function runPageCommand(name, args) {
   const state = requireState();
   const { run } = PAGE_COMMANDS[name];
-  const browser = await loadChromium().connectOverCDP(state.cdpUrl);
+  const { chromium } = requirePlaywright('playwright-core');
+  const browser = await chromium.connectOverCDP(state.cdpUrl);
   const page = browser.contexts()[0].pages()[0];
   page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-  // 新しいタブが開いて背面に回ると、ウィンドウの大きさがこのタブに反映されない
-  await page.bringToFront();
   await resizeWindow(page, state.viewport);
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
