@@ -214,4 +214,24 @@ describe('reader step-run commands', () => {
       ['start', 'stop'],
     ]);
   });
+
+  // `--grep` は、describe とテスト名を空白でつないだ文字列と照合される。
+  it('starts only the first solution test in each code block', () => {
+    const solution = readText('../../solutions/08-debugging/fixed.e2e.ts');
+    const group = solution.match(/^describe\('(.+)',/m)?.[1];
+    const titles = [...solution.matchAll(/^ {2}test\('(.+)',/gm)].map(
+      ([, title]) => `${group} ${title}`,
+    );
+    const selected = blocks.map(([start]) => {
+      const [, file, pattern] =
+        start.match(/^npx e2e run (\S+) --grep "(.+)" --step$/) ?? [];
+      return { file, titles: titles.filter((title) => title.match(pattern)) };
+    });
+
+    const first = {
+      file: 'tests/08-debugging/fixed.e2e.ts',
+      titles: [titles[0]],
+    };
+    expect(selected).toEqual([first, first]);
+  });
 });
