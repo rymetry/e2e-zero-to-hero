@@ -270,7 +270,7 @@ jobs:
 
 1. push すると `Actions` タブに `e2e` が現れます。Secrets にキーが無ければ、`agent` と `visual` 以外のテスト（`smoke` などのタグ付きも含む）が走ってパスします。
 2. `agent` タグのテストも走らせたいなら、Vercel AI Gateway で API キーを作り、リポジトリの Secrets に `AI_GATEWAY_API_KEY` として登録します。
-3. `.e2e/cache/` をコミットしてあれば、CI は `read-only` で記録をリプレイし、初回試行で記録が一致した `act` はモデルを呼びません。別環境である CI でリプレイを一致させるには、`e2e.config.ts` の `projectId`（または `package.json` の `name`）を固定しておく必要があります（環境セットアップの `projectId: 'my-e2e-hands-on'` を残したままにします。後から足した場合はローカルで記録し直してからコミットします。[第 07 章](/chapters/07-replay-cache/)）。ただし `agent.assert` や `agent.waitFor` は毎回モデルを使い、リプレイできなかった `act` の引き継ぎや、非 strict で失敗後の再試行に入った場合（`missed retry`）はモデルが呼ばれます。リプレイできなくなった記録で費用がかかり続けるのを防ぐには、`--strict-cache` を足し、`REPLAY_STALE` で失敗させます（第 07 章。なお `--strict-cache` 下でも未記録や `gap` / `truncated` なステップはライブ実行されます）。
+3. `.e2e/cache/` をコミットしてあれば、CI は `read-only` で記録をリプレイし、初回試行で記録が一致した `act` はモデルを呼びません。別環境である CI でリプレイを一致させるには、`e2e.config.ts` の `projectId`（または `package.json` の `name`）を固定しておく必要があります（環境セットアップの `projectId: 'my-e2e-hands-on'` を残したままにします。後から足した場合はローカルで記録し直してからコミットします。[第 07 章](/chapters/07-replay-cache/)）。ただし `agent.assert` や `agent.waitFor` は毎回モデルを使い、リプレイできなかった `act` の引き継ぎや、非 strict で失敗後の再試行に入った場合（`missed retry`）はモデルが呼ばれます。リプレイできなくなった記録で費用がかかり続けるのを防ぐには、`--strict-cache` を足し、`REPLAY_STALE` で失敗させます（第 07 章。なお `--strict-cache` 下でも未記録や `gap` / `truncated` なステップはライブ実行されることがあります）。
 4. config の `reporters` に `github()` を入れてあれば、PR を作ると `@e2e-dev/github` が結果のコメントを付け、再実行で同じコメントを更新します。`github()` が無ければコメントは付きません。
 
 また、アプリを Vercel にデプロイしている場合は、公式の [Vercel Previews ガイド](https://e2e.com/docs/ci/vercel-previews) の手順で `repository_dispatch`（`vercel.deployment.ready`）をトリガーにし、プレビュー URL に対してテストを流したり、本番リリースを Deployment Check でゲートしたりできます。
