@@ -300,8 +300,16 @@ Paused (k3f9) at step 2
 npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step
 npx e2e run --step next   # 1 ステップ進めて次の停止点で戻る
 npx e2e run --step rest   # 残りを止めずに最後まで実行する
+```
+
+テストが通れば `rest` は終了コード 0 を返し、ステップ実行も終わります。最後まで進めずに中断するときは、新しく起動し、停止中に `rest` の代わりに `stop` を実行します。
+
+```bash
+npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step
 npx e2e run --step stop   # 実行を中断する（終了コード 130）
 ```
+
+ステップ実行が終わった後に `next`・`rest`・`stop` を実行すると、操作できる実行が無いので終了コード 2 になります。
 
 同じディレクトリで同時に保持できるステップ実行は 1 つまでで、操作が無いまま 30 分経つと自動終了します。
 
