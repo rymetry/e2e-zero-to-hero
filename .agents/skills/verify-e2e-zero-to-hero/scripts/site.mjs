@@ -413,15 +413,34 @@ const PAGE_COMMANDS = {
     usage: 'expect-in-view <ロケータ>',
     arity: [1, 1],
     async run(page, [selector]) {
+      const target = page.locator(selector);
+      await target.waitFor({ state: 'visible' });
       return poll(
-        () =>
-          page.locator(selector).evaluate((element) => {
-            const { top, bottom } = element.getBoundingClientRect();
-            return { top: Math.round(top), inView: top >= 0 && bottom <= innerHeight };
-          }),
+        async () => {
+          await waitForScrollEnd(page);
+          return target.evaluate((element) => {
+            const { top, bottom, left, right } = element.getBoundingClientRect();
+            const rects = [...element.getClientRects()];
+            const isOnTop = (rect, y) =>
+              element.contains(
+                document.elementFromPoint((rect.left + rect.right) / 2, y),
+              );
+            return {
+              position: `上端 ${Math.round(top)} px・左端 ${Math.round(left)} px`,
+              inView:
+                Math.round(top) >= 0 &&
+                Math.round(left) >= 0 &&
+                Math.round(bottom) <= innerHeight &&
+                Math.round(right) <= innerWidth &&
+                isOnTop(rects[0], top + 1) &&
+                isOnTop(rects.at(-1), bottom - 1),
+            };
+          });
+        },
         ({ inView }) => inView,
-        ({ top }) => `画面の上端から ${top} px にあり、画面に収まっていません。`,
-      ).then(({ top }) => `上端から ${top} px`);
+        ({ position }) =>
+          `${position} にあり、画面に収まっていないか、ほかの要素に隠れています。`,
+      ).then(({ position }) => position);
     },
   },
   'expect-count': {
@@ -472,6 +491,8 @@ async function runPageCommand(name, args) {
   const browser = await loadChromium().connectOverCDP(state.cdpUrl);
   const page = browser.contexts()[0].pages()[0];
   page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+  // 新しいタブが開いて背面に回ると、ウィンドウの大きさがこのタブに反映されない
+  await page.bringToFront();
   await resizeWindow(page, state.viewport);
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
