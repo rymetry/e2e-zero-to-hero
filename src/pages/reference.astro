@@ -339,8 +339,12 @@ const tocItems = [
                   <td>画面から値を読み取り、指定したスキーマで検証して返す</td>
                 </tr>
                 <tr>
-                  <td class="mono-cell">--strict-cache / --no-cache</td>
-                  <td>--strict-cache は、リプレイできなくなった記録や別の鍵で残った古い記録を REPLAY_STALE で即失敗させる（CI 向け）。未記録のステップと、gap / truncated の記録ではモデルを呼ぶ。--no-cache はキャッシュを使わず再推論（削除は e2e cache clear）</td>
+                  <td class="mono-cell">--strict-cache</td>
+                  <td>リプレイできなくなった記録や別の鍵で残った古い記録を REPLAY_STALE で即失敗させる（CI 向け、未記録のステップと gap / truncated の記録ではモデルを呼ぶ）</td>
+                </tr>
+                <tr>
+                  <td class="mono-cell">--no-cache</td>
+                  <td>キャッシュを使わず再推論（削除は e2e cache clear）</td>
                 </tr>
                 <tr>
                   <td class="mono-agent">createAgent(session, &#123; model, cache &#125;)</td>
