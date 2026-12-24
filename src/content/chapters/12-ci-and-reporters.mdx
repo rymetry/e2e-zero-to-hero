@@ -531,6 +531,8 @@ e2e merge-reports: missing shard 2 of 3; download the output of every shard from
 
 ## 参考ドキュメント
 
+フィルタがすべてのテストを省いたときは、エラーにならず終了コード 0 で終わります。`--grep` やタグの指定に一致するテストが無いときの `NO_TESTS`（終了コード 2）とは扱いが違います。ただし、この場合も `run.summary.executed` は 0 なので、第 7 節の `Ensure tests actually ran` の検査は失敗します。
+
 - [Continuous integration](https://e2e.com/docs/ci)（公式ドキュメント）: 「Upload the reports」「Model credentials」「What CI changes」「Sharding」。
 - [GitHub Actions](https://e2e.com/docs/ci/github-actions): 「Web」のワークフロー全文。
 - [Vercel Previews](https://e2e.com/docs/ci/vercel-previews): プレビュー環境テストと本番ゲート。

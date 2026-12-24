@@ -190,8 +190,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     category: 'config',
     symptom: '実行可能なテストが見つからずエラー終了します。',
     cause:
-      '`tests` グロブに一致するファイルがない、ファイル名が `*.e2e.ts` でない、除外パターンやフィルタですべて除外されました。',
-    fix: '`e2e.config.ts` の `tests` 設定とファイル名を確認し、0 件を許容したい場合のみ `--pass-with-no-tests` を付けます。',
+      '`tests` グロブに一致するファイルがない、ファイル名が `*.e2e.ts` でない、または除外パターンや `--grep`・タグなどの対象指定で、実行するテストが 0 件になりました。変更影響フィルタ（config の `filters`）がすべてのテストを除外したときは、このエラーにならず終了コード 0 で終わります。',
+    fix: '`e2e.config.ts` の `tests` 設定とファイル名、コマンドの対象指定を確認し、0 件を許容したい場合のみ `--pass-with-no-tests` を付けます。',
     chapterSlug: '01-setup-and-first-run',
     chapterLabel: '第 01 章 セットアップと初回実行',
   },
