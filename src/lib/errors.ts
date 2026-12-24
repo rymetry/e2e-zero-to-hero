@@ -1,9 +1,5 @@
 export type ErrorCategory =
-  | 'setup'
-  | 'locator'
-  | 'agent'
-  | 'runtime'
-  | 'config';
+  'setup' | 'locator' | 'agent' | 'runtime' | 'config';
 
 export interface ErrorEntry {
   code: string;
