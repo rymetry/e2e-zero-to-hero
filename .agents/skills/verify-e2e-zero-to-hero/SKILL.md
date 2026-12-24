@@ -127,6 +127,10 @@ $site click 'role=button[name="サイト内検索を開く"]'
 $site expect-in-view 'css=h1' 2>&1 | grep '全体が見えていません'
 test "${PIPESTATUS[0]}" -eq 1
 $site press Escape
+# スクロールの途中で通り過ぎる要素
+$site click 'role=main >> role=link[name="モデル不要の学習経路"]'
+$site expect-in-view 'role=main >> role=link[name=/runner API/]' 2>&1 | grep '全体が見えていません'
+test "${PIPESTATUS[0]}" -eq 1
 $site resize 1440 900
 SH
 ```
