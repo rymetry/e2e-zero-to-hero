@@ -137,8 +137,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     category: 'setup',
     symptom: '認証済みセッションを前提とするテストが実行前に失敗します。',
     cause:
-      'テストが消費する `session` を生成する setup テストが今回の実行対象に含まれていません。',
-    fix: '該当セッションを生成する setup テストを絞り込み対象に含めるか、設定の `tests` グロブを見直します。',
+      'setup テストが今回の実行で保存したセッションのファイルを読み出せません。実行中に出力先の `sessions/`（既定では `.e2e/sessions/`）が削除された場合や、読み取り権限がない場合に起きます。setup テストが収集されていないときは `COLLECTION_ERROR` になり、setup テスト自体が失敗したときは、セッションを使うテストが `setup-failed` としてスキップされます。',
+    fix: '実行中に `.e2e/` を削除する処理がないかと、出力先を読み書きできるかを確認して、実行し直します。`sessions/` は実行が終わると自動で削除されるため、後から見て残っていなくても異常ではありません。',
     chapterSlug: '09-authentication',
     chapterLabel: '第 09 章 認証と秘密情報',
   },
