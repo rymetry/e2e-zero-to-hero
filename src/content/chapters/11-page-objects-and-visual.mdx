@@ -205,7 +205,7 @@ npx e2e run tests/11-page-objects-and-visual/todos-agent.e2e.ts --tag agent
 
 #### ロケータを使う場合
 
-追加・完了・絞り込みをそれぞれ独立したテストに分けます。完了テストでは 2 件目の「Walk the dog」を完了にし、1 件目の「Buy milk」が未完了のまま残ることも確かめます。
+追加・完了・絞り込みをそれぞれ独立したテストに分けます。追加テストでは、件数と残件数に加えて、指定した名前のチェックボックスが 2 つとも表示されることを確かめます。件数だけでは、別の名前で登録されても気づけません。完了テストでは 2 件目の「Walk the dog」を完了にし、1 件目の「Buy milk」が未完了のまま残ることも確かめます。
 
 ```ts title="tests/11-page-objects-and-visual/todos-page.e2e.ts"
 import { expect } from 'e2e';
@@ -218,6 +218,8 @@ test.describe('todos page object', () => {
     await todosPage.add('Walk the dog');
 
     await expect(todosPage.items).toHaveCount(2);
+    await expect(todosPage.list.getByRole('checkbox', 'Buy milk')).toBeVisible();
+    await expect(todosPage.list.getByRole('checkbox', 'Walk the dog')).toBeVisible();
     await expect(todosPage.remaining).toHaveText('2 remaining');
   });
 
