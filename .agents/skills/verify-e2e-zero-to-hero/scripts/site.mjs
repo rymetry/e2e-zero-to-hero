@@ -442,19 +442,21 @@ const PAGE_COMMANDS = {
     usage: 'expect-in-view <ロケータ>',
     arity: [1, 1],
     async run(page, [selector], { deadline }) {
-      let previous;
+      let previousPosition;
       return poll(
         deadline,
         async () => {
-          const current = await page.locator(selector).evaluate(
+          const { position, ...view } = await page.locator(selector).evaluate(
             (element) =>
               new Promise((resolve) => {
                 const observer = new IntersectionObserver(
                   ([entry]) => {
                     observer.disconnect();
+                    const { x, y } = entry.boundingClientRect;
                     resolve({
-                      left: Math.round(entry.boundingClientRect.left),
-                      top: Math.round(entry.boundingClientRect.top),
+                      // 要素の位置は内側の領域のスクロールで、ページの位置は追従する要素で必要になる
+                      position: `${x},${y},${scrollX},${scrollY}`,
+                      top: Math.round(y),
                       // isVisible は、ほかの要素に隠れていないと確かめられたときだけ true になる
                       inView: entry.intersectionRatio === 1 && entry.isVisible,
                     });
@@ -466,10 +468,9 @@ const PAGE_COMMANDS = {
             undefined,
             timeLeft(deadline),
           );
-          const settled =
-            current.left === previous?.left && current.top === previous?.top;
-          previous = current;
-          return { ...current, settled };
+          const settled = position === previousPosition;
+          previousPosition = position;
+          return { ...view, settled };
         },
         ({ inView, settled }) => inView && settled,
         ({ top, settled }) =>
