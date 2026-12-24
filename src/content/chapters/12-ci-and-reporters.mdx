@@ -474,7 +474,7 @@ gh workflow run e2e.yml -f break_sign_in=true
 
 `Actions` タブの `Run workflow` で `break_sign_in` に印を付けても同じです。手動の実行は、ワークフローが既定のブランチにあるときに使えます。PR のブランチのワークフローで試すときは、`gh workflow run e2e.yml --ref <ブランチ名> -f break_sign_in=true` のように `--ref` を付けます。付けないと既定のブランチにある第 5 節のワークフローが選ばれます。そこには `break_sign_in` の入力が無いので、GitHub は `Unexpected inputs provided` のようなエラーを返し、実行は始まりません。
 
-1. `credentials.user('alice')` でサインインする setup やテストを実行するシャードのジョブが失敗します。`fail-fast: false` なので、ほかのシャードも取り消されずに最後まで走ります。それぞれの成否は、そのシャードに入ったテストで決まります。setup のほかに、[第 09 章](/chapters/09-authentication/)の解答例のように自分でサインインするテストが別のシャードに入ると、そのシャードも失敗し、3 つとも失敗することもあります。
+1. `credentials.user('alice')` でサインインする setup やテストを実行するシャードのジョブが失敗します。`fail-fast: false` なので、ほかのシャードも取り消されずに最後まで走ります。それぞれの成否は、そのシャードに入ったテストで決まります。setup は `session: 'alice'` のテストが入ったシャードごとに実行され、[第 09 章](/chapters/09-authentication/)の解答例のように自分でサインインするテストもあるので、3 つとも失敗することもあります。
 2. `merge` も動き、統合したレポートでテストの失敗を報告して、終了コード 1 で失敗します。Artifacts は成功時と同じ 4 つです。
 3. 新しい実行の ID でダウンロードし、統合先を確かめます（`FAIL_RUN_ID=1234567891` は記入例なので、失敗した自分の実行 ID に置き換えてください）。
 
