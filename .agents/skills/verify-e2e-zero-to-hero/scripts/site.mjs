@@ -300,8 +300,12 @@ async function down() {
   console.log(`停止しました。証跡: ${path.relative(ROOT, state.evidenceDir)}`);
 }
 
-async function poll(read, matches, describe) {
-  const deadline = Date.now() + ACTION_TIMEOUT_MS;
+async function poll(
+  read,
+  matches,
+  describe,
+  deadline = Date.now() + ACTION_TIMEOUT_MS,
+) {
   while (true) {
     const value = await read();
     const matched = matches(value);
@@ -335,6 +339,7 @@ async function waitForScrollEnd(page) {
 // setViewportSize の指定は接続を切ると消え、移動先のページが別の幅でスクロール位置を決めてしまう。
 // ウィンドウの大きさは接続を切っても残る
 async function resizeWindow(page, { width, height }) {
+  const deadline = Date.now() + ACTION_TIMEOUT_MS;
   const innerSize = () =>
     page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   const matches = (inner) => inner.width === width && inner.height === height;
@@ -355,6 +360,7 @@ async function resizeWindow(page, { width, height }) {
     matches,
     (actual) =>
       `表示領域が ${actual.width}x${actual.height} です（期待: ${width}x${height}）。`,
+    deadline,
   );
 }
 
@@ -405,12 +411,14 @@ const PAGE_COMMANDS = {
     usage: 'expect <ロケータ> [含まれる文字列]',
     arity: [1, 2],
     async run(page, [selector, text = '']) {
+      const deadline = Date.now() + ACTION_TIMEOUT_MS;
       const target = page.locator(selector);
       await target.waitFor({ state: 'visible' });
       return poll(
         async () => (await target.innerText()).trim().replace(/\s+/g, ' '),
         (actual) => actual.includes(text),
         (actual) => `「${text}」を含みません。実際: ${actual.slice(0, 200)}`,
+        deadline,
       ).then((actual) => actual.slice(0, 200));
     },
   },
