@@ -383,6 +383,21 @@ const PAGE_COMMANDS = {
       ).then((actual) => actual.slice(0, 200));
     },
   },
+  'expect-in-view': {
+    usage: 'expect-in-view <ロケータ>',
+    arity: [1, 1],
+    async run(page, [selector]) {
+      return poll(
+        () =>
+          page.locator(selector).evaluate((element) => {
+            const { top, bottom } = element.getBoundingClientRect();
+            return { top: Math.round(top), inView: top >= 0 && bottom <= innerHeight };
+          }),
+        ({ inView }) => inView,
+        ({ top }) => `画面の上端から ${top} px にあり、画面に収まっていません。`,
+      ).then(({ top }) => `上端から ${top} px`);
+    },
+  },
   'expect-count': {
     usage: 'expect-count <ロケータ> <見えている要素の数>',
     arity: [2, 2],
