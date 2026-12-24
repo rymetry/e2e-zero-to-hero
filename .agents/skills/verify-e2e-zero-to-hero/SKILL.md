@@ -111,7 +111,7 @@ $site down
 
 `scripts/site.mjs` が唯一の補助スクリプトで、引数なしで実行すると使い方を表示する。ブラウザの操作には、`@e2e-dev/web` に含まれる Playwright を使う。このリポジトリの CI では実行しない。
 
-`site.mjs` を変えたら、検証マップの手順に加えて、`expect-in-view` が見えていない要素で失敗することも確かめる。
+`site.mjs` を変えたら、検証マップの手順に加えて、`expect-in-view` が見えていない要素で失敗し、`resize` が使えない大きさを受け付けないことも確かめる。
 
 ```bash
 bash -eu <<'SH'
@@ -130,6 +130,9 @@ $site press Escape
 # スクロールの途中で通り過ぎる要素
 $site click 'role=main >> role=link[name="モデル不要の学習経路"]'
 $site expect-in-view 'role=main >> role=link[name=/runner API/]' 2>&1 | grep '全体が見えていません'
+test "${PIPESTATUS[0]}" -eq 1
+# 使えない大きさ
+$site resize 0 844 2>&1 | grep '1 以上の整数'
 test "${PIPESTATUS[0]}" -eq 1
 $site resize 1440 900
 SH

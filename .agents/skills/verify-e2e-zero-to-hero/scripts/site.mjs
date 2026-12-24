@@ -187,7 +187,7 @@ async function up() {
   const chromiumPath = requirePlaywright('playwright-core/lib/coreBundle')
     .registry.registry.findExecutable('chromium-headless-shell')
     .executablePath();
-  if (!fs.existsSync(chromiumPath)) {
+  if (!chromiumPath || !fs.existsSync(chromiumPath)) {
     fail(
       'Chromium がありません。pnpm exec e2e-web install chromium を実行してください。',
     );
@@ -235,6 +235,7 @@ async function up() {
       [
         '--remote-debugging-port=0',
         `--user-data-dir=${state.profileDir}`,
+        `--window-size=${state.viewport.width},${state.viewport.height}`,
         '--no-first-run',
         '--no-default-browser-check',
         '--use-mock-keychain',
@@ -300,12 +301,7 @@ async function down() {
   console.log(`停止しました。証跡: ${path.relative(ROOT, state.evidenceDir)}`);
 }
 
-async function poll(
-  read,
-  matches,
-  describe,
-  deadline = Date.now() + ACTION_TIMEOUT_MS,
-) {
+async function poll(deadline, read, matches, describe) {
   while (true) {
     const value = await read();
     const matched = matches(value);
@@ -321,10 +317,16 @@ async function poll(
   }
 }
 
+// 残りが短くても、要素があれば読み取れるだけの時間は渡す
+function timeLeft(deadline) {
+  return { timeout: Math.max(500, deadline - Date.now()) };
+}
+
 // ページ内リンクはなめらかにスクロールするため、途中で撮ると表示が欠ける
-async function waitForScrollEnd(page) {
+async function waitForScrollEnd(page, deadline) {
   let previous;
   await poll(
+    deadline,
     async () => {
       const current = await page.evaluate(() => `${scrollX},${scrollY}`);
       const settled = current === previous;
@@ -338,8 +340,7 @@ async function waitForScrollEnd(page) {
 
 // setViewportSize の指定は接続を切ると消え、移動先のページが別の幅でスクロール位置を決めてしまう。
 // ウィンドウの大きさは接続を切っても残る
-async function resizeWindow(page, { width, height }) {
-  const deadline = Date.now() + ACTION_TIMEOUT_MS;
+async function resizeWindow(page, { width, height }, deadline) {
   const innerSize = () =>
     page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   const matches = (inner) => inner.width === width && inner.height === height;
@@ -356,11 +357,11 @@ async function resizeWindow(page, { width, height }) {
     },
   });
   await poll(
+    deadline,
     innerSize,
     matches,
     (actual) =>
       `表示領域が ${actual.width}x${actual.height} です（期待: ${width}x${height}）。`,
-    deadline,
   );
 }
 
@@ -368,7 +369,7 @@ const PAGE_COMMANDS = {
   goto: {
     usage: 'goto <パス> [期待するステータス]',
     arity: [1, 2],
-    async run(page, [route, status = '200'], state) {
+    async run(page, [route, status = '200'], { state }) {
       const response = await page.goto(new URL(route, state.baseUrl).href);
       if (String(response?.status()) !== status) {
         fail(`ステータスが ${response?.status()} です（期待: ${status}）。`);
@@ -400,9 +401,13 @@ const PAGE_COMMANDS = {
   resize: {
     usage: 'resize <幅> <高さ>',
     arity: [2, 2],
-    async run(page, [width, height], state) {
-      state.viewport = { width: Number(width), height: Number(height) };
-      await resizeWindow(page, state.viewport);
+    async run(page, size, { state, deadline }) {
+      const [width, height] = size.map(Number);
+      if (![width, height].every((px) => Number.isInteger(px) && px > 0)) {
+        fail('幅と高さは 1 以上の整数で指定してください。');
+      }
+      state.viewport = { width, height };
+      await resizeWindow(page, state.viewport, deadline);
       writeState(state);
       return page.evaluate(() => `${innerWidth}x${innerHeight}`);
     },
@@ -410,32 +415,36 @@ const PAGE_COMMANDS = {
   expect: {
     usage: 'expect <ロケータ> [含まれる文字列]',
     arity: [1, 2],
-    async run(page, [selector, text = '']) {
-      const deadline = Date.now() + ACTION_TIMEOUT_MS;
+    async run(page, [selector, text = ''], { deadline }) {
       const target = page.locator(selector);
-      await target.waitFor({ state: 'visible' });
+      await target.waitFor({ state: 'visible', ...timeLeft(deadline) });
       return poll(
-        async () => (await target.innerText()).trim().replace(/\s+/g, ' '),
+        deadline,
+        async () =>
+          (await target.innerText(timeLeft(deadline)))
+            .trim()
+            .replace(/\s+/g, ' '),
         (actual) => actual.includes(text),
         (actual) => `「${text}」を含みません。実際: ${actual.slice(0, 200)}`,
-        deadline,
       ).then((actual) => actual.slice(0, 200));
     },
   },
   'expect-in-view': {
     usage: 'expect-in-view <ロケータ>',
     arity: [1, 1],
-    async run(page, [selector]) {
+    async run(page, [selector], { deadline }) {
+      let previousScroll;
       return poll(
+        deadline,
         async () => {
-          await waitForScrollEnd(page);
-          return page.locator(selector).evaluate(
+          const { scroll, ...position } = await page.locator(selector).evaluate(
             (element) =>
               new Promise((resolve) => {
                 const observer = new IntersectionObserver(
                   ([entry]) => {
                     observer.disconnect();
                     resolve({
+                      scroll: `${scrollX},${scrollY}`,
                       top: Math.round(entry.boundingClientRect.top),
                       // isVisible は、ほかの要素に隠れていないと確かめられたときだけ true になる
                       inView: entry.intersectionRatio === 1 && entry.isVisible,
@@ -445,19 +454,28 @@ const PAGE_COMMANDS = {
                 );
                 observer.observe(element);
               }),
+            undefined,
+            timeLeft(deadline),
           );
+          const settled = scroll === previousScroll;
+          previousScroll = scroll;
+          return { ...position, settled };
         },
-        ({ inView }) => inView,
-        ({ top }) => `画面の上端から ${top} px にあり、全体が見えていません。`,
+        ({ inView, settled }) => inView && settled,
+        ({ top, settled }) =>
+          settled
+            ? `画面の上端から ${top} px にあり、全体が見えていません。`
+            : 'スクロールが止まりません。',
       ).then(({ top }) => `上端から ${top} px`);
     },
   },
   'expect-count': {
     usage: 'expect-count <ロケータ> <見えている要素の数>',
     arity: [2, 2],
-    async run(page, [selector, expected]) {
+    async run(page, [selector, expected], { deadline }) {
       const visible = page.locator(selector).filter({ visible: true });
       return poll(
+        deadline,
         () => visible.count(),
         (count) => count === Number(expected),
         (count) => `${count} 件見えています（期待: ${expected} 件）。`,
@@ -467,8 +485,9 @@ const PAGE_COMMANDS = {
   'expect-url': {
     usage: 'expect-url <パス>',
     arity: [1, 1],
-    async run(page, [expected]) {
+    async run(page, [expected], { deadline }) {
       return poll(
+        deadline,
         () => decodeURIComponent(page.url().replace(/^https?:\/\/[^/]+/, '')),
         (actual) => actual === expected,
         (actual) => `${actual} にいます（期待: ${expected}）。`,
@@ -478,13 +497,13 @@ const PAGE_COMMANDS = {
   capture: {
     usage: 'capture <機能 ID>/<名前>',
     arity: [1, 1],
-    async run(page, [name], state) {
+    async run(page, [name], { state, deadline }) {
       if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(name)) {
         fail('名前は <機能 ID>/<名前> の形で、英小文字・数字・ハイフンで書きます。');
       }
       const base = path.join(state.evidenceDir, name);
       fs.mkdirSync(path.dirname(base), { recursive: true });
-      await waitForScrollEnd(page);
+      await waitForScrollEnd(page, deadline);
       const header = `url: ${page.url()}\ntitle: ${await page.title()}\n\n`;
       const snapshot = await page.locator('body').ariaSnapshot();
       fs.writeFileSync(`${base}.aria.txt`, `${header}${snapshot}\n`);
@@ -495,20 +514,21 @@ const PAGE_COMMANDS = {
 };
 
 async function runPageCommand(name, args) {
+  const deadline = Date.now() + ACTION_TIMEOUT_MS;
   const state = requireState();
   const { run } = PAGE_COMMANDS[name];
   const { chromium } = requirePlaywright('playwright-core');
   const browser = await chromium.connectOverCDP(state.cdpUrl);
   const page = browser.contexts()[0].pages()[0];
   page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-  await resizeWindow(page, state.viewport);
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   let outcome;
   let error;
   try {
-    outcome = await run(page, args, state);
+    if (name !== 'resize') await resizeWindow(page, state.viewport, deadline);
+    outcome = await run(page, args, { state, deadline });
     if (pageErrors.length > 0) {
       fail(`ページで例外が発生しました: ${pageErrors.join(' / ')}`);
     }
