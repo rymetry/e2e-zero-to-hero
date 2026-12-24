@@ -122,17 +122,24 @@ describe('release-pinned versions in documents', () => {
 });
 
 // 本文や MDX のコメントにあるコマンドは読者に表示されないので、`bash` のコードブロックの中だけを読む。
-function bashCommands(mdx: string): string[] {
-  const commands: string[] = [];
+function bashBlocks(mdx: string): string[][] {
+  const blocks: string[][] = [];
   let inBash = false;
   const lines = mdx.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').split('\n');
   for (const line of lines.map((text) => text.trim())) {
     // 閉じる囲みには言語名が付かないので、囲みの行のたびに bash の中かどうかを決め直せばよい。
-    if (line.startsWith('```')) inBash = line.startsWith('```bash');
+    if (line.startsWith('```')) {
+      inBash = line.startsWith('```bash');
+      if (inBash) blocks.push([]);
+    }
     // シェルは空白に続く `#` 以降を実行しないので、そこに書いた `--yes` などを引数として数えない。
-    else if (inBash) commands.push(line.replace(/\s+#.*/, ''));
+    else if (inBash) blocks.at(-1)?.push(line.replace(/\s+#.*/, ''));
   }
-  return commands;
+  return blocks;
+}
+
+function bashCommands(mdx: string): string[] {
+  return bashBlocks(mdx).flat();
 }
 
 describe('reader setup commands', () => {
@@ -182,5 +189,38 @@ describe('reader setup commands', () => {
     expect(commands).toContain(
       `npm install --save-dev --save-exact ${PINNED_PACKAGES.map((name) => RELEASE_LOCK[name]).join(' ')}`,
     );
+  });
+});
+
+describe('reader step-run commands', () => {
+  const STEP_COMMAND = /^npx e2e run --step (next|rest|stop)$/;
+  const blocks = bashBlocks(
+    readText('../content/chapters/08-debugging.mdx'),
+  ).filter((block) => block.some((line) => STEP_COMMAND.test(line)));
+
+  it('shows how to finish and how to stop a held run', () => {
+    const commands = blocks.flat();
+
+    expect(commands).toContain('npx e2e run --step rest');
+    expect(commands).toContain('npx e2e run --step stop');
+  });
+
+  // `rest` と `stop` は実行を終えるので、起動し直さずに続けた操作は終了コード 2 になる。
+  it('can run each code block from top to bottom', () => {
+    const withoutHeldRun = blocks.flatMap((block) => {
+      let held = false;
+      return block.filter((line) => {
+        const step = line.match(STEP_COMMAND)?.[1];
+        if (step === undefined) {
+          held ||= / --step( |$)/.test(line);
+          return false;
+        }
+        const missing = !held;
+        if (step !== 'next') held = false;
+        return missing;
+      });
+    });
+
+    expect(withoutHeldRun).toEqual([]);
   });
 });

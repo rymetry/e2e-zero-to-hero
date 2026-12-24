@@ -488,7 +488,7 @@ grep -m1 '<testsuites' "$OUT_FAIL/merged-attempt-${FAIL_ATTEMPT}/junit.xml"
 find "$OUT_FAIL/merged-attempt-${FAIL_ATTEMPT}/results" -name '*.png'
 ```
 
-次の出力は、失敗するテストがシャード 2 だけに入ったときの例です。どのシャードが失敗するか、失敗とスキップが何件かは、手元のテストの分かれ方で変わります。
+次の出力は、失敗するテストがシャード 2 だけに入ったときの例です。どのシャードが失敗するかは、手元のテストの分かれ方で変わります。JUnit の件数は全シャードのテストの合計で、同じ setup が複数のシャードで失敗しても 1 件にまとまります。[第 09 章](/chapters/09-authentication/)の解答例のように自分でサインインするテストは、失敗した数だけ `failures` に加わります。
 
 ```text
 {"index":1,"status":"passed","exitCode":0}
