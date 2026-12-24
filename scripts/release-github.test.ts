@@ -37,6 +37,31 @@ describe('checkRequiredCiPassed', () => {
     ).toBe(false);
   });
 
+  it.each([
+    [{ app: null }, false],
+    [{ app: { id: -1 } }, false],
+    [{ app: { id: 1 } }, true],
+    [{ head_sha: '2'.repeat(40) }, false],
+    [{ status: 'queued' }, false],
+    [{ conclusion: 'failure' }, false],
+  ] as const)(
+    'checks the same scoped rows as the sync guide: %j',
+    (patch, eligible) => {
+      const row = { ...successful, id: 11, ...patch };
+      for (const check_runs of [
+        [row, successful],
+        [successful, row],
+      ]) {
+        expect(
+          checkRequiredCiPassed('owner/repo', sha, () => ({
+            total_count: 2,
+            check_runs,
+          })),
+        ).toBe(eligible);
+      }
+    },
+  );
+
   it('rejects malformed app IDs even if there is a preceding success', () => {
     expect(
       checkRequiredCiPassed('owner/repo', sha, () => ({
