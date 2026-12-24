@@ -327,6 +327,32 @@ async function waitForScrollEnd(page) {
   );
 }
 
+// setViewportSize の指定は接続を切ると消え、移動先のページが別の幅でスクロール位置を決めてしまう。
+// ウィンドウの大きさは接続を切っても残る
+async function resizeWindow(page, { width, height }) {
+  const innerSize = () =>
+    page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  const matches = (inner) => inner.width === width && inner.height === height;
+
+  const inner = await innerSize();
+  if (matches(inner)) return;
+  const session = await page.context().newCDPSession(page);
+  const { windowId, bounds } = await session.send('Browser.getWindowForTarget');
+  await session.send('Browser.setWindowBounds', {
+    windowId,
+    bounds: {
+      width: width + bounds.width - inner.width,
+      height: height + bounds.height - inner.height,
+    },
+  });
+  await poll(
+    innerSize,
+    matches,
+    (actual) =>
+      `表示領域が ${actual.width}x${actual.height} です（期待: ${width}x${height}）。`,
+  );
+}
+
 const PAGE_COMMANDS = {
   goto: {
     usage: 'goto <パス> [期待するステータス]',
@@ -365,7 +391,7 @@ const PAGE_COMMANDS = {
     arity: [2, 2],
     async run(page, [width, height], state) {
       state.viewport = { width: Number(width), height: Number(height) };
-      await page.setViewportSize(state.viewport);
+      await resizeWindow(page, state.viewport);
       writeState(state);
       return page.evaluate(() => `${innerWidth}x${innerHeight}`);
     },
@@ -446,8 +472,7 @@ async function runPageCommand(name, args) {
   const browser = await loadChromium().connectOverCDP(state.cdpUrl);
   const page = browser.contexts()[0].pages()[0];
   page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-  // 表示領域の指定は接続を切ると戻るため、コマンドごとに適用する
-  await page.setViewportSize(state.viewport);
+  await resizeWindow(page, state.viewport);
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
