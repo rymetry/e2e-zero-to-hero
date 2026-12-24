@@ -135,8 +135,11 @@ function bashBlocks(mdx: string): string[][] {
       inBash = line.startsWith('```bash');
       if (inBash) blocks.push([]);
     }
-    // シェルは空白に続く `#` 以降を実行しないので、そこに書いた `--yes` などを引数として数えない。
-    else if (inBash) blocks.at(-1)?.push(line.replace(/\s+#.*/, ''));
+    // シェルは行頭か空白に続く `#` 以降を実行しないので、そこに書いた `--yes` などを引数として数えない。
+    else if (inBash) {
+      const command = line.replace(/(^|\s+)#.*/, '');
+      if (command) blocks.at(-1)?.push(command);
+    }
   }
   return blocks;
 }
@@ -153,6 +156,8 @@ describe('reader setup commands', () => {
       'npm install --save-dev in-prose',
       '```bash title="ターミナル"',
       'npx e2e@1.0.0 init',
+      '',
+      '# npm install --save-dev in-comment',
       'npx e2e@1.0.0 init --gateway none  # --yes',
       'open https://e2e.com/docs#top',
       '```',
