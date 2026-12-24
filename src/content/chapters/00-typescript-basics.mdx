@@ -66,7 +66,7 @@ console.log(join('tests', '01-setup-and-first-run'));
 node basics/01-import.ts
 ```
 
-**観察ポイント**: macOS / Linux では `tests/01-setup-and-first-run` と出ます（`join` は OS に合わせたパス区切りを使うため、Windows では `tests\01-setup-and-first-run` になります）。`join` という関数は自分で書いていません。`node:path` という標準モジュールが持っている関数を、`import { join } from '...'` で借りてきています。波括弧 `{ }` の中に、借りたい部品の名前を書きます。
+**観察ポイント**: macOS / Linux と、Windows の WSL では `tests/01-setup-and-first-run` と出ます（`join` は OS に合わせたパス区切りを使うため、WSL ではなく Windows の Node.js で直接実行すると `tests\01-setup-and-first-run` になります）。`join` という関数は自分で書いていません。`node:path` という標準モジュールが持っている関数を、`import { join } from '...'` で借りてきています。波括弧 `{ }` の中に、借りたい部品の名前を書きます。
 
 テストの先頭 2 行は、`@e2e-dev/web` から `test` を、`e2e` から `expect` を借りている、という意味です。
 
