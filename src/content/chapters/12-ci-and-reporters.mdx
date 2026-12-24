@@ -531,7 +531,7 @@ e2e merge-reports: missing shard 2 of 3; download the output of every shard from
 
 `--changed-since origin/main` と `@e2e-dev/decision` の「decision filter」を組み合わせると、変更に影響されないテストをモデルの判断で省けます。設定の詳細は [Test filters](https://e2e.com/docs/filters) を読んでください。
 
-フィルタがすべてのテストを省いたときは、エラーにならず終了コード 0 で終わります。`--grep` やタグの指定に一致するテストが無いときの `NO_TESTS`（終了コード 2）とは扱いが違います。ただし、この場合も `run.summary.executed` は 0 なので、第 7 節の `Ensure tests actually ran` の検査は失敗します。
+フィルタがすべてのテストを省いたときは、エラーにならず終了コード 0 で終わります。`--grep` やタグの指定に一致するテストが無いときは、`--pass-with-no-tests` を付けない限り `NO_TESTS`（終了コード 2）になるので、扱いが違います。ただし、フィルタがすべて省いた場合も `run.summary.executed` は 0 なので、第 7 節の `Ensure tests actually ran` の検査は失敗します。
 
 ## 参考ドキュメント
 
