@@ -119,11 +119,11 @@ site=.agents/skills/verify-e2e-zero-to-hero/scripts/site.mjs
 $site resize 390 844
 $site goto /curriculum/
 # 画面に収まらない要素
-if $site expect-in-view 'role=main'; then exit 1; fi
+$site expect-in-view 'role=main' 2>&1 | grep '全体が見えていません'
 # 検索の画面に隠れた要素
 $site expect-in-view 'role=heading[level=1]'
 $site click 'role=button[name="サイト内検索を開く"]'
-if $site expect-in-view 'css=h1'; then exit 1; fi
+$site expect-in-view 'css=h1' 2>&1 | grep '全体が見えていません'
 $site press Escape
 $site resize 1440 900
 SH
