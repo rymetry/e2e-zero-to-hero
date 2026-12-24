@@ -28,6 +28,23 @@ describe('checkRequiredCiPassed', () => {
     },
   );
 
+  it('uses the required check name on the requested commit and rejects ambiguous IDs before choosing a result', () => {
+    const query = (args: string[]) => {
+      const [command, path] = args;
+      expect(command).toBe('api');
+      const url = new URL(path, 'https://api.github.com/');
+      expect(url.pathname).toBe(`/repos/owner/repo/commits/${sha}/check-runs`);
+      expect(url.searchParams.get('check_name')).toBe('check');
+      return {
+        total_count: 2,
+        check_runs: [successful, { ...successful, conclusion: 'failure' }],
+      };
+    };
+    expect(() => checkRequiredCiPassed('owner/repo', sha, query)).toThrow(
+      'ID が不正または重複',
+    );
+  });
+
   it('rejects even a preceding required CI success if a returned check has a different name', () => {
     expect(
       checkRequiredCiPassed('owner/repo', sha, () => ({

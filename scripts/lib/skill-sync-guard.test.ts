@@ -1203,6 +1203,17 @@ describe('evaluatePostSyncCheck', () => {
     },
   );
 
+  it('reports unknown for a malformed list or missing row instead of inferring a missing run', () => {
+    for (const input of [null, {}, [null]]) {
+      const checkRuns = input as unknown as Parameters<
+        typeof evaluatePostSyncCheck
+      >[0]['checkRuns'];
+      expect(
+        evaluatePostSyncCheck({ newHeadSha: NEW_HEAD_SHA, checkRuns }),
+      ).toMatchObject({ state: 'unknown', runId: null });
+    }
+  });
+
   it('uses the highest matching check ID and ignores identified other apps', () => {
     const success = {
       name: 'check',

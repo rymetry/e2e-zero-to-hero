@@ -6198,6 +6198,33 @@ describe('releaseContext guide rendering, cumulative impact, and auto-deploy rea
     },
   );
 
+  it('omits bot settings for regular PRs and avoids auto-merge instructions without release context', () => {
+    const impact = analyzeImpact({
+      prFiles: [],
+      diffStatus: 'ok',
+      chapterOrder: CHAPTER_ORDER,
+    });
+    const pr = makePr({});
+    const regular = renderVerificationGuide({
+      pr,
+      impact,
+      evaluation: evaluateVerificationRecords({ pr, comments: [] }),
+      releaseContext: {
+        ...readyReleaseContext,
+        autoMergeStatus: { paused: true, reason: 'WORKFLOW_DISABLED' },
+      },
+    });
+    expect(regular).not.toContain('Dependabot 自動マージ設定');
+    const bot = makePr({ user: { login: 'dependabot[bot]', type: 'Bot' } });
+    const guide = renderVerificationGuide({
+      pr: bot,
+      impact,
+      evaluation: evaluateVerificationRecords({ pr: bot, comments: [] }),
+    });
+    expect(guide).toContain('Dependabot の更新内容を手動で確認');
+    expect(guide).not.toContain('自動マージの対象依存です');
+  });
+
   it('distinguishes genuine Dependabot PRs from other bots and renders accurate Dependabot guidance without demanding normal-PR memo', () => {
     // 1) isDependabotPr strictly requires type === 'Bot' and dependabot[bot] / dependabot login
     expect(
