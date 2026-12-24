@@ -146,6 +146,9 @@ test.describe('seeded todos', () => {
     await app.open('/todos'); // 開き直して表示を確かめる
 
     await expect(todosPage.items).toHaveCount(3);
+    await expect(todosPage.list.getByRole('checkbox', 'one')).toBeVisible();
+    await expect(todosPage.list.getByRole('checkbox', 'two')).toBeVisible();
+    await expect(todosPage.list.getByRole('checkbox', 'three')).toBeVisible();
     await expect(todosPage.remaining).toHaveText('3 remaining');
   });
 
