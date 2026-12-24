@@ -198,30 +198,20 @@ describe('reader step-run commands', () => {
     readText('../content/chapters/08-debugging.mdx'),
   ).filter((block) => block.some((line) => STEP_COMMAND.test(line)));
 
-  it('shows how to advance, finish and stop a held run', () => {
-    const commands = blocks.flat();
+  // 保持できる実行は 1 つだけで、`rest` と `stop` が終わらせる。
+  // 起動し直さずに操作を続けたり、終わらせずに次を起動したりすると、終了コード 2 になる。
+  it('shows finishing and stopping a held run in separate code blocks', () => {
+    const steps = blocks.map((block) =>
+      block.map((line) =>
+        /^npx e2e run .* --step$/.test(line)
+          ? 'start'
+          : (line.match(STEP_COMMAND)?.[1] ?? line),
+      ),
+    );
 
-    expect(commands).toContain('npx e2e run --step next');
-    expect(commands).toContain('npx e2e run --step rest');
-    expect(commands).toContain('npx e2e run --step stop');
-  });
-
-  // `rest` と `stop` は実行を終えるので、起動し直さずに続けた操作は終了コード 2 になる。
-  it('can run each code block from top to bottom', () => {
-    const withoutHeldRun = blocks.flatMap((block) => {
-      let held = false;
-      return block.filter((line) => {
-        const step = line.match(STEP_COMMAND)?.[1];
-        if (step === undefined) {
-          held ||= /^npx e2e run .* --step$/.test(line);
-          return false;
-        }
-        const missing = !held;
-        if (step !== 'next') held = false;
-        return missing;
-      });
-    });
-
-    expect(withoutHeldRun).toEqual([]);
+    expect(steps).toEqual([
+      ['start', 'next', 'rest'],
+      ['start', 'stop'],
+    ]);
   });
 });
