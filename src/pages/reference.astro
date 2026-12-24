@@ -340,7 +340,7 @@ const tocItems = [
                 </tr>
                 <tr>
                   <td class="mono-cell">--strict-cache</td>
-                  <td>記録をリプレイできなくなったときや、現在の鍵では記録が見つからず、同じステップの記録が別の鍵で残っているときに REPLAY_STALE で即失敗させる（CI 向け、未記録のステップと gap / truncated の記録ではモデルを呼ぶ）</td>
+                  <td>既存の記録をリプレイできないときと、鍵が変わって同じステップの古い記録だけがファイルストアに残るときに REPLAY_STALE で即失敗させる（CI 向け、未記録のステップや gap / truncated の記録ではモデルを呼ぶことがある）</td>
                 </tr>
                 <tr>
                   <td class="mono-cell">--no-cache</td>
