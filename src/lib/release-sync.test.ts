@@ -198,9 +198,10 @@ describe('reader step-run commands', () => {
     readText('../content/chapters/08-debugging.mdx'),
   ).filter((block) => block.some((line) => STEP_COMMAND.test(line)));
 
-  it('shows how to finish and how to stop a held run', () => {
+  it('shows how to advance, finish and stop a held run', () => {
     const commands = blocks.flat();
 
+    expect(commands).toContain('npx e2e run --step next');
     expect(commands).toContain('npx e2e run --step rest');
     expect(commands).toContain('npx e2e run --step stop');
   });
@@ -212,7 +213,7 @@ describe('reader step-run commands', () => {
       return block.filter((line) => {
         const step = line.match(STEP_COMMAND)?.[1];
         if (step === undefined) {
-          held ||= / --step( |$)/.test(line);
+          held ||= /^npx e2e run .* --step$/.test(line);
           return false;
         }
         const missing = !held;
