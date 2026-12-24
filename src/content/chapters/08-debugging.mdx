@@ -296,15 +296,15 @@ Paused (k3f9) at step 2
 
 標準入力または標準出力が TTY でない環境では、`--step` はテストをバックグラウンドで保持し、最初の停止ステップと画面ツリーを表示してすぐ戻ります。同じディレクトリから次のサブコマンドで操作します。
 
+ステップが 2 つだけのテストでは、`next` で最後まで進みます。出力に `The stepped run has ended.` と出たら実行は終わっているので、`rest` は不要です。
+
 ```bash
 npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step
 npx e2e run --step next   # 1 ステップ進めて次の停止点で戻る
 npx e2e run --step rest   # 残りを止めずに最後まで実行する
 ```
 
-テストが通れば `rest` は終了コード 0 を返し、ステップ実行も終わります。ステップが 2 つだけのテストでは、`next` で最後まで進みます。出力に `The stepped run has ended.` と出たら実行は終わっているので、`rest` は不要です。
-
-最後まで進めずに中断するときは、新しく起動し、停止中に `rest` の代わりに `stop` を実行します。
+テストが通れば `rest` は終了コード 0 を返し、ステップ実行も終わります。最後まで進めずに中断するときは、新しく起動し、停止中に `rest` の代わりに `stop` を実行します。
 
 ```bash
 npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step

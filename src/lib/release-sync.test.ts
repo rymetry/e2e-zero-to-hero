@@ -1,4 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { web } from '@e2e-dev/web';
+import { list } from 'e2e/runner';
 import { describe, expect, it } from 'vitest';
 import { PINNED_PACKAGES } from './release-lock';
 
@@ -215,24 +218,34 @@ describe('reader step-run commands', () => {
     ]);
   });
 
-  // `--grep` は、describe とテスト名を空白でつないだ文字列と照合される。
-  // `skip` などのオプションが付いたテストは、実行されるとは限らないので数えない。
-  it('starts only the first solution test in each code block', () => {
-    const solution = readText('../../solutions/08-debugging/fixed.e2e.ts');
-    const group = solution.match(/^describe\('(.+)',/m)?.[1];
-    const titles = [
-      ...solution.matchAll(/^ {2}test\(\s*'(.+)',\s*async/gm),
-    ].map(([, title]) => `${group} ${title}`);
-    const selected = blocks.map(([start]) => {
+  it('starts only the first solution test in each code block', async () => {
+    const started: { file: string; title: string }[][] = [];
+    // `list` は同時に 1 つしか呼べない。
+    for (const [start] of blocks) {
       const [, file, pattern] =
-        start.match(/^npx e2e run (\S+) --grep "(.+)" --step$/) ?? [];
-      return { file, titles: titles.filter((title) => title.match(pattern)) };
-    });
+        start.match(/^npx e2e run tests\/(\S+) --grep "(.+)" --step$/) ?? [];
+      const { pairs } = await list({
+        cwd: fileURLToPath(new URL('../../solutions/', import.meta.url)),
+        config: {
+          tests: ['08-debugging/*.e2e.ts'],
+          targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+        },
+        files: [file],
+        grep: [new RegExp(pattern)],
+      });
+      started.push(
+        pairs
+          .filter(({ disposition }) => disposition === 'run')
+          .map(({ file, title }) => ({ file, title })),
+      );
+    }
 
-    const first = {
-      file: 'tests/08-debugging/fixed.e2e.ts',
-      titles: [titles[0]],
-    };
-    expect(selected).toEqual([first, first]);
+    const first = [
+      {
+        file: '08-debugging/fixed.e2e.ts',
+        title: '1. fixed: use the name on screen',
+      },
+    ];
+    expect(started).toEqual([first, first]);
   });
 });
