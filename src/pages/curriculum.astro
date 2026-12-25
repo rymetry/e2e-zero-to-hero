@@ -45,7 +45,7 @@ const clientChaptersJson = JSON.stringify(
         は、決定論的なコードテストと自然言語の AI Agent ステップを 1 つのテストスイートに統合できるオープンソースの E2E テストフレームワークです。
       </p>
       <p class="workspace-roadmap">
-        まずは環境セットアップでテスト実行環境を整え、第 00〜05 章（AI モデル不要）でロケータ・アサーション・ネットワーク制御の基礎を固めます。第 06 章以降は AI Agent・リプレイキャッシュ・デバッグ・API テスト・CI/MCP・外部サービス連携・マルチセッションへと段階的に進みます（TypeScript 経験者は第 00 章をスキップできます）。AI モデルを設定せずに進める場合は、<a href="#no-model-path" class="lab-link">モデル不要の学習経路</a>を参照してください。
+        まずは環境セットアップでテスト実行環境を整え、第 00〜05 章（AI モデル不要）でロケータ・アサーション・ネットワーク制御の基礎を固めます。第 06 章以降は AI Agent・リプレイキャッシュ・デバッグ・API テスト・CI/MCP・外部サービス連携・マルチセッションへと段階的に進みます（TypeScript 経験者は第 00 章をスキップできます）。AI モデルを設定せずに進める場合は<a href="#no-model-path" class="lab-link">モデル不要の学習経路</a>を、Playwright 経験者が主要 API の違いや段階移行を先に確認したい場合は<a href="/reference/#from-playwright" class="lab-link">Playwright 経験者向けの差分・移行ガイド</a>を参照してください。
       </p>
     </header>
 
@@ -88,15 +88,18 @@ const clientChaptersJson = JSON.stringify(
     <!-- Segmented Filter (non-button selection control) -->
     <div class="filter-bar">
       <div class="segmented-control curriculum-filter" role="radiogroup" aria-label="章の絞り込み">
-        <button type="button" role="radio" aria-checked="true" data-filter="all">すべて</button>
-        <button type="button" role="radio" aria-checked="false" data-filter="no-model">モデル不要・任意</button>
-        <button type="button" role="radio" aria-checked="false" data-filter="uses-model">AI モデル使用</button>
-        <button type="button" role="radio" aria-checked="false" data-filter="incomplete">未完了</button>
+        <button type="button" role="radio" aria-checked="true" tabindex="0" data-filter="all">すべて</button>
+        <button type="button" role="radio" aria-checked="false" tabindex="-1" data-filter="no-model">モデル不要・任意</button>
+        <button type="button" role="radio" aria-checked="false" tabindex="-1" data-filter="uses-model">AI モデル使用</button>
+        <button type="button" role="radio" aria-checked="false" tabindex="-1" data-filter="incomplete">未完了</button>
       </div>
       <span class="filter-count tabular-nums" data-filter-count aria-live="polite">
         {chapters.length} / {chapters.length} 章を表示中
       </span>
     </div>
+    <p class="filter-notice" data-no-model-notice hidden>
+      一部モデルを使う第 08・11 章もモデルなしで実習できます。<a href="#no-model-path" class="lab-link">モデル不要の学習経路 →</a>
+    </p>
 
     <!-- Flat Curriculum List -->
     <section aria-label="カリキュラム一覧">
@@ -142,7 +145,7 @@ const clientChaptersJson = JSON.stringify(
     <section id="no-model-path" class="path-section" aria-labelledby="no-model-path-heading" data-no-model-path>
       <h2 id="no-model-path-heading" class="lab-heading">モデル不要の学習経路</h2>
       <p class="path-note">
-        AI モデルの API キーやサブスクリプションを用意せずに進める場合は、次の順番で実務の基礎から CI・外部サービス連携・マルチセッションまで学べます。「モデル不要・任意」の絞り込みはモデルなしで完走できる章（<code>モデル不要</code> と <code>モデル任意</code> の第 12・16 章）を表示します。一部だけモデルを使う第 08・11 章はこの絞り込みには出ないため、下のリンクから移動してください（上段の進捗率と「続きから再開」は全章基準です）。
+        AI モデルの API キーやサブスクリプションを用意せずに進める場合は、次の順番で実務の基礎から CI・外部サービス連携・マルチセッションまで学べます。「モデル不要・任意」の絞り込みはモデルなしで完走できる章（<code>モデル不要</code> と <code>モデル任意</code> の第 12・16 章）を表示します。一部だけモデルを使う第 08・11 章はこの絞り込みには出ないため、下のリンクから移動してください。同じく <code>一部モデル使用</code> の<a href="/chapters/14-coding-agents-mcp-bug-bash/" class="lab-link">第 14 章</a>（第 1〜3 節は e2e 側モデル不要だがコーディングエージェントが前提）と<a href="/chapters/a1-appendix-tools-and-settings/" class="lab-link">付録 A</a>（第 3〜6 節の環境変数・telemetry・<code>e2e/runner</code>・エコシステム案内はモデル不要）は主経路とは別に必要な節だけ参照する位置づけです（上段の進捗率と「続きから再開」は全章基準です）。
       </p>
 
       <div class="path-list">
@@ -381,6 +384,17 @@ const clientChaptersJson = JSON.stringify(
     color: var(--text-muted);
   }
 
+  .filter-notice {
+    margin: -0.5rem 0 1.25rem;
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+    max-width: 68ch;
+  }
+
+  .filter-notice[hidden] {
+    display: none;
+  }
+
   .chapter-list {
     border-top: 1px solid var(--border-hairline);
   }
@@ -616,6 +630,7 @@ const clientChaptersJson = JSON.stringify(
     const resetYes = document.querySelector<HTMLButtonElement>('[data-reset-yes]');
     const resetCancel = document.querySelector<HTMLButtonElement>('[data-reset-cancel]');
     const filterCountEl = document.querySelector<HTMLElement>('[data-filter-count]');
+    const noModelNoticeEl = document.querySelector<HTMLElement>('[data-no-model-notice]');
     const emptyEl = document.querySelector<HTMLElement>('[data-empty-message]');
 
     const filterRadios = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-filter]'));
@@ -651,13 +666,20 @@ const clientChaptersJson = JSON.stringify(
         fillEl.style.width = `${summary.percent}%`;
       }
 
+      const visibleChapters = filterChapters(chapters, activeFilter, completedSet);
+      const visibleSlugs = new Set(visibleChapters.map((ch) => ch.slug));
+
       if (resumeLink) {
         if (summary.completed > 0) {
           const target = getResumeChapter(chapters, completedSet);
           if (target) {
             const label = formatChapterShortLabel(target);
+            const hiddenByNoModel =
+              activeFilter === 'no-model' && !visibleSlugs.has(target.slug);
             resumeLink.href = getChapterUrl(target.slug);
-            resumeLink.textContent = `続きから再開（${label}） →`;
+            resumeLink.textContent = hiddenByNoModel
+              ? `続きから再開（全章基準: ${label}） →`
+              : `続きから再開（${label}） →`;
             resumeLink.hidden = false;
           }
         } else {
@@ -681,9 +703,6 @@ const clientChaptersJson = JSON.stringify(
         }
       }
 
-      const visibleChapters = filterChapters(chapters, activeFilter, completedSet);
-      const visibleSlugs = new Set(visibleChapters.map((ch) => ch.slug));
-
       for (const row of rows) {
         const slug = row.dataset.chapterRow;
         row.hidden = !(slug && visibleSlugs.has(slug));
@@ -692,20 +711,54 @@ const clientChaptersJson = JSON.stringify(
       if (filterCountEl) {
         filterCountEl.textContent = `${visibleChapters.length} / ${chapters.length} 章を表示中`;
       }
+      if (noModelNoticeEl) {
+        noModelNoticeEl.hidden = activeFilter !== 'no-model';
+      }
       if (emptyEl) {
         emptyEl.hidden = visibleChapters.length > 0;
       }
     }
 
+    const selectFilter = (radio: HTMLButtonElement, focusRadio = false) => {
+      const next = radio.dataset.filter as CurriculumFilter | undefined;
+      if (!next) return;
+      activeFilter = next;
+      for (const r of filterRadios) {
+        const selected = r === radio;
+        r.setAttribute('aria-checked', String(selected));
+        r.tabIndex = selected ? 0 : -1;
+      }
+      if (focusRadio) {
+        radio.focus();
+      }
+      render();
+    };
+
     for (const radio of filterRadios) {
       radio.addEventListener('click', () => {
-        const next = radio.dataset.filter as CurriculumFilter | undefined;
-        if (!next) return;
-        activeFilter = next;
-        for (const r of filterRadios) {
-          r.setAttribute('aria-checked', String(r === radio));
+        selectFilter(radio);
+      });
+
+      radio.addEventListener('keydown', (event) => {
+        const currentIndex = filterRadios.indexOf(radio);
+        if (currentIndex === -1) return;
+
+        let nextIndex = -1;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+          nextIndex = (currentIndex + 1) % filterRadios.length;
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+          nextIndex =
+            (currentIndex - 1 + filterRadios.length) % filterRadios.length;
+        } else if (event.key === 'Home') {
+          nextIndex = 0;
+        } else if (event.key === 'End') {
+          nextIndex = filterRadios.length - 1;
         }
-        render();
+
+        if (nextIndex >= 0) {
+          event.preventDefault();
+          selectFilter(filterRadios[nextIndex], true);
+        }
       });
     }
 

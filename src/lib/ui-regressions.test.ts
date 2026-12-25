@@ -1,0 +1,616 @@
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+import { extractAstroTsSnippets } from './astro-ts-snippets';
+import * as chapterUtils from './chapter-utils';
+import * as errorsModule from './errors';
+
+const SOLUTION_REVEAL_SOURCE = readFileSync(
+  new URL('../components/SolutionReveal.astro', import.meta.url),
+  'utf8',
+);
+const REFERENCE_SOURCE = readFileSync(
+  new URL('../pages/reference.astro', import.meta.url),
+  'utf8',
+);
+const CURRICULUM_SOURCE = readFileSync(
+  new URL('../pages/curriculum.astro', import.meta.url),
+  'utf8',
+);
+const ERRORS_PAGE_SOURCE = readFileSync(
+  new URL('../pages/errors.astro', import.meta.url),
+  'utf8',
+);
+const INDEX_SOURCE = readFileSync(
+  new URL('../pages/index.astro', import.meta.url),
+  'utf8',
+);
+
+interface FakeKeyEvent {
+  key: string;
+  defaultPrevented: boolean;
+  preventDefault(): void;
+}
+
+type EventListenerFn = (event: FakeKeyEvent) => void;
+
+class FakeElement {
+  readonly dataset: Record<string, string | undefined>;
+  readonly attributes = new Map<string, string>();
+  readonly style = { width: '' };
+  tabIndex: number;
+  hidden: boolean;
+  textContent = '';
+  href = '';
+  value = '';
+  checked = false;
+  private readonly listeners = new Map<string, EventListenerFn[]>();
+  private readonly onFocus: (el: FakeElement) => void;
+  private readonly queryMap = new Map<string, FakeElement[]>();
+
+  constructor(
+    options: {
+      dataset?: Record<string, string>;
+      tabIndex?: number;
+      hidden?: boolean;
+      attributes?: Record<string, string>;
+      onFocus?: (el: FakeElement) => void;
+    } = {},
+  ) {
+    this.dataset = { ...options.dataset };
+    this.tabIndex = options.tabIndex ?? 0;
+    this.hidden = options.hidden ?? false;
+    this.onFocus = options.onFocus ?? (() => {});
+    for (const [key, value] of Object.entries(options.attributes ?? {})) {
+      this.attributes.set(key, value);
+    }
+  }
+
+  registerQuery(selector: string, elements: FakeElement[]) {
+    this.queryMap.set(selector, elements);
+  }
+
+  querySelector(selector: string): FakeElement | null {
+    return this.queryMap.get(selector)?.[0] ?? null;
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    return this.queryMap.get(selector) ?? [];
+  }
+
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+
+  focus() {
+    this.onFocus(this);
+  }
+
+  addEventListener(type: string, listener: EventListenerFn) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  dispatchClick() {
+    const event: FakeKeyEvent = {
+      key: '',
+      defaultPrevented: false,
+      preventDefault() {
+        event.defaultPrevented = true;
+      },
+    };
+    for (const listener of this.listeners.get('click') ?? []) {
+      listener(event);
+    }
+  }
+
+  dispatchInput(nextValue: string) {
+    this.value = nextValue;
+    const event: FakeKeyEvent = {
+      key: '',
+      defaultPrevented: false,
+      preventDefault() {
+        event.defaultPrevented = true;
+      },
+    };
+    for (const listener of this.listeners.get('input') ?? []) {
+      listener(event);
+    }
+  }
+
+  dispatchKeydown(key: string): FakeKeyEvent {
+    const event: FakeKeyEvent = {
+      key,
+      defaultPrevented: false,
+      preventDefault() {
+        event.defaultPrevented = true;
+      },
+    };
+    for (const listener of this.listeners.get('keydown') ?? []) {
+      listener(event);
+    }
+    return event;
+  }
+}
+
+function extractAstroScript(source: string): string {
+  const match = source.match(/<script>([\s\S]*?)<\/script>/);
+  if (!match) {
+    throw new Error('Expected a <script> block in Astro component');
+  }
+  return match[1];
+}
+
+function runAstroScript(
+  astroSource: string,
+  env: {
+    document: FakeElement;
+    window?: { dispatchEvent: (event: unknown) => void };
+    modules?: Record<string, unknown>;
+  },
+) {
+  const scriptSource = extractAstroScript(astroSource);
+  const transpiled = ts.transpileModule(scriptSource, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText;
+
+  const customRequire = (specifier: string) => {
+    const mod = env.modules?.[specifier];
+    if (!mod) {
+      throw new Error(`Unexpected module import in Astro script: ${specifier}`);
+    }
+    return mod;
+  };
+
+  const runner = new Function(
+    'document',
+    'window',
+    'CustomEvent',
+    'require',
+    'exports',
+    transpiled,
+  );
+  runner(
+    env.document,
+    env.window ?? { dispatchEvent: () => {} },
+    class FakeCustomEvent {
+      readonly type: string;
+      readonly detail: unknown;
+      constructor(type: string, init?: { detail?: unknown }) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    },
+    customRequire,
+    {},
+  );
+}
+
+describe('SolutionReveal keyboard navigation (V-B01)', () => {
+  it('supports ArrowRight, ArrowLeft, Home, and End with roving tabindex and focus', () => {
+    let focused: FakeElement | null = null;
+    const onFocus = (el: FakeElement) => {
+      focused = el;
+    };
+
+    const tabs = ['0', '1', '2'].map(
+      (idx) =>
+        new FakeElement({
+          dataset: { solutionTab: idx },
+          tabIndex: idx === '0' ? 0 : -1,
+          attributes: { 'aria-selected': idx === '0' ? 'true' : 'false' },
+          onFocus,
+        }),
+    );
+    const panels = ['0', '1', '2'].map(
+      (idx) =>
+        new FakeElement({
+          dataset: { solutionPanel: idx },
+          hidden: idx !== '0',
+        }),
+    );
+
+    const reveal = new FakeElement();
+    reveal.registerQuery('[data-solution-tab]', tabs);
+    reveal.registerQuery('[data-solution-panel]', panels);
+
+    const doc = new FakeElement();
+    doc.registerQuery('[data-solution-reveal]', [reveal]);
+
+    runAstroScript(SOLUTION_REVEAL_SOURCE, { document: doc });
+
+    const rightEvent = tabs[0].dispatchKeydown('ArrowRight');
+    expect(rightEvent.defaultPrevented).toBe(true);
+    expect(focused).toBe(tabs[1]);
+    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual([
+      'false',
+      'true',
+      'false',
+    ]);
+    expect(tabs.map((t) => t.tabIndex)).toEqual([-1, 0, -1]);
+    expect(panels.map((p) => p.hidden)).toEqual([true, false, true]);
+
+    const endEvent = tabs[1].dispatchKeydown('End');
+    expect(endEvent.defaultPrevented).toBe(true);
+    expect(focused).toBe(tabs[2]);
+    expect(tabs.map((t) => t.tabIndex)).toEqual([-1, -1, 0]);
+    expect(panels.map((p) => p.hidden)).toEqual([true, true, false]);
+
+    const wrapRightEvent = tabs[2].dispatchKeydown('ArrowRight');
+    expect(wrapRightEvent.defaultPrevented).toBe(true);
+    expect(focused).toBe(tabs[0]);
+    expect(panels.map((p) => p.hidden)).toEqual([false, true, true]);
+
+    const wrapLeftEvent = tabs[0].dispatchKeydown('ArrowLeft');
+    expect(wrapLeftEvent.defaultPrevented).toBe(true);
+    expect(focused).toBe(tabs[2]);
+    expect(panels.map((p) => p.hidden)).toEqual([true, true, false]);
+
+    const homeEvent = tabs[2].dispatchKeydown('Home');
+    expect(homeEvent.defaultPrevented).toBe(true);
+    expect(focused).toBe(tabs[0]);
+    expect(panels.map((p) => p.hidden)).toEqual([false, true, true]);
+
+    const ignoredEvent = tabs[0].dispatchKeydown('Tab');
+    expect(ignoredEvent.defaultPrevented).toBe(false);
+    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual([
+      'true',
+      'false',
+      'false',
+    ]);
+  });
+});
+
+describe('curriculum radiogroup keyboard navigation and no-model UX (V-M12, V-M14, V-M16)', () => {
+  const sampleChapters = [
+    {
+      slug: 'setup',
+      order: -1,
+      chapterNumber: '準備',
+      part: 'setup',
+      modelRequirement: 'none',
+      estimatedMinutes: 10,
+    },
+    {
+      slug: '01-setup-and-first-run',
+      order: 1,
+      chapterNumber: '01',
+      part: 'part-1',
+      modelRequirement: 'none',
+      estimatedMinutes: 15,
+    },
+    {
+      slug: '06-agent-steps',
+      order: 6,
+      chapterNumber: '06',
+      part: 'part-1',
+      modelRequirement: 'required',
+      estimatedMinutes: 20,
+    },
+    {
+      slug: '08-debugging',
+      order: 8,
+      chapterNumber: '08',
+      part: 'part-1',
+      modelRequirement: 'partial',
+      estimatedMinutes: 25,
+    },
+    {
+      slug: '12-ci-and-reporters',
+      order: 12,
+      chapterNumber: '12',
+      part: 'part-1',
+      modelRequirement: 'optional',
+      estimatedMinutes: 30,
+    },
+  ];
+
+  function setupCurriculumDom(completed: string[]) {
+    let focused: FakeElement | null = null;
+    const onFocus = (el: FakeElement) => {
+      focused = el;
+    };
+
+    const root = new FakeElement({
+      dataset: { chapters: JSON.stringify(sampleChapters) },
+    });
+    const countEl = new FakeElement();
+    const remainingEl = new FakeElement();
+    const barEl = new FakeElement();
+    const fillEl = new FakeElement();
+    const resumeLink = new FakeElement({ hidden: true });
+    const resetTrigger = new FakeElement({ hidden: true });
+    const resetConfirm = new FakeElement({ hidden: true });
+    const resetYes = new FakeElement();
+    const resetCancel = new FakeElement();
+    const filterCountEl = new FakeElement();
+    const noModelNoticeEl = new FakeElement({ hidden: true });
+    const emptyEl = new FakeElement({ hidden: true });
+
+    const filters = ['all', 'no-model', 'uses-model', 'incomplete'] as const;
+    const filterRadios = filters.map(
+      (filter, idx) =>
+        new FakeElement({
+          dataset: { filter },
+          tabIndex: idx === 0 ? 0 : -1,
+          attributes: { 'aria-checked': idx === 0 ? 'true' : 'false' },
+          onFocus,
+        }),
+    );
+
+    const rows = sampleChapters.map(
+      (ch) => new FakeElement({ dataset: { chapterRow: ch.slug } }),
+    );
+    const checkboxes = sampleChapters.map(
+      (ch) => new FakeElement({ dataset: { curriculumCheckbox: ch.slug } }),
+    );
+
+    const doc = new FakeElement();
+    doc.registerQuery('[data-curriculum-root]', [root]);
+    doc.registerQuery('[data-progress-count]', [countEl]);
+    doc.registerQuery('[data-progress-remaining]', [remainingEl]);
+    doc.registerQuery('[data-progress-bar]', [barEl]);
+    doc.registerQuery('[data-progress-fill]', [fillEl]);
+    doc.registerQuery('[data-resume-link]', [resumeLink]);
+    doc.registerQuery('[data-reset-trigger]', [resetTrigger]);
+    doc.registerQuery('[data-reset-confirm]', [resetConfirm]);
+    doc.registerQuery('[data-reset-yes]', [resetYes]);
+    doc.registerQuery('[data-reset-cancel]', [resetCancel]);
+    doc.registerQuery('[data-filter-count]', [filterCountEl]);
+    doc.registerQuery('[data-no-model-notice]', [noModelNoticeEl]);
+    doc.registerQuery('[data-empty-message]', [emptyEl]);
+    doc.registerQuery('[data-filter]', filterRadios);
+    doc.registerQuery('[data-chapter-row]', rows);
+    doc.registerQuery('[data-curriculum-checkbox]', checkboxes);
+
+    const state = { completed: [...completed] };
+    runAstroScript(CURRICULUM_SOURCE, {
+      document: doc,
+      modules: {
+        '../lib/chapter-utils': chapterUtils,
+        '../lib/progress-store': {
+          loadProgress: () => ({
+            version: 1,
+            completed: [...state.completed],
+            updatedAt: '',
+          }),
+          saveProgress: (next: { completed: string[] }) => {
+            state.completed = [...next.completed];
+          },
+          resetProgress: () => {
+            state.completed = [];
+          },
+          toggleChapterCompletion: (
+            current: { version: 1; completed: string[]; updatedAt: string },
+            slug: string,
+          ) => ({
+            ...current,
+            completed: current.completed.includes(slug)
+              ? current.completed.filter((s) => s !== slug)
+              : [...current.completed, slug],
+          }),
+        },
+      },
+    });
+
+    return {
+      getFocused: () => focused,
+      filterRadios,
+      rows,
+      filterCountEl,
+      noModelNoticeEl,
+      resumeLink,
+    };
+  }
+
+  it('sets roving tabindex on filter radios in markup and navigates with arrow, Home, and End keys', () => {
+    expect(CURRICULUM_SOURCE).toContain(
+      'role="radio" aria-checked="true" tabindex="0" data-filter="all"',
+    );
+    expect(CURRICULUM_SOURCE).toContain(
+      'role="radio" aria-checked="false" tabindex="-1" data-filter="no-model"',
+    );
+
+    const dom = setupCurriculumDom([]);
+    expect(dom.noModelNoticeEl.hidden).toBe(true);
+
+    const right = dom.filterRadios[0].dispatchKeydown('ArrowRight');
+    expect(right.defaultPrevented).toBe(true);
+    expect(dom.getFocused()).toBe(dom.filterRadios[1]);
+    expect(dom.filterRadios.map((r) => r.getAttribute('aria-checked'))).toEqual(
+      ['false', 'true', 'false', 'false'],
+    );
+    expect(dom.filterRadios.map((r) => r.tabIndex)).toEqual([-1, 0, -1, -1]);
+    expect(dom.noModelNoticeEl.hidden).toBe(false);
+    expect(dom.filterCountEl.textContent).toBe('3 / 5 章を表示中');
+
+    const end = dom.filterRadios[1].dispatchKeydown('End');
+    expect(end.defaultPrevented).toBe(true);
+    expect(dom.getFocused()).toBe(dom.filterRadios[3]);
+    expect(dom.noModelNoticeEl.hidden).toBe(true);
+
+    const left = dom.filterRadios[3].dispatchKeydown('ArrowLeft');
+    expect(left.defaultPrevented).toBe(true);
+    expect(dom.getFocused()).toBe(dom.filterRadios[2]);
+
+    const home = dom.filterRadios[2].dispatchKeydown('Home');
+    expect(home.defaultPrevented).toBe(true);
+    expect(dom.getFocused()).toBe(dom.filterRadios[0]);
+    expect(dom.filterCountEl.textContent).toBe('5 / 5 章を表示中');
+  });
+
+  it('clarifies all-chapter scope on resume link when no-model filter hides the next chapter', () => {
+    const dom = setupCurriculumDom(['setup', '01-setup-and-first-run']);
+
+    expect(dom.resumeLink.hidden).toBe(false);
+    expect(dom.resumeLink.href).toBe('/chapters/06-agent-steps/');
+    expect(dom.resumeLink.textContent).toBe('続きから再開（第 06 章） →');
+
+    dom.filterRadios[1].dispatchClick();
+    expect(dom.noModelNoticeEl.hidden).toBe(false);
+    expect(dom.resumeLink.href).toBe('/chapters/06-agent-steps/');
+    expect(dom.resumeLink.textContent).toBe(
+      '続きから再開（全章基準: 第 06 章） →',
+    );
+
+    dom.filterRadios[0].dispatchClick();
+    expect(dom.noModelNoticeEl.hidden).toBe(true);
+    expect(dom.resumeLink.textContent).toBe('続きから再開（第 06 章） →');
+  });
+
+  it('keeps standard resume label under no-model filter when the resume target is visible', () => {
+    const dom = setupCurriculumDom(['setup']);
+
+    dom.filterRadios[1].dispatchClick();
+    expect(dom.resumeLink.href).toBe('/chapters/01-setup-and-first-run/');
+    expect(dom.resumeLink.textContent).toBe('続きから再開（第 01 章） →');
+  });
+
+  it('explains chapter 14 and appendix A separation in the no-model path guide and links to the Playwright migration guide', () => {
+    expect(CURRICULUM_SOURCE).toContain('data-no-model-notice');
+    expect(CURRICULUM_SOURCE).toContain(
+      '/chapters/14-coding-agents-mcp-bug-bash/',
+    );
+    expect(CURRICULUM_SOURCE).toContain(
+      '/chapters/a1-appendix-tools-and-settings/',
+    );
+    expect(CURRICULUM_SOURCE).toContain('/reference/#from-playwright');
+  });
+});
+
+describe('errors page radiogroup keyboard navigation (V-M14, V-M18)', () => {
+  it('sets roving tabindex on category radios and navigates with arrow, Home, and End keys', () => {
+    expect(ERRORS_PAGE_SOURCE).toContain("tabindex={idx === 0 ? '0' : '-1'}");
+
+    let focused: FakeElement | null = null;
+    const onFocus = (el: FakeElement) => {
+      focused = el;
+    };
+
+    const categories = [
+      'all',
+      'setup',
+      'locator',
+      'agent',
+      'runtime',
+      'config',
+    ];
+    const categoryButtons = categories.map(
+      (cat, idx) =>
+        new FakeElement({
+          dataset: { errorCategory: cat },
+          tabIndex: idx === 0 ? 0 : -1,
+          attributes: { 'aria-checked': idx === 0 ? 'true' : 'false' },
+          onFocus,
+        }),
+    );
+
+    const queryInput = new FakeElement();
+    const rows = errorsModule.ERROR_ENTRIES.map(
+      (entry) => new FakeElement({ dataset: { errorCode: entry.code } }),
+    );
+    const tbody = new FakeElement();
+    tbody.registerQuery('tr[data-error-code]', rows);
+    const countEl = new FakeElement();
+    const emptyEl = new FakeElement({ hidden: true });
+
+    const doc = new FakeElement();
+    doc.registerQuery('[data-error-query]', [queryInput]);
+    doc.registerQuery('[data-error-category]', categoryButtons);
+    doc.registerQuery('[data-error-tbody]', [tbody]);
+    doc.registerQuery('[data-error-count]', [countEl]);
+    doc.registerQuery('[data-error-empty]', [emptyEl]);
+
+    runAstroScript(ERRORS_PAGE_SOURCE, {
+      document: doc,
+      modules: { '../lib/errors': errorsModule },
+    });
+
+    const right = categoryButtons[0].dispatchKeydown('ArrowRight');
+    expect(right.defaultPrevented).toBe(true);
+    expect(focused).toBe(categoryButtons[1]);
+    expect(categoryButtons.map((b) => b.getAttribute('aria-checked'))).toEqual([
+      'false',
+      'true',
+      'false',
+      'false',
+      'false',
+      'false',
+    ]);
+    expect(categoryButtons.map((b) => b.tabIndex)).toEqual([
+      -1, 0, -1, -1, -1, -1,
+    ]);
+
+    const end = categoryButtons[1].dispatchKeydown('End');
+    expect(end.defaultPrevented).toBe(true);
+    expect(focused).toBe(categoryButtons[5]);
+    expect(categoryButtons[5].tabIndex).toBe(0);
+
+    const wrapRight = categoryButtons[5].dispatchKeydown('ArrowRight');
+    expect(wrapRight.defaultPrevented).toBe(true);
+    expect(focused).toBe(categoryButtons[0]);
+
+    queryInput.dispatchInput('見つからない');
+    const visibleCodes = rows
+      .filter((row) => !row.hidden)
+      .map((row) => row.dataset.errorCode);
+    expect(visibleCodes).toEqual(
+      expect.arrayContaining([
+        'CONFIG_NOT_FOUND',
+        'NO_TESTS',
+        'LOCATOR_NOT_FOUND',
+      ]),
+    );
+    expect(emptyEl.hidden).toBe(true);
+  });
+});
+
+describe('reference and home Playwright migration & snippet regressions (V-B02, V-M19)', () => {
+  it('waits for any remaining count before POST /api/reset in tests/fixtures.ts', () => {
+    const { snippets, issues } = extractAstroTsSnippets(
+      'src/pages/reference.astro',
+      REFERENCE_SOURCE,
+    );
+    expect(issues).toEqual([]);
+
+    const fixturesSnippet = snippets.find(
+      (snippet) => snippet.normalizedPath === 'tests/fixtures.ts',
+    );
+    expect(fixturesSnippet).toBeDefined();
+    expect(fixturesSnippet?.code).not.toContain('/^0 remaining$/');
+    expect(fixturesSnippet?.code).toContain('/^\\d+ remaining$/');
+  });
+
+  it('links chapter 14 in CLI section and clarifies deprecated requires option', () => {
+    expect(REFERENCE_SOURCE).toContain(
+      '/chapters/14-coding-agents-mcp-bug-bash/',
+    );
+    expect(REFERENCE_SOURCE).toContain(
+      '旧オプション <code>requires</code> は廃止',
+    );
+  });
+
+  it('provides Playwright API difference & migration guide on /reference/ and links from /', () => {
+    expect(REFERENCE_SOURCE).toContain('id="from-playwright"');
+    expect(REFERENCE_SOURCE).toContain('exact: true');
+    expect(REFERENCE_SOURCE).toContain('toBeOK()');
+    expect(REFERENCE_SOURCE).toContain('expect(browser).toHaveClass');
+    expect(REFERENCE_SOURCE).toContain('waitForPopup');
+    expect(REFERENCE_SOURCE).toContain(
+      '/chapters/a1-appendix-tools-and-settings/#5-runner-apie2erunner',
+    );
+    expect(REFERENCE_SOURCE).toContain(
+      'https://e2e.com/docs/migrate/playwright',
+    );
+    expect(REFERENCE_SOURCE).toContain('https://e2e.com/docs/migrate');
+    expect(INDEX_SOURCE).toContain('/reference/#from-playwright');
+  });
+});
