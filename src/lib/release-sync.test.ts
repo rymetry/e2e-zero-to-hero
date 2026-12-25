@@ -202,13 +202,14 @@ describe('reader setup commands', () => {
 
 describe('reader step-run commands', () => {
   const STEP_COMMAND = /^npx e2e run --step (next|rest|stop)$/;
-  const blocks = bashBlocks(
-    readText('../content/chapters/08-debugging.mdx'),
-  ).filter((block) => block.some((line) => STEP_COMMAND.test(line)));
+  const chapter = readText('../content/chapters/08-debugging.mdx');
 
   // 保持できる実行は 1 つだけで、`rest` と `stop` が終わらせる。
   // 起動し直さずに操作を続けたり、終わらせずに次を起動したりすると、終了コード 2 になる。
   it('shows finishing and stopping a held run in separate code blocks', () => {
+    const blocks = bashBlocks(chapter).filter((block) =>
+      block.some((line) => STEP_COMMAND.test(line)),
+    );
     const steps = blocks.map((block) =>
       block.map((line) =>
         /^npx e2e run .* --step$/.test(line)
@@ -223,12 +224,20 @@ describe('reader step-run commands', () => {
     ]);
   });
 
-  it('starts only the first solution test in each code block', async () => {
-    const started: { file: string; title: string }[][] = [];
+  it('starts only the first solution test with each step-run command', async () => {
+    const START_COMMAND =
+      /^npx e2e run tests\/(\S+) --grep "(.+)" --step(?: --headed)?$/;
+    const commands = bashCommands(chapter).filter(
+      (line) => / --step\b/.test(line) && !STEP_COMMAND.test(line),
+    );
+    const started: {
+      command: string;
+      tests: { file: string; title: string }[];
+    }[] = [];
     // `list` は同時に 1 つしか呼べない。
-    for (const [start] of blocks) {
-      const [, file, pattern] =
-        start.match(/^npx e2e run tests\/(\S+) --grep "(.+)" --step$/) ?? [];
+    for (const command of commands) {
+      expect(command).toMatch(START_COMMAND);
+      const [, file, pattern] = command.match(START_COMMAND) ?? [];
       const { pairs } = await list({
         cwd: fileURLToPath(new URL('../../solutions/', import.meta.url)),
         config: {
@@ -238,19 +247,20 @@ describe('reader step-run commands', () => {
         files: [file],
         grep: [new RegExp(pattern)],
       });
-      started.push(
-        pairs
+      started.push({
+        command,
+        tests: pairs
           .filter(({ disposition }) => disposition === 'run')
           .map(({ file, title }) => ({ file, title })),
-      );
+      });
     }
 
-    const first = [
-      {
-        file: '08-debugging/fixed.e2e.ts',
-        title: '1. fixed: use the name on screen',
-      },
-    ];
-    expect(started).toEqual([first, first]);
+    const first = {
+      file: '08-debugging/fixed.e2e.ts',
+      title: '1. fixed: use the name on screen',
+    };
+    expect(started).toEqual(
+      commands.map((command) => ({ command, tests: [first] })),
+    );
   });
 });
