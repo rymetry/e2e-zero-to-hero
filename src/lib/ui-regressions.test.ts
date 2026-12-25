@@ -40,10 +40,15 @@ const CHAPTER_PROGRESS_TOGGLE_SOURCE = readFileSync(
   new URL('../components/ChapterProgressToggle.astro', import.meta.url),
   'utf8',
 );
+const HEADER_SOURCE = readFileSync(
+  new URL('../components/Header.astro', import.meta.url),
+  'utf8',
+);
 
 interface FakeKeyEvent {
   key: string;
   defaultPrevented: boolean;
+  isComposing?: boolean;
   preventDefault(): void;
 }
 
@@ -62,6 +67,7 @@ class FakeElement {
   private readonly listeners = new Map<string, EventListenerFn[]>();
   private readonly onFocus: (el: FakeElement) => void;
   private readonly queryMap = new Map<string, FakeElement[]>();
+  private readonly idMap = new Map<string, FakeElement>();
 
   constructor(
     options: {
@@ -83,6 +89,14 @@ class FakeElement {
 
   registerQuery(selector: string, elements: FakeElement[]) {
     this.queryMap.set(selector, elements);
+  }
+
+  registerId(id: string, element: FakeElement) {
+    this.idMap.set(id, element);
+  }
+
+  getElementById(id: string): FakeElement | null {
+    return this.idMap.get(id) ?? null;
   }
 
   querySelector(selector: string): FakeElement | null {
@@ -138,10 +152,14 @@ class FakeElement {
     }
   }
 
-  dispatchKeydown(key: string): FakeKeyEvent {
+  dispatchKeydown(
+    key: string,
+    options: { defaultPrevented?: boolean; isComposing?: boolean } = {},
+  ): FakeKeyEvent {
     const event: FakeKeyEvent = {
       key,
-      defaultPrevented: false,
+      defaultPrevented: options.defaultPrevented ?? false,
+      isComposing: options.isComposing ?? false,
       preventDefault() {
         event.defaultPrevented = true;
       },
@@ -165,7 +183,10 @@ function runAstroScript(
   astroSource: string,
   env: {
     document: FakeElement;
-    window?: { dispatchEvent: (event: unknown) => void };
+    window?: {
+      dispatchEvent: (event: unknown) => void;
+      matchMedia?: (query: string) => { matches: boolean };
+    };
     modules?: Record<string, unknown>;
   },
 ) {
@@ -851,5 +872,229 @@ describe('ChapterProgressToggle switch pointer interaction (A F-06)', () => {
     )?.[1];
     expect(switchTrackBlock).toBeDefined();
     expect(switchTrackBlock).toContain('pointer-events: none;');
+  });
+});
+
+describe('Header mobile menu toggle and Escape key handling', () => {
+  function setupHeaderDom(
+    options: {
+      viewportWidth?: number;
+      withMatchMedia?: boolean;
+      withSearchModal?: boolean;
+      searchModalHidden?: boolean;
+    } = {},
+  ) {
+    let focused: FakeElement | null = null;
+    let toggleFocusCount = 0;
+    let viewportWidth = options.viewportWidth ?? 390;
+    const queriedMedia: string[] = [];
+
+    const menuToggle = new FakeElement({
+      attributes: {
+        'aria-expanded': 'false',
+        'aria-controls': 'mobile-nav-panel',
+        'aria-label': 'メニューを開く',
+      },
+      onFocus(el) {
+        focused = el;
+        toggleFocusCount += 1;
+      },
+    });
+    const mobilePanel = new FakeElement({ hidden: true });
+    const navLink = new FakeElement({
+      onFocus(el) {
+        focused = el;
+      },
+    });
+    const searchModal =
+      options.withSearchModal === false
+        ? null
+        : new FakeElement({ hidden: options.searchModalHidden ?? true });
+
+    const doc = new FakeElement();
+    doc.registerQuery('[data-mobile-menu-toggle]', [menuToggle]);
+    doc.registerId('mobile-nav-panel', mobilePanel);
+    if (searchModal) {
+      doc.registerId('search-modal', searchModal);
+    }
+
+    const matchMedia =
+      options.withMatchMedia === false
+        ? undefined
+        : (query: string) => {
+            queriedMedia.push(query);
+            const minMatch = query.match(/min-width:\s*(\d+)px/);
+            return {
+              matches: minMatch ? viewportWidth >= Number(minMatch[1]) : false,
+            };
+          };
+
+    runAstroScript(HEADER_SOURCE, {
+      document: doc,
+      window: {
+        dispatchEvent: () => {},
+        matchMedia,
+      },
+    });
+
+    return {
+      doc,
+      menuToggle,
+      mobilePanel,
+      navLink,
+      searchModal,
+      queriedMedia,
+      getFocused: () => focused,
+      getToggleFocusCount: () => toggleFocusCount,
+      setViewportWidth(nextWidth: number) {
+        viewportWidth = nextWidth;
+      },
+    };
+  }
+
+  it('toggles mobile menu open and closed with aria-expanded and aria-label updates', () => {
+    expect(HEADER_SOURCE).toContain('aria-expanded="false"');
+    expect(HEADER_SOURCE).toContain('aria-controls="mobile-nav-panel"');
+    expect(HEADER_SOURCE).toContain('aria-label="メニューを開く"');
+    expect(HEADER_SOURCE).toContain(
+      'id="mobile-nav-panel" class="mobile-nav-panel" hidden',
+    );
+
+    const dom = setupHeaderDom();
+    expect(dom.mobilePanel.hidden).toBe(true);
+    expect(dom.menuToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(dom.menuToggle.getAttribute('aria-label')).toBe('メニューを開く');
+
+    dom.menuToggle.dispatchClick();
+    expect(dom.mobilePanel.hidden).toBe(false);
+    expect(dom.menuToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(dom.menuToggle.getAttribute('aria-label')).toBe('メニューを閉じる');
+
+    dom.menuToggle.dispatchClick();
+    expect(dom.mobilePanel.hidden).toBe(true);
+    expect(dom.menuToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(dom.menuToggle.getAttribute('aria-label')).toBe('メニューを開く');
+  });
+
+  it('closes the open mobile menu on Escape and returns focus to the toggle button at narrow widths', () => {
+    const dom = setupHeaderDom({ viewportWidth: 819 });
+    dom.menuToggle.dispatchClick();
+    dom.navLink.focus();
+    expect(dom.getFocused()).toBe(dom.navLink);
+    expect(dom.getToggleFocusCount()).toBe(0);
+
+    const escapeEvent = dom.doc.dispatchKeydown('Escape');
+    expect(escapeEvent.defaultPrevented).toBe(true);
+    expect(dom.mobilePanel.hidden).toBe(true);
+    expect(dom.menuToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(dom.menuToggle.getAttribute('aria-label')).toBe('メニューを開く');
+    expect(dom.getFocused()).toBe(dom.menuToggle);
+    expect(dom.getToggleFocusCount()).toBe(1);
+    expect(dom.queriedMedia).toContain('(min-width: 820px)');
+
+    // トグルボタン上にフォーカスが残ったままでも Escape で閉じる
+    dom.menuToggle.dispatchClick();
+    const secondEscape = dom.doc.dispatchKeydown('Escape');
+    expect(secondEscape.defaultPrevented).toBe(true);
+    expect(dom.mobilePanel.hidden).toBe(true);
+    expect(dom.menuToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(dom.menuToggle.getAttribute('aria-label')).toBe('メニューを開く');
+    expect(dom.getToggleFocusCount()).toBe(2);
+  });
+
+  it('still handles Escape cleanly when matchMedia or #search-modal is absent', () => {
+    const dom = setupHeaderDom({
+      withMatchMedia: false,
+      withSearchModal: false,
+    });
+    dom.menuToggle.dispatchClick();
+    dom.navLink.focus();
+
+    const escapeEvent = dom.doc.dispatchKeydown('Escape');
+    expect(escapeEvent.defaultPrevented).toBe(true);
+    expect(dom.mobilePanel.hidden).toBe(true);
+    expect(dom.menuToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(dom.menuToggle.getAttribute('aria-label')).toBe('メニューを開く');
+    expect(dom.getFocused()).toBe(dom.menuToggle);
+  });
+
+  it('ignores non-Escape keys, closed menu, IME composition, and already-handled Escape events', () => {
+    const dom = setupHeaderDom({ viewportWidth: 390 });
+
+    const closedEscape = dom.doc.dispatchKeydown('Escape');
+    expect(closedEscape.defaultPrevented).toBe(false);
+    expect(dom.mobilePanel.hidden).toBe(true);
+    expect(dom.getToggleFocusCount()).toBe(0);
+
+    dom.menuToggle.dispatchClick();
+    dom.navLink.focus();
+
+    for (const key of ['Tab', 'Enter', 'ArrowDown']) {
+      const event = dom.doc.dispatchKeydown(key);
+      expect(event.defaultPrevented, key).toBe(false);
+      expect(dom.mobilePanel.hidden, key).toBe(false);
+      expect(dom.getFocused(), key).toBe(dom.navLink);
+      expect(dom.getToggleFocusCount(), key).toBe(0);
+    }
+
+    const composingEscape = dom.doc.dispatchKeydown('Escape', {
+      isComposing: true,
+    });
+    expect(composingEscape.defaultPrevented).toBe(false);
+    expect(dom.mobilePanel.hidden).toBe(false);
+    expect(dom.getFocused()).toBe(dom.navLink);
+    expect(dom.getToggleFocusCount()).toBe(0);
+
+    const handledEscape = dom.doc.dispatchKeydown('Escape', {
+      defaultPrevented: true,
+    });
+    expect(handledEscape.defaultPrevented).toBe(true);
+    expect(dom.mobilePanel.hidden).toBe(false);
+    expect(dom.getFocused()).toBe(dom.navLink);
+    expect(dom.getToggleFocusCount()).toBe(0);
+  });
+
+  it('does not interfere with SearchModal when #search-modal is open, and resumes once it closes', () => {
+    const dom = setupHeaderDom({
+      viewportWidth: 390,
+      searchModalHidden: false,
+    });
+    dom.menuToggle.dispatchClick();
+    dom.navLink.focus();
+
+    const escapeEvent = dom.doc.dispatchKeydown('Escape');
+    expect(escapeEvent.defaultPrevented).toBe(false);
+    expect(dom.mobilePanel.hidden).toBe(false);
+    expect(dom.menuToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(dom.menuToggle.getAttribute('aria-label')).toBe('メニューを閉じる');
+    expect(dom.getFocused()).toBe(dom.navLink);
+    expect(dom.getToggleFocusCount()).toBe(0);
+
+    if (!dom.searchModal) {
+      throw new Error('Expected #search-modal fixture');
+    }
+    dom.searchModal.hidden = true;
+    const secondEscape = dom.doc.dispatchKeydown('Escape');
+    expect(secondEscape.defaultPrevented).toBe(true);
+    expect(dom.mobilePanel.hidden).toBe(true);
+    expect(dom.menuToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(dom.menuToggle.getAttribute('aria-label')).toBe('メニューを開く');
+    expect(dom.getFocused()).toBe(dom.menuToggle);
+    expect(dom.getToggleFocusCount()).toBe(1);
+  });
+
+  it('does not trigger Escape close on desktop viewports (>= 820px)', () => {
+    const dom = setupHeaderDom({ viewportWidth: 820 });
+    dom.menuToggle.dispatchClick();
+    dom.navLink.focus();
+
+    const escapeEvent = dom.doc.dispatchKeydown('Escape');
+    expect(escapeEvent.defaultPrevented).toBe(false);
+    expect(dom.mobilePanel.hidden).toBe(false);
+    expect(dom.menuToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(dom.menuToggle.getAttribute('aria-label')).toBe('メニューを閉じる');
+    expect(dom.getFocused()).toBe(dom.navLink);
+    expect(dom.getToggleFocusCount()).toBe(0);
+    expect(dom.queriedMedia).toContain('(min-width: 820px)');
   });
 });
