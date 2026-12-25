@@ -71,6 +71,7 @@ function splitInlineCode(input: string): InlineSegment[] {
               type="button"
               role="radio"
               aria-checked={idx === 0 ? 'true' : 'false'}
+              tabindex={idx === 0 ? '0' : '-1'}
               data-error-category={cat.id}
             >
               {cat.label}
@@ -348,15 +349,46 @@ function splitInlineCode(input: string): InlineSegment[] {
     queryInput.addEventListener('input', updateTable);
   }
 
+  const selectCategory = (btn: HTMLButtonElement, focusButton = false) => {
+    const cat = btn.dataset.errorCategory as ErrorCategory | 'all' | undefined;
+    if (!cat) return;
+    activeCategory = cat;
+    for (const b of categoryButtons) {
+      const selected = b === btn;
+      b.setAttribute('aria-checked', String(selected));
+      b.tabIndex = selected ? 0 : -1;
+    }
+    if (focusButton) {
+      btn.focus();
+    }
+    updateTable();
+  };
+
   for (const btn of categoryButtons) {
     btn.addEventListener('click', () => {
-      const cat = btn.dataset.errorCategory as ErrorCategory | 'all' | undefined;
-      if (!cat) return;
-      activeCategory = cat;
-      for (const b of categoryButtons) {
-        b.setAttribute('aria-checked', String(b === btn));
+      selectCategory(btn);
+    });
+
+    btn.addEventListener('keydown', (event) => {
+      const currentIndex = categoryButtons.indexOf(btn);
+      if (currentIndex === -1) return;
+
+      let nextIndex = -1;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        nextIndex = (currentIndex + 1) % categoryButtons.length;
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        nextIndex =
+          (currentIndex - 1 + categoryButtons.length) % categoryButtons.length;
+      } else if (event.key === 'Home') {
+        nextIndex = 0;
+      } else if (event.key === 'End') {
+        nextIndex = categoryButtons.length - 1;
       }
-      updateTable();
+
+      if (nextIndex >= 0) {
+        event.preventDefault();
+        selectCategory(categoryButtons[nextIndex], true);
+      }
     });
   }
 </script>

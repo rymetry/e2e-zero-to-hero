@@ -186,11 +186,14 @@ const instanceId = `solution-${Math.random().toString(36).slice(2, 8)}`;
     const panels = Array.from(reveal.querySelectorAll<HTMLElement>('[data-solution-panel]'));
     if (tabs.length <= 1) continue;
 
-    const selectTab = (indexStr: string) => {
+    const selectTab = (indexStr: string, focusTab = false) => {
       for (const tab of tabs) {
         const selected = tab.dataset.solutionTab === indexStr;
         tab.setAttribute('aria-selected', String(selected));
         tab.tabIndex = selected ? 0 : -1;
+        if (selected && focusTab) {
+          tab.focus();
+        }
       }
       for (const panel of panels) {
         panel.hidden = panel.dataset.solutionPanel !== indexStr;
@@ -201,6 +204,30 @@ const instanceId = `solution-${Math.random().toString(36).slice(2, 8)}`;
       tab.addEventListener('click', () => {
         if (tab.dataset.solutionTab) {
           selectTab(tab.dataset.solutionTab);
+        }
+      });
+
+      tab.addEventListener('keydown', (event) => {
+        const currentIndex = tabs.indexOf(tab);
+        if (currentIndex === -1) return;
+
+        let nextIndex = -1;
+        if (event.key === 'ArrowRight') {
+          nextIndex = (currentIndex + 1) % tabs.length;
+        } else if (event.key === 'ArrowLeft') {
+          nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        } else if (event.key === 'Home') {
+          nextIndex = 0;
+        } else if (event.key === 'End') {
+          nextIndex = tabs.length - 1;
+        }
+
+        if (nextIndex >= 0) {
+          event.preventDefault();
+          const nextId = tabs[nextIndex].dataset.solutionTab;
+          if (nextId) {
+            selectTab(nextId, true);
+          }
         }
       });
     }

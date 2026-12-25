@@ -9,6 +9,7 @@ export interface ErrorEntry {
   fix: string;
   chapterSlug: string;
   chapterLabel: string;
+  keywords?: readonly string[];
 }
 
 export const ERROR_ENTRIES: readonly ErrorEntry[] = [
@@ -163,6 +164,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     fix: 'プロジェクトルートで実行しているか確認し、未作成なら `npx e2e init` で `e2e.config.ts` を生成します。',
     chapterSlug: '01-setup-and-first-run',
     chapterLabel: '第 01 章 セットアップと初回実行',
+    keywords: ['見つからない', 'タイポ'],
   },
   {
     code: 'CONFIG_LOAD_FAILED',
@@ -194,6 +196,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     fix: '`e2e.config.ts` の `tests` 設定とファイル名、コマンドの対象指定を確認し、0 件を許容したい場合のみ `--pass-with-no-tests` を付けます。',
     chapterSlug: '01-setup-and-first-run',
     chapterLabel: '第 01 章 セットアップと初回実行',
+    keywords: ['見つからない', 'タイポ'],
   },
   {
     code: 'NO_LAST_RUN',
@@ -366,6 +369,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     fix: 'トレースや `--step` で実際のアクセシビリティツリーを確認し、役割・名前・フィルタ条件を実画面に合わせます。',
     chapterSlug: '02-locators',
     chapterLabel: '第 02 章 ロケータ',
+    keywords: ['見つからない', 'タイポ'],
   },
   {
     code: 'LOCATOR_AMBIGUOUS',
@@ -418,7 +422,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
       'ビルトイン agent の `model` 未設定（`agent` フィクスチャ初回取得時）、GitHub Copilot の未提供モデル（初回のモデル呼び出し時）、および `e2e explore` でのモデル・判定手段不足（探索開始前）では、実行全体が終了コード 2 で止まります。一方、ビルトイン agent で `ai` パッケージが無い場合（設定から直接 `import` していれば `CONFIG_LOAD_FAILED`、直接 `import` しない構成では初回のライブモデル呼び出し時）はそのテストが失敗して終了コード 2 で終わります。`model` も判定手段も持たないカスタム executor でも、`act` と `assert` は動き、`waitFor` / `extract` の初回呼び出しでそのテストが失敗して終了コード 2 で終わります。',
     cause:
       'ビルトイン agent を使うのに `ai` パッケージが入っていない、`agents.<name>.model` が未設定（`executor` の無いエントリ、または `e2e explore` で executor の `extend` メソッドが無いときに代わりに動くビルトイン agent）、GitHub Copilot が指定したモデルをこのアカウントに提供していない、またはカスタム executor に `answer` が無く、エントリにも executor にも `judge` と `model` が無い、のいずれかです。`@e2e-dev/acp` の `claudeCode()` / `codex()` は自分で答える機能（`answer`）と探索用の拡張（`extend`）を持つため、`executor` だけの設定では起きません。',
-    fix: 'ビルトイン agent なら `ai` パッケージ（プロバイダを問わず必須）を導入して `agents.<name>.model` を設定し、GitHub Copilot ならプランが提供するモデル ID に替えます。カスタム executor なら、同じエントリに `judge` か `model` を足すか、executor に `answer` を実装します。',
+    fix: 'ビルトイン agent なら `ai` パッケージ（プロバイダを問わず必須）を導入して `agents.<name>.model` を設定し、GitHub Copilot ならプランが提供するモデル ID に替えます。カスタム executor なら、同じエントリに `judge` か `model` を足すか、executor に `answer` を実装します。モデルを使わずに進める場合は `--exclude-tag agent` を付けて agent テストを除外します。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
   },
@@ -428,10 +432,11 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     symptom:
       'AI モデル呼び出しが通信失敗・認証失敗・120 秒無応答などで失敗します。',
     cause:
-      'プロバイダの API キー環境変数が未設定または無効、レート制限超過、5xx 障害、あるいはモデル応答が 120 秒を超えました。',
-    fix: 'エラーに示された API キー環境変数（例: `AI_GATEWAY_API_KEY`）とプロバイダ稼働状況を確認し、`npx e2e doctor --check-model` を実行します。',
+      'プロバイダの API キー環境変数が未設定または無効（401）、サブスクリプションのトークン期限切れ、レート制限超過（429）、5xx 障害、あるいはモデル応答が 120 秒を超えました。',
+    fix: 'エラーに示された API キー環境変数（例: `AI_GATEWAY_API_KEY`）とプロバイダ稼働状況を確認し、トークン期限切れの場合は `npx e2e login <provider>` で再認証して `npx e2e doctor --check-model` を実行します。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
+    keywords: ['token'],
   },
   {
     code: 'MODEL_REFUSED',
@@ -684,7 +689,11 @@ export function filterErrorEntries(
       entry.code.toLowerCase().includes(normalizedQuery) ||
       entry.symptom.toLowerCase().includes(normalizedQuery) ||
       entry.cause.toLowerCase().includes(normalizedQuery) ||
-      entry.fix.toLowerCase().includes(normalizedQuery)
+      entry.fix.toLowerCase().includes(normalizedQuery) ||
+      (entry.keywords?.some((keyword) =>
+        keyword.toLowerCase().includes(normalizedQuery),
+      ) ??
+        false)
     );
   });
 }
