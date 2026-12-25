@@ -132,8 +132,10 @@ $site click 'role=main >> role=link[name="モデル不要の学習経路"]'
 $site expect-in-view 'role=main >> role=link[name=/runner API/]' 2>&1 | grep '全体が見えていません'
 test "${PIPESTATUS[0]}" -eq 1
 # 使えない大きさ
-$site resize 0 844 2>&1 | grep '1 以上の整数'
-test "${PIPESTATUS[0]}" -eq 1
+for width in 0 390.5 10001; do
+  $site resize "$width" 844 2>&1 | grep '整数で指定してください'
+  test "${PIPESTATUS[0]}" -eq 1
+done
 $site resize 1440 900
 # 読み込みから約 3 秒間は画面内に見え、スクロールが終わると画面の外にある要素。
 # sticky は画面内の位置が、inner はページのスクロール位置が、途中で変わらない。
