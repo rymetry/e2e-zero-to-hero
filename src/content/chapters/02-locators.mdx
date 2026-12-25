@@ -108,7 +108,7 @@ stdout | |web| tests/02-locators/locators.e2e.ts > prints the screen tree
 
 ロケータとは、このツリーの中の 1 行や画面上の要素を指す書き方です。**`getByRole` はこのツリーのロールと名前だけを見て**、HTML のクラス名や構造には頼りません（CSS セレクタで指すなら `browser.locator()` を使います）。なお、第 4 節の `getByText` や `getByPlaceholder` は DOM のテキストや属性を直接調べるため、`aria-hidden="true"` の付いた可視テキストや非表示 DOM も一致の対象になります。
 
-ただし、`listitem "Home"` や `status "0 remaining"` の行は例外です。引用符の中はその部品に表示されている文字で、名前ではありません。Web の `listitem` と `status` は中の文字を名前にしないので、`getByRole('listitem', 'Home')` や `getByRole('status', '0 remaining')` では見つかりません。名前の付いていない `listitem` や `status` は、`getByRole('listitem').filter({ hasText: 'Home' })` のように文字で絞ります（第 6 節）。項目の中のリンクなら `getByRole('link', 'Home')` で指せます。
+ただし、`listitem "Home"` や `status "0 remaining"` の行は例外です。引用符の中はその部品に表示されている文字で、名前ではありません。Web の `listitem` と `status` は中の文字を名前にしないので、`getByRole('listitem', 'Home')` や `getByRole('status', '0 remaining')` では見つかりません（`aria-label` などで明示的に名前が付いた `status` は第 2 引数で指定できます）。名前の付いていない `listitem` や `status` は、`getByRole('listitem').filter({ hasText: 'Home' })` のように文字で絞ります（第 6 節）。項目の中のリンクなら `getByRole('link', 'Home')` で指せます。
 
 先頭の `import` 行にも注目してください。第 01 章では `browser` フィクスチャを使ったため `test` を `@e2e-dev/web` から読み込みましたが、このファイルのように `browser` を使わないテストでは、`test` と `expect` をまとめて `e2e` から読み込みます。`@e2e-dev/web` から `test` を読み込むのは、`browser` フィクスチャを型付きで使うファイルだけです。
 
@@ -445,7 +445,7 @@ npx e2e run tests/02-locators
 3. ロールと名前で Sign in ボタンを押します。
 4. `alert` ロールの部品に "Invalid username or password" と出ていることを確認します。
 
-ヒント: ヘッダーにも "Sign in" という**リンク**があります。ロールを `button` にすれば区別できます。`getByText('Sign in')` だとどうなるか試してみてください。
+ヒント: ヘッダーにも "Sign in" という**リンク**があります。ロールを `button` にすれば区別できます。手順 3 のボタン押下を `getByText('Sign in')` に変えるとどうなるか試してみてください。
 
 `npx e2e run tests/02-locators` で全部通れば合格です。詰まったらページ下部の「解答例を見る」を開いて確認してください。
 
