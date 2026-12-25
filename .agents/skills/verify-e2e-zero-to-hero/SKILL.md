@@ -132,8 +132,8 @@ $site click 'role=main >> role=link[name="モデル不要の学習経路"]'
 $site expect-in-view 'role=main >> role=link[name=/runner API/]' 2>&1 | grep '全体が見えていません'
 test "${PIPESTATUS[0]}" -eq 1
 # 使えない大きさ
-for width in 0 390.5 10001; do
-  $site resize "$width" 844 2>&1 | grep '整数で指定してください'
+for size in '0 844' '390.5 844' '10001 844' '390 10001'; do
+  $site resize $size 2>&1 | grep '整数で指定してください'
   test "${PIPESTATUS[0]}" -eq 1
 done
 $site resize 10000 10000
