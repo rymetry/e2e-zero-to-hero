@@ -23,7 +23,7 @@ solutionFiles: []
 
 - [第 05 章](/chapters/05-app-and-browser/)・[第 09 章](/chapters/09-authentication/)・[第 10 章](/chapters/10-api-testing/)と[第 11 章](/chapters/11-page-objects-and-visual/)のモデル不要部分を終えていること（第 06〜07 章などモデルを使う章を飛ばしていても、この章はそのまま完走できます）。
 - ローカルの手順と第 7 節のシャード統合演習にモデルは不要です。GitHub 上で `agent` タグのテストまで走らせるのは任意で、Vercel AI Gateway などの API キーが要ります。
-- 第 7 節の演習では、`my-e2e-hands-on` を GitHub のリポジトリに push し、artifact のダウンロードに `gh`（GitHub CLI）、レポートの確認に `jq` を使います。
+- 第 3 節と第 7 節で JSON 確認に `jq`、第 7 節の演習では `my-e2e-hands-on` を GitHub のリポジトリに push して artifact を取得するために `gh`（GitHub CLI）を使います。初期状態の Linux / WSL に未導入の場合は、ディストリビューションのパッケージマネージャー（Ubuntu なら `sudo apt install jq gh` 等）で導入してください。
 
 ## 一緒にやってみる
 
@@ -145,7 +145,7 @@ export default defineConfig({
 });
 ```
 
-`htmlReporter()` を設定した後にテストを実行すると `.e2e/report.html` が生成され、`npx e2e report` でそのまま既定のブラウザに開けます（設定変更後にテストを走らせていないと、レポートが見つからず終了コード 2 で失敗します）。
+`htmlReporter()` を設定した後にテストを実行すると `.e2e/report.html` が生成され、`npx e2e report` でそのまま既定のブラウザに開けます（設定変更後にテストを走らせていないと、レポートが見つからず終了コード 2 で失敗します）。WSL やヘッドレス環境など既定ブラウザを自動起動できない端末では、生成された `.e2e/report.html`（出力先を変えた場合はそのパス）をブラウザで直接開くか、ローカル静的サーバー経由で表示してください。
 
 ```bash
 npx e2e run tests/04-test-structure/fixtures.e2e.ts
@@ -224,7 +224,10 @@ jobs:
           HAS_MODEL_KEY: ${{ secrets.AI_GATEWAY_API_KEY != '' }}
         run: |
           flags="--exclude-tag visual"
-          if [ "$HAS_MODEL_KEY" != "true" ]; then
+          if [ "$HAS_MODEL_KEY" = "true" ]; then
+            # コミット済みキャッシュの陳腐化や再試行による想定外課金を防ぐ
+            flags="$flags --strict-cache"
+          else
             flags="$flags --exclude-tag agent"
           fi
           echo "flags=$flags" >> "$GITHUB_OUTPUT"
@@ -240,6 +243,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-report
+          # reports/junit.xml は第 3 節の junit({ outputFile: 'reports/junit.xml' }) 前提（未設定なら .e2e/junit.xml）
           path: |
             .e2e/report.json
             reports/junit.xml
@@ -259,7 +263,7 @@ jobs:
 
 - **アプリの起動なし**。練習用アプリは公開 URL なので、config の既定のままで届きます。自分のアプリなら、ここで `app.command` で起動するか、ステージング／プレビューの `APP_URL` を渡します。
 - **ブラウザのインストール**。`npx e2e-web install chromium --with-deps` が、エンジンが要求する版の Chromium と OS のライブラリを入れます。
-- **Secrets の有無によるタグ除外の切り替え**。`AI_GATEWAY_API_KEY` が無ければ `--exclude-tag agent` を足します。モデルなしでもテストがパスする構成を既定にしています。
+- **Secrets の有無によるタグ除外と `--strict-cache` の切り替え**。`AI_GATEWAY_API_KEY` が無ければ `--exclude-tag agent` を足し、モデルなしでもテストがパスする構成を既定にしています。キーがあるときは `--strict-cache` を足し、コミット済みキャッシュの陳腐化や再試行による想定外のライブ課金を防ぎます（未記録のステップや `gap` / `truncated` な記録を除く。詳細は[第 07 章](/chapters/07-replay-cache/)）。
 - **config の出力先からの JUnit アップロード**。`--reporter list,junit` で選んでも、第 3 節の config 例にある `junit({ outputFile: 'reports/junit.xml' })` は設定を保ったまま使われるので、`junit.xml` は `.e2e/` ではなく `reports/` に出ます。config で `outputFile` を指定していなければ `.e2e/junit.xml` です。
 - **失敗時も含めた成果物（artifact）のアップロード**。`if: ${{ !cancelled() }}` で、失敗したときも `.e2e/results`（`trace.md`、スクリーンショット）を GitHub Actions の artifact として残します。失敗の調査は第 08 章と同じ手順で、ダウンロードした `trace.md` を読みます。upload-artifact は、`.` で始まるファイルと、`.` で始まるフォルダの中のファイルを隠しファイルとして扱い、既定では上げません。`.e2e/report.json` のように 1 つずつ指定したファイルも、`.e2e` の中にあるので対象になります。そのため、2 つのアップロードの両方に `include-hidden-files: true` を付けています（`npx e2e init --ci github-actions` が作るワークフローも同じ指定です）。なお、アップロードした artifact はリポジトリの読み取り権限を持つ人（公開リポジトリではだれでも）がダウンロードできるため、パスワード欄の伏せ字対象を除き、非公開にしたいデータをテスト画面に出さないようにします。
 - **アクションのコミット SHA 固定**。`actions/checkout` などのアクションを移動しうるタグ（`@v7`）ではなくコミット SHA で固定しているのは、タグの参照先が差し替わっても意図しないコードが実行されないようにするためです（バージョン番号はコメントで添え、更新は Dependabot などに任せます）。
@@ -270,7 +274,7 @@ jobs:
 
 1. push すると `Actions` タブに `e2e` が現れます。Secrets にキーが無ければ、`agent` と `visual` 以外のテスト（`smoke` などのタグ付きも含む）が走ってパスします。
 2. `agent` タグのテストも走らせたいなら、Vercel AI Gateway で API キーを作り、リポジトリの Secrets に `AI_GATEWAY_API_KEY` として登録します。
-3. `.e2e/cache/` をコミットしてあれば、CI は `read-only` で記録をリプレイし、初回試行で記録が一致した `act` はモデルを呼びません。別環境である CI でリプレイを一致させるには、`e2e.config.ts` の `projectId`（または `package.json` の `name`）を固定しておく必要があります（環境セットアップの `projectId: 'my-e2e-hands-on'` を残したままにします。後から足した場合はローカルで記録し直してからコミットします。[第 07 章](/chapters/07-replay-cache/)）。ただし `agent.assert` や `agent.waitFor` は毎回モデルを使い、リプレイできなかった `act` の引き継ぎや、非 strict で失敗後の再試行に入った場合（`missed retry`）はモデルが呼ばれます。リプレイできなくなった記録で費用がかかり続けるのを防ぐには、`--strict-cache` を足し、`REPLAY_STALE` で失敗させます（第 07 章。なお `--strict-cache` 下でも未記録や `gap` / `truncated` なステップはライブ実行されることがあります）。
+3. `.e2e/cache/` をコミットしてあれば、CI は `read-only` で記録をリプレイし、初回試行で記録が一致した `act` はモデルを呼びません。別環境である CI でリプレイを一致させるには、`e2e.config.ts` の `projectId`（または `package.json` の `name`）を固定しておく必要があります（環境セットアップの `projectId: 'my-e2e-hands-on'` を残したままにします。後から足した場合はローカルで記録し直してからコミットします。[第 07 章](/chapters/07-replay-cache/)）。ただし `agent.assert` や `agent.waitFor` は毎回モデルを使い、非 strict のままリプレイできなかった `act` の引き継ぎや失敗後の再試行（`missed retry`）に入るとモデルが呼ばれます。第 5 節のワークフロー例では、キーがある実行に `--strict-cache` を組み込んでおり、リプレイできなくなった記録を `REPLAY_STALE` で検知して止められます（第 07 章。なお `--strict-cache` 下でも未記録や `gap` / `truncated` なステップはライブ実行されることがあります）。
 4. config の `reporters` に `github()` を入れてあれば、PR を作ると `@e2e-dev/github` が結果のコメントを付け、再実行で同じコメントを更新します。`github()` が無ければコメントは付きません。
 
 また、アプリを Vercel にデプロイしている場合は、公式の [Vercel Previews ガイド](https://e2e.com/docs/ci/vercel-previews) の手順で `repository_dispatch`（`vercel.deployment.ready`）をトリガーにし、プレビュー URL に対してテストを流したり、本番リリースを Deployment Check でゲートしたりできます。
@@ -283,7 +287,7 @@ jobs:
 
 #### PR コメントを集約ジョブに移す
 
-シャードの各ジョブが `github()` を持つと、それぞれが自分のシャードの結果だけを報告します。マトリクスのジョブは同じ PR コメントを共有するので、最後に終わったシャードの結果で上書きされます（公式ドキュメントの [Pull request comments](https://e2e.com/docs/github#matrix-jobs) の「Matrix jobs」）。統合した結果を 1 回だけ投稿するため、第 3 節の config 例にある `github()` を `e2e.config.ts` の `reporters` から外し、集約ジョブだけが読む設定ファイルを作ります。
+シャードの各ジョブが `github()` を持つと、それぞれが自分のシャードの結果だけを報告します。マトリクスのジョブは同じ PR コメントを共有するので、最後に終わったシャードの結果で上書きされます（公式ドキュメントの [Pull request comments](https://e2e.com/docs/github#matrix-jobs) の「Matrix jobs」）。統合した結果を 1 回だけ投稿するため、第 3 節の config 例にある `github()` を `e2e.config.ts` の `reporters` から外し、集約ジョブだけが読む設定ファイルを作ります。第 3 節を飛ばして進んだ場合は、この設定で `@e2e-dev/github` をインポートするため、先に `npm install -D @e2e-dev/github` を実行しておいてください（未導入だと `CONFIG_LOAD_FAILED` になります）。また、第 3 節で `e2e.config.ts` に足した `junit` / `ctrf` / `htmlReporter` を残したままにすると各シャードジョブごとに個別ファイルが生成されるため、シャード構成では `e2e.config.ts` の `reporters` を `[list()]` だけにする（または `reporters` を外して既定の `list` に戻す）と整理できます。
 
 ```ts title="e2e.merge.config.ts"
 // 集約ジョブの e2e merge-reports だけが読む設定
@@ -577,4 +581,4 @@ e2e merge-reports: missing shard 2 of 3; download the output of every shard from
 - `--reporter list,json` は併用でき、`dot`・`line`・`ctrf`・`htmlReporter()`（`npx e2e report`）など用途に合ったレポーターを選べます。
 - ワークフローは `e2e init --ci` で生成でき、GitHub Actions や Vercel Previews とも連携できます。
 
-次の[第 13 章: explore](/chapters/13-explore/)では、テストを書かずにゴールだけ渡してアプリを探索させる `e2e explore` と、PR 差分を狙う `--changed-since` を扱います。
+次の[第 13 章: explore](/chapters/13-explore/)では、テストを書かずにゴールだけ渡してアプリを探索させる `e2e explore` と、PR 差分を狙う `--changed-since` を扱います。モデルを使わずに進めている場合は、第 13〜14 章を飛ばして[第 15 章: 外部サービス連携（services）](/chapters/15-services/)（ローカルの Testing Sandbox を用意しない場合は読むだけ）と[第 16 章: マルチセッションと単体自動化（@e2e-dev/core）](/chapters/16-core-and-multi-session/)へ進めます（第 14 章も第 1〜3 節の MCP と決定論テスト生成は e2e 側のモデル不要で試せます。全体の順番はカリキュラム一覧の[モデル不要の学習経路](/curriculum/#no-model-path)を参照してください）。
