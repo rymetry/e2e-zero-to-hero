@@ -136,6 +136,7 @@ for width in 0 390.5 10001; do
   $site resize "$width" 844 2>&1 | grep '整数で指定してください'
   test "${PIPESTATUS[0]}" -eq 1
 done
+$site resize 10000 10000
 $site resize 1440 900
 # 読み込みから約 3 秒間は画面内に見え、スクロールが終わると画面の外にある要素。
 # sticky は画面内の位置が、inner はページのスクロール位置が、途中で変わらない。
