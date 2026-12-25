@@ -524,7 +524,7 @@ HTTP(S) の `app.url` では既定の `app.identity` がオリジンとベース
 - [@e2e-dev/core リファレンス](https://e2e.com/docs/reference/core): `launch`、`Host`、`Session`、`SessionState`、`createAgent`（`cache.store` の型名 `CacheStore` を含む）の全オプションとエラー一覧。
 - [Errors リファレンス](https://e2e.com/docs/reference/errors): `isE2EError` で判定するエラーコード一覧（`WORKER_PROTOCOL`、`SESSION_INVALID`、`SESSION_MISMATCH`、`CANCELLED`、`RUNNER_NOT_INSTALLED` など）。
 - [Caching](https://e2e.com/docs/cache): `agent.act` の記録・リプレイ・自己修復と `cache.store`。
-- [config リファレンス（CacheConfig）](https://e2e.com/docs/reference/config#cacheconfig): 独自の `cache.store` を実装する際の `CacheStore` インターフェース定義（`writable`・`read`・`write`・`delete`）。
+- [config リファレンス（cache.store）](https://e2e.com/docs/reference/config#store) では、独自のキャッシュストアを設定する方法を確認できます。`CacheStore` の型定義は、教材の基準版に同梱されている `node_modules/e2e/docs/reference/config.mdx` の `CacheConfig` 節にあります。
 
 ## 自分でやってみる
 
