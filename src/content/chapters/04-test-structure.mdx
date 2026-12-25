@@ -133,6 +133,8 @@ npx e2e run tests/04-test-structure/structure.e2e.ts
 | `test.todo('タイトル')` | 未実装テストのプレースホルダ（`skip.cause: 'todo'`） | 本体は渡せない（渡すと `COLLECTION_ERROR`） |
 | `test.setTimeout(ms)` / `test.slow()` | 実行中のテスト（または `beforeEach` / `beforeAll`）のタイムアウトを変更・3 倍にする | `afterEach` や片付けからは呼べない |
 
+なお、同じ手順を複数のデータ行で繰り返す `test.each` は、[第 05 章](/chapters/05-app-and-browser/)の第 6 節で営業時間の境界テストの例とともに扱います。
+
 タグで絞って実行してみます。
 
 ```bash
@@ -270,9 +272,11 @@ npx e2e run tests/04-test-structure/steps.e2e.ts
 
 「todo が 3 件ある状態から始めたい」テストが何本もあるとします。毎回 `beforeEach` に書く代わりに、**フィクスチャ**として定義します。`tests/04-test-structure/fixtures.ts` を作ります（`.e2e.ts` ではないので、テストとしては拾われません）。
 
-ここで初めて TypeScript の<strong>型引数（ジェネリクス）</strong>と `use()` による制御の受け渡しが出てきます。読むときのポイントは 2 つだけです。
+ここで初めて TypeScript の<strong>型引数（ジェネリクス）</strong>やファイル間のモジュール共有、タプル、`use()` による制御の受け渡しが出てきます。コードを読むときのポイントは次のとおりです。
 
-- `base.extend<TodoFixtures, WorkerShared>({ ... })` の `<...>` には、自作するフィクスチャの名前と型を「1 つ目: テストごと」「2 つ目: ワーカーごと」の順で渡します。これでテスト本体の `async ({ seeded })` に自動で `string[]` の型が付きます。
+- `import { test as base }` の `as` は借りた名前に別名を付ける記法（使う側の `seededTest as test` も同じ）で、`export` は別のファイルから `import` できるように外へ公開する宣言です。
+- `base.extend<TodoFixtures, WorkerShared>({ ... })` の `<...>` には、自作するフィクスチャの名前と型を「1 つ目: テストごと」「2 つ目: ワーカーごと」の順で渡します。これでテスト本体の `async ({ seeded })` に自動で `string[]` の型が付きます。`auditLog: void` の `void` は「値を渡さない」ことを表す型で、`await use()` のように値なしの副作用専用フィクスチャに使います。
+- `[fn, { auto: true }]` や `[fn, { scope: 'worker' }]` のように関数と設定オブジェクトを並べた 2 要素の角括弧はタプル（要素の順と型が決まった配列）で、フィクスチャ本体にオプションを添えるときの書き方です。
 - 各フィクスチャ関数は `async ({ 既存フィクスチャ }, use) => { 準備; await use(渡す値); 後片付け; }` の形で動き、`await use(...)` で値を渡した後に後片付けへ戻ります。戻る時点はスコープごとに異なり、テストスコープ（`seeded` など）は各テストの終了後、worker スコープ（`runLabel` のような `{ scope: 'worker' }`）はワーカーの終了時（`afterAll` の後）に後片付けが動きます（公式ドキュメント [Share a fixture across a worker](https://e2e.com/docs/fixtures#share-a-fixture-across-a-worker)）。
 
 ```ts title="tests/04-test-structure/fixtures.ts"
@@ -434,7 +438,7 @@ STEP_NOT_AWAITED: the fixture "seeded" setup returned before test.step "Seed and
 
 一般会員向けの `memberTest` から、アカウント名だけを差し替えた管理者向けの `adminTest` を作るように、既存の worker フィクスチャを上書きしたい場面があります（同じ名前で定義すると上書きできる点は、第 5 節の観察ポイント 6 のとおりです）。このとき、上書きした値に直接・間接に依存する worker フィクスチャは互いに混ざらないよう、拡張のチェーン（`memberTest` の系統と、そこから `extend()` した `adminTest` の系統）ごとに別のインスタンスになります。
 
-`tests/04-test-structure/accounts.ts` を作ります。テストスコープのフィクスチャを追加しないため `base.extend` の第 1 型引数は `{}` にしており、`import type` と第 3 型引数 `typeof config` は下の小見出しで説明します。
+`tests/04-test-structure/accounts.ts` を作ります。テストスコープのフィクスチャを追加しないため `base.extend` の第 1 型引数は空のオブジェクト型 `{}` にしており、型だけを読み込む `import type` と値から型を取り出す第 3 型引数 `typeof config` は下の小見出しで説明します。
 
 ```ts title="tests/04-test-structure/accounts.ts"
 import { test as base } from 'e2e';
@@ -530,9 +534,9 @@ set up accountReport for admin on web
 
 #### config のターゲットから型を付ける: `typeof config`
 
-`memberTest` を作るときの `base.extend<{}, AccountWorker, typeof config>` の第 3 型引数は、config の型です。`accounts.ts` 先頭の `import type config from '../../e2e.config.ts'` は、config を実行時には読み込まず型を書く場所でだけ参照する記法で、`typeof config` によってその値から型を取り出します。`e2e` から借りた `base` に第 3 型引数 `typeof config` を渡すだけで、config のターゲット定義から組み込みフィクスチャの型（`platform` は単なる `string` ではなく `'web'`、Web ターゲットがあれば `browser` も型付き）が付きます。Web とモバイルを並べた複数ターゲット構成でも同じ書き方で扱えます。
+`memberTest` を作るときの `base.extend<{}, AccountWorker, typeof config>` の第 3 型引数は、config の型です。`accounts.ts` 先頭の `import type config from '../../e2e.config.ts'` は、config を実行時には読み込まず型を書く場所でだけ参照する記法で、型引数の位置に書く `typeof config` は JavaScript の実行時演算子ではなく「変数 `config` が持つ TypeScript の型そのもの」を取り出します。`e2e` から借りた `base` に第 3 型引数 `typeof config` を渡すだけで、config のターゲット定義から組み込みフィクスチャの型（`platform` は単なる `string` ではなく `'web'`、Web ターゲットがあれば `browser` も型付き）が付きます。Web とモバイルを並べた複数ターゲット構成でも同じ書き方で扱えます。
 
-環境セットアップどおり `e2e.config.ts` を `defineConfig({ ... })` で書いていれば、`typeof config` でそのままターゲットの型を取り出せます。`defineConfig` を使わない場合の書き方が `{ ... } as const satisfies E2EConfig` です。一方、`const config: E2EConfig = { ... }` のように型注釈を付けるとターゲットの型が失われ、`typeof config` を渡した行がエディタで次の型エラーになります。
+環境セットアップどおり `e2e.config.ts` を `defineConfig({ ... })` で書いていれば、`typeof config` でそのままターゲットの型を取り出せます。`defineConfig` を使わない場合の書き方が `{ ... } as const satisfies E2EConfig` です（詳しい意味は[第 05 章](/chapters/05-app-and-browser/)の第 7 節で扱います）。一方、`const config: E2EConfig = { ... }` のように型注釈を付けるとターゲットの型が失われ、`typeof config` を渡した行がエディタで次の型エラーになります。
 
 ```text
 The config's targets don't have inferred types because of a type annotation. Write the config with `as const satisfies E2EConfig` or `defineConfig` instead.

@@ -235,6 +235,8 @@ E2E_USER_ALICE_PASSWORD=wrongpass1 npx e2e run tests/09-authentication/billing.e
 
 アプリの起動コマンド（`app.command`）には環境変数が**そのままは渡りません**。渡るのは `PATH`、`HOME`、`TMPDIR` などの最小限と、`command.env` に書いたもの、`command.inheritEnv` に一致するものだけです。
 
+なお、e2e 自体は `.env` ファイルを自動で読み込みません。ローカルで環境変数を渡すときはシェルの `export` やコマンド前置を使うか、`.env` を使う場合は `e2e.config.ts` 先頭での `process.loadEnvFile()` や `node --env-file=.env`（または `NODE_OPTIONS=--env-file=.env`）で明示的に読み込んでください。`e2e init` が生成する `.gitignore` に `.env` は含まれないため、ローカルで `.env` を使うときは秘密情報の誤コミットを防ぐために `.gitignore` へ `.env` と `.env.*` を必ず追記してください。
+
 ### 4. telemetry
 
 CLI は匿名の利用データ（コマンド名、版、OS、実行件数と失敗コード）を送ります。テスト名、アプリの内容、認証情報は送りません。

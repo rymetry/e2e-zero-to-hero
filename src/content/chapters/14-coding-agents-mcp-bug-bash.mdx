@@ -7,7 +7,7 @@ summary: "同梱 skill、e2e mcp（locate / run_code / open_session の path と
 modelRequirement: "partial"
 estimatedMinutes: 40
 prerequisites:
-  - "第 13 章までを終えていること（一部モデルが必要）"
+  - "第 12 章までを終えていること（第 4 節の bug bash のみ第 13 章とモデルまたは @e2e-dev/acp が必要）"
 solutionFiles:
   - filename: "billing-by-agent.e2e.ts"
     lang: "ts"
@@ -23,7 +23,7 @@ solutionFiles:
 
 ## 前提
 
-- [第 13 章](/chapters/13-explore/)までを終えていること。
+- [第 12 章](/chapters/12-ci-and-reporters/)までを終えていること（第 4 節の bug bash のみ[第 13 章](/chapters/13-explore/)とモデルまたは `@e2e-dev/acp` が必要です）。
 - Claude Code（または Codex / Cursor / OpenCode）が使えること。この章の手順は Claude Code を例にします。
 - モデル: `e2e mcp` 自体にモデルは不要です。エージェントにテストを書かせる部分では、エージェント側のモデルを使います。e2e 側のモデル、または[第 06 章](/chapters/06-agent-steps/)の `@e2e-dev/acp` による `executor`（`claudeCode()` / `codex()`）が要るのは、agent ステップを含むテストを走らせるときと、bug bash で探索を走らせるときだけです。決定論のテストを書かせるだけならどちらも要りません。
 
@@ -87,6 +87,8 @@ End-to-end tests use e2e; read .claude/skills/e2e/SKILL.md before writing or run
 pnpm、Yarn、Bun のプロジェクトで登録を手で書くときも、表のコマンドを使います。たとえば `devEngines` で pnpm を指定したプロジェクトでは `npx e2e mcp` が `EBADDEVENGINES` で失敗し、MCP クライアントには `Connection closed` としか出ません。
 
 Codex で使う場合は、プロジェクトルートで `npx e2e init --yes --skills none --mcp .codex/config.toml` を実行して信頼するプロジェクトとして開き直し、`codex mcp list` で登録を確認してください。以下の例では引き続き Claude Code を使います。
+
+Windows + WSL 環境でプロジェクトを WSL 側に置いている場合は、コーディングエージェント（Claude Code / Codex や Cursor の WSL Remote）の起動と Git 操作を WSL 側へそろえてください。Windows ネイティブ側から WSL 上のディレクトリを直接開くと、`.claude/skills/e2e` の相対シンボリックリンクや WSL 内の Node.js / `e2e mcp` サーバーの境界で認識ずれや起動失敗が起きることがあります。
 
 `my-e2e-hands-on/` で Claude Code を起動すると、`open_session` / `tools` / `call` / `close_session` の 4 つの MCP ツールが使えます。サーバーにモデルは要りません。
 
@@ -303,7 +305,7 @@ Write an e2e test for upgrading to the Pro plan on the billing page, signed in a
 | 待ち方と AAA | `sleep` が無いか。途中の待機に `expect` を挟まず `locator.waitFor()` / `browser.waitForURL()` を使い、`expect`・`agent.assert` はテスト末尾にまとめているか。待たない `count()` / `isVisible()` で条件分岐や `test.skip` をしていないか | 02, 03, 05, 08 |
 | 構造と分離 | 1 ファイル 1 トップレベル `describe`、1 テスト 1 振る舞いか。共通の準備は `beforeEach` かフィクスチャか。共有データの後始末はテスト末尾ではなく `test.extend` の `try`/`finally` か。ターゲット絞り込みに廃止済みの `requires` ではなく `platforms` を使っているか | 04, 10 |
 | リスト操作・拒否・永続化 | 削除・編集・完了は 2 件以上用意して表示上の 2 番目を操作し、1 番目が不変と確認しているか。拒否テストはエラー文言だけでなく保護された状態（URL や未変更データ）も確認しているか。永続化する変更はリロード後も確認しているか | 02, 11 |
-| ゴールとパラメータ | `act` は 1 テスト 1 ゴールか。値は `{placeholder}` + `params` か（毎回変わる値は `unique()` で包み、元文字列を保持してアサートしているか）。画面の言葉を使っているか | 06, 07 |
+| ゴールとパラメータ | `act` は 1 テスト 1 ゴールか。値は `{placeholder}` + `params` か（第 09 章の資格情報のようにキー名と指示文だけで用途が一意な場合は `{...}` 省略可。毎回変わる値は `unique()` で包み、元文字列を保持してアサートしているか）。画面の言葉を使っているか | 06, 07 |
 | キャッシュ | `act` の後にリプレイ記録を確定させる確認（末尾のロケータ / ブラウザの `expect`、`agent.assert`、途中の `locator.waitFor()` / `browser.waitForURL()`、`agent.waitFor`）があるか（素の値の `expect`・`expect.poll`・`agent.extract` だけでは記録されない） | 07 |
 | 認証 | 状態を読むだけなら保存セッション（`session: 'alice'`）か。ほかのテストと同じ状態を取り合うなら `sid` を分けているか（第 09 章の方法 1 か 2）。パスワードを文字列で書いていないか | 09 |
 | API 呼び出し | 生 `fetch` ではなく組み込みの `request` フィクスチャと `expect(res).toBeOK()` を使っているか | 10 |
@@ -312,6 +314,8 @@ Write an e2e test for upgrading to the Pro plan on the billing page, signed in a
 
 直すべき点があれば、直してから「なぜそう直すか」をエージェントに伝えてください。skill に書かれていないプロジェクト固有のルールは、`AGENTS.md`（または `CLAUDE.md`）に書き足します。
 
+なお、`e2e init` が同梱する `SKILL.md` は、`e2e.config.ts` にモデルまたは `executor` が設定されている場合、通常の UI 操作を `agent.act` 優先で書く方針になっています。一方、このサイトではロケータ操作を主軸に置き、柔軟な判断や変更耐性が要る流れに `agent.act` を使う構成も扱っています。チームで「決定論的なロケータ操作を既定にし、`agent.act` を使う範囲を限定する」あるいは「同梱 skill どおり `agent.act` 優先にする」といった方針を統一したい場合は、その方針を `AGENTS.md`（または `CLAUDE.md`）へ明記してください。同梱 skill 自体は `e2e upgrade` で上書きされるため、チーム固有の規約は `AGENTS.md` / `CLAUDE.md` 側に書くのが確実です。
+
 ### 4. bug bash
 
 bug bash は、第 13 章の探索を**複数の観点で並列に**走らせ、finding ごとに再現テストで証明する運用です。docs 上はコーディングエージェントが行う手順として定義されています。
@@ -319,6 +323,8 @@ bug bash は、第 13 章の探索を**複数の観点で並列に**走らせ、
 ```text
 Bug bash the todo list, sign-in and billing pages of this app.
 ```
+
+そのまま実行すると既定の 5〜10 charter（各 `--max-steps 8`）で探索が並列に走るため、初めて試すときは下の「費用と契約枠の上限」のとおり、プロンプトに charter 数と `--max-steps` の上限を書き添えて小さく始めてください。
 
 このほか、Testing Sandbox の `/forms/layouts`・`/controls/tabs`・`/controls/inputs`・`/tables/smart-table`・`/board`・`/files`・`/practice/frames`・`/practice/network` などを対象にした bug bash も実践テーマとして活用できます。
 
@@ -334,10 +340,11 @@ Bug bash the todo list, sign-in and billing pages of this app.
 
 第 13 章で手でやったことを、エージェントが並列に、証明付きでやる、と理解してください。
 
-bug bash の前に押さえておく点が 2 つあります。
+bug bash の前に押さえておく点が 3 つあります。
 
 - アプリが**同時に複数の探索者**を受けられるか。練習用アプリは訪問者ごとにセッションが分かれるので問題ありません。自分のアプリで `app.command` を使うなら `reuseExisting: true`、またはポート `0` で探索ごとに起動させます。
 - **公開されていて他人が使うアプリでは、データを変える探索をしないでください**。
+- **費用と契約枠の上限**。[第 13 章](/chapters/13-explore/)の探索 1 回あたり数十万トークンが charter 数分（既定では 5〜10 回、合計で数百万トークンになり得ます）掛かります。API 従量課金でもサブスクリプションや ACP の利用枠でも消費が大きいため、初回は「charter は 2〜3 件まで、各探索は `--max-steps 3 --timeout 180000` 以内」のようにプロンプトで上限を明示して小さく始めてください。
 
 再現テストは直るまで失敗するので、不具合を直すまでは未追跡（コミットしない状態）にしておくか、コミットして残す場合はマージを止める通常の実行から外します。
 
@@ -366,9 +373,10 @@ git clone --depth 1 https://github.com/e2e-inc/e2e "$repo"
 mkdir -p ~/.cursor/plugins/local
 rm -rf ~/.cursor/plugins/local/e2e
 cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
+rm -rf "$repo"
 ```
 
-入れたら新しいセッションを始めます。Cursor では **Developer: Reload Window** を実行します。Codex と Cursor のプラグインには MCP サーバーも入っています。Claude Code のプラグインには入っていないので、MCP サーバーは第 2 節のとおりプロジェクトに登録します。
+入れたら新しいセッションを始めます。Cursor では **Developer: Reload Window** を実行します（Windows + WSL 環境では、Cursor WSL Remote 側と Windows 側でホームディレクトリが異なるため、起動元の環境に合わせた配置先へ置いてください）。Codex と Cursor のプラグインには MCP サーバーも入っています。Claude Code のプラグインには入っていないので、MCP サーバーは第 2 節のとおりプロジェクトに登録します。
 
 `e2e`、`create-verification-skill`、`migrate-to-e2e` の 3 つの skill が入ります。`create-verification-skill` は「このアプリの変更を確認する手順」を skill として書き出すもの、`migrate-to-e2e` は Playwright など既存スイートからの段階的移行です。詳しくは [Coding agents](https://e2e.com/docs/coding-agents) を読んでください。
 

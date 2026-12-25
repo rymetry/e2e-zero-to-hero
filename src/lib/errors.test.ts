@@ -139,11 +139,48 @@ describe('ERROR_ENTRIES', () => {
         entry.fix,
         entry.chapterSlug,
         entry.chapterLabel,
+        ...(entry.keywords ?? []),
       ]) {
         expect(value.trim().length).toBeGreaterThan(0);
         expect(value).not.toContain('\u2014');
         expect(value).not.toContain(' \u2013 ');
       }
+    }
+  });
+
+  it('guides no-model learners to exclude agent tests on MODEL_UNAVAILABLE', () => {
+    const entry = ERROR_ENTRIES.find(
+      ({ code }) => code === 'MODEL_UNAVAILABLE',
+    );
+    expect(entry?.fix).toContain('--exclude-tag agent');
+  });
+
+  it('finds MODEL_PROVIDER_FAILED for 401, 429, TOKEN, and expired-token queries', () => {
+    for (const query of ['401', '429', 'TOKEN', 'トークン期限切れ']) {
+      const matchedCodes = filterErrorEntries(ERROR_ENTRIES, query, 'all').map(
+        (entry) => entry.code,
+      );
+      expect(matchedCodes, query).toContain('MODEL_PROVIDER_FAILED');
+    }
+
+    const entry = ERROR_ENTRIES.find(
+      ({ code }) => code === 'MODEL_PROVIDER_FAILED',
+    );
+    expect(entry?.fix).toContain('npx e2e login');
+  });
+
+  it('finds CONFIG_NOT_FOUND, NO_TESTS, and LOCATOR_NOT_FOUND for Japanese not-found and typo queries', () => {
+    for (const query of ['見つからない', 'タイポ']) {
+      const matchedCodes = filterErrorEntries(ERROR_ENTRIES, query, 'all').map(
+        (entry) => entry.code,
+      );
+      expect(matchedCodes, query).toEqual(
+        expect.arrayContaining([
+          'CONFIG_NOT_FOUND',
+          'NO_TESTS',
+          'LOCATOR_NOT_FOUND',
+        ]),
+      );
     }
   });
 });
@@ -213,5 +250,35 @@ describe('filterErrorEntries', () => {
     ]);
     expect(filterErrorEntries(sampleEntries, 'alpha', 'locator')).toEqual([]);
     expect(filterErrorEntries(sampleEntries, 'nonexistent', 'all')).toEqual([]);
+  });
+
+  it('matches optional keywords case-insensitively and respects category filters', () => {
+    const entriesWithKeywords: readonly ErrorEntry[] = [
+      {
+        ...sampleEntries[0],
+        keywords: ['KeywordAlpha', 'SecondHint'],
+      },
+      {
+        ...sampleEntries[1],
+        keywords: [],
+      },
+      sampleEntries[2],
+    ];
+
+    expect(
+      filterErrorEntries(entriesWithKeywords, 'keywordalpha', 'all'),
+    ).toEqual([entriesWithKeywords[0]]);
+    expect(
+      filterErrorEntries(entriesWithKeywords, '  SECONDHINT ', 'all'),
+    ).toEqual([entriesWithKeywords[0]]);
+    expect(
+      filterErrorEntries(entriesWithKeywords, 'secondhint', 'setup'),
+    ).toEqual([entriesWithKeywords[0]]);
+    expect(
+      filterErrorEntries(entriesWithKeywords, 'secondhint', 'locator'),
+    ).toEqual([]);
+    expect(
+      filterErrorEntries(entriesWithKeywords, 'unmatched-term', 'all'),
+    ).toEqual([]);
   });
 });

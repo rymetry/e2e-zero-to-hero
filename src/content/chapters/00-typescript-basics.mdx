@@ -177,7 +177,7 @@ const title: string = 'Buy milk';         // title は文字列、と宣言
 function add(a: number, b: number): number { return a + b; }
 ```
 
-e2e のテストでは、型はほとんど自動で付きます。`{ app, browser }` と書けば、`app` に何ができるかエディタが教えてくれます。自分で型を書くのは、[第 04 章](/chapters/04-test-structure/)で自作フィクスチャを作るときと、[第 10 章](/chapters/10-api-testing/)で API の形を宣言するときくらいです。なお、Node.js が `.ts` を直接実行するときは型注釈を取り除いて動かすため、型の誤りを事前に見つけたい場合は[環境セットアップ](/chapters/setup/)の `tsconfig.json` とエディタ（または `npx tsc --noEmit`）を使います。
+e2e のテストでは、型はほとんど自動で付きます。`{ app, browser }` と書けば、`app` に何ができるかエディタが教えてくれます。自分で型を書くのは、[第 04 章](/chapters/04-test-structure/)で自作フィクスチャを作るとき、[第 05 章](/chapters/05-app-and-browser/)で別の設定ファイルに型を付けるとき、そして[第 10 章](/chapters/10-api-testing/)で API の形を宣言するときくらいです。別名インポート（`as`）や `export`、配列の分割代入など、この章に無い構文も初めて出てくる章でその都度補足します。なお、Node.js が `.ts` を直接実行するときは型注釈を取り除いて動かすため、型の誤りを事前に見つけたい場合は[環境セットアップ](/chapters/setup/)の `tsconfig.json` とエディタ（または `npx tsc --noEmit`）を使います。
 
 ## 参考ドキュメント
 

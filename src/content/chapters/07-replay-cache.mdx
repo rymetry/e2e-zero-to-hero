@@ -255,7 +255,9 @@ git status .e2e/cache
 
 ### 7. 費用の目安と CI でのプロバイダ選び
 
-この章の 1 回目は 12 回のモデル呼び出しで 54,500 トークンでした。サブスクリプション（ChatGPT、GitHub Copilot、OpenCode Console、SuperGrok の `spacexsi`）なら、ローカル実行を契約中のプランで賄えます（OpenCode Zen はワークスペースのクレジットから課金されます）。CI では基本的に API キーを使います（Vercel AI Gateway、OpenRouter、Anthropic、OpenAI、OpenCode Console の `OPENCODE_API_KEY` など）。
+この章の 1 回目は 12 回のモデル呼び出しで 54,500 トークンでした。サブスクリプション（ChatGPT、GitHub Copilot、OpenCode Go、SuperGrok の `spacexsi`）なら、ローカル実行を契約中のプランで賄えますが、追加課金が無くてもプランの利用回数やクォータ枠を消費します（OpenCode Zen はワークスペースのクレジットから課金されます）。`@e2e-dev/acp`（Claude Code / Codex）を使う場合も、ツール側のログイン方式に応じて定額プランの利用枠または API 従量課金を消費します。リプレイキャッシュを効かせておくことで、サブスクリプションや ACP の利用枠消費も抑えられます。
+
+`npx e2e login` で保存した認証情報は `$XDG_CONFIG_HOME/e2e/oauth.json`（未設定時は `~/.config/e2e/oauth.json`）に保管されます。接続済みのプロバイダは引数なしの `npx e2e login` で確認でき、削除したいときは `npx e2e logout <provider>`（引数なしなら一覧から選択）を実行します。なお、CI では基本的に API キーを使います（Vercel AI Gateway、OpenRouter、Anthropic、OpenAI、OpenCode Console の `OPENCODE_API_KEY` など）。
 
 - `act` 1 回: 4 回前後のモデル呼び出し、15,000〜20,000 トークン（画面の大きさで変わる）。
 - `assert` / `extract` 1 回: 1,000〜2,000 トークン。

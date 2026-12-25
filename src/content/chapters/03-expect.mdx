@@ -265,6 +265,13 @@ test('redirects an unauthenticated visitor from Billing to /login', async ({
 
 **観察ポイント**: `toHaveURL('/todos')` の相対パスは、config の `app.url` を基準に解決されます。公開 URL でもローカルでも同じテストが通るのはこのためです。
 
+要素の CSS クラスを確かめる `toHaveClass` も `expect(locator)` ではなく `expect(browser)` 側にあり、第 1 引数に対象のロケータ（`screen.getBy*` や `browser.locator`）、第 2 引数に期待するクラス文字列（`class` 属性全体の正規化後テキスト）または正規表現を取る 2 引数形式です。CSS の `class` 属性は Web 固有の仕組みであり、モバイルやデスクトップと共通の `expect(locator)` には置かず、`@e2e-dev/web` が提供する `browser` マッチャーとして用意されているためです。
+
+```ts
+// 構文例（第 1 引数に対象ロケータ、第 2 引数に期待するクラス文字列または正規表現）
+await expect(browser).toHaveClass(browser.locator('.card'), 'card active');
+```
+
 ### 7. タイムアウトを変える
 
 アプリより短い待ち時間を指定すると失敗します。

@@ -24,7 +24,7 @@ solutionFiles:
 ## 前提
 
 - [第 12 章](/chapters/12-ci-and-reporters/)までを終えていること。第 06 章で設定したモデル（`agents.default.model`）か、`@e2e-dev/acp` の `claudeCode()` / `codex()` を設定した agent が必要です。ACP の agent は、`model` が無くてもそのコーディングエージェントで探索します（[第 06 章](/chapters/06-agent-steps/)の「前提」）。
-- 1 回の探索で数十万トークンを使います。この章は `--max-steps 3 --timeout 180000` の小さな予算で進めます。
+- 1 回の探索で数十万トークンを使います。この章は `--max-steps 3 --timeout 180000`（`--timeout` の最小値である 3 分）の小さな予算で進めます。
 
 ## 一緒にやってみる
 
@@ -50,7 +50,7 @@ npx e2e explore --max-steps 3 --timeout 180000 'Explore the todo list like a car
 **観察ポイント**
 
 - モデルが自分で「ステップ」（1 つの小さな計画）を立て、操作し、気付いたことを finding として残します。通常のテストと違って、1 つのステップが失敗しただけでは止まりません。ただし、finding を伴わない失敗やブロックの回数が `passed` でリセットされないまま 3 回に達すると、予算が残っていても `stuck` で終了することがあります（ステップ予算を使い切った `exhausted` や、finding を記録した失敗は回数を増やさず、リセットもしません）。
-- `--max-steps 3` なので 3 ステップで終わりました（既定 8、最大 100）。時間の上限は `--timeout`（既定 10 分、最大 2 時間）です。
+- `--max-steps 3` なので 3 ステップで終わりました（最小 1、既定 8、最大 100）。時間の上限は `--timeout`（ミリ秒指定。最小 3 分 = `180000`、既定 10 分 = `600000`、最大 2 時間 = `7200000`）で、範囲外の値を指定すると `INVALID_CONFIG` になります。
 
 ### 2. 結果を読む
 
@@ -144,6 +144,8 @@ npx e2e explore --session alice --max-steps 3 --timeout 180000 'Explore the bill
 
 `--session alice` を付けると、第 09 章の setup テストだけを先に走らせてセッションを復元し、サインイン済みの状態から探索します。スクリーンショットのパスワード欄はマスクされます。これは secure field だからで、`fill` したかどうかとは関係ありません。アプリがほかの場所に表示した値は、そのままモデルに届きます。
 
+なお、`--session alice` を指定しても、`e2e explore` は `e2e.config.ts` の `credentials` に定義された**全アカウント**（アカウント名・ユーザー名・パスワードの `Secret` ハンドル）を各 charter ステップへパラメータとして渡します。一般ユーザーと管理者アカウントを同じ config に並べていると、探索の途中で別アカウントでサインインし直す可能性があるため、権限を分離したい場合は探索専用の config ファイル（`--config`）に必要なアカウントだけを定義してください。また、アカウント数が多すぎてステップパラメータの許容サイズ（`MAX_CREDENTIAL_BYTES`）を超えると、探索開始前に `INVALID_CONFIG` で失敗します。
+
 ### 5. PR の差分だけを狙って探索する（`--changed-since`）
 
 `--changed-since <ref>` を渡すことで**ブランチの変更箇所に絞った探索**ができます。
@@ -164,6 +166,10 @@ GitHub Actions で PR レビュー補助として組み込む例です。
 # .github/workflows/explore.yml
 on: pull_request
 
+concurrency:
+  group: explore-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   explore:
     runs-on: ubuntu-latest
@@ -183,6 +189,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 ```
 
+- `concurrency` に `cancel-in-progress: true` を入れておくと、同じ PR へ連続して push したときに古い探索ジョブが自動キャンセルされ、重複課金を防げます。さらに毎 push での自動起動自体を避けたい場合は、`pull_request` の `types: [labeled]` で特定ラベルが付いたときだけ実行する構成や、手動の `workflow_dispatch` 運用にしてください。
 - `fetch-depth: 0` が無いと浅いクローンでマージベースが取れず `INVALID_CHANGED_SINCE` で失敗します。
 - PR コメントを投稿するには、探索時に読み込む config の `reporters` に `github()`（`@e2e-dev/github`、第 12 章）が入っている必要があります。第 12 章第 7 節でシャードの重複投稿を防ぐため `github()` を `e2e.merge.config.ts` へ移したままにしている場合は、通常の `e2e.config.ts` には `github()` が無いためコメントが投稿されません。探索で `e2e.merge.config.ts` を再利用するなら、端末・CI ログへ進行状況も出すために `--reporter list` を併記します（`npx e2e explore --config e2e.merge.config.ts --reporter list --changed-since origin/${{ github.base_ref }} --max-steps 4`）。あるいは `reporters: ['list', github()]` を持つ探索専用の設定ファイルを分けます。同じジョブでテスト実行と探索を続けて動かす場合は、成果物の上書きを防ぐため `--output .e2e-explore` で出力先も分けます。
 - 探索の実行自体と PR コメントの投稿は別です。`github()` が無い設定やローカル実行・トークン未設定でも探索は動き、結果と `report.json` は出力されます（このワークフローでは、同一リポジトリ内の `pull_request` 実行で `pull-requests: write` と `GITHUB_TOKEN` があるときに PR コメントが投稿されます。fork 由来の PR では既定ではトークンが読み取り専用のため投稿に失敗します）。
@@ -221,7 +228,8 @@ jobs:
 
 | 症状 | 原因 | 直し方 |
 | --- | --- | --- |
-| 探索が 3 ステップで終わる、または `stuck` で止まる | `--max-steps` の上限に達した、または finding なしの失敗・ブロックが `passed` でリセットされないまま 3 回に達した（`exhausted` や finding 付きの失敗は回数を維持） | 予算不足なら `--max-steps`（既定 8、最大 100）と `--timeout` を調整。`stuck` なら `trace.md` で詰まった画面や認証不足を直す |
+| 探索が 3 ステップで終わる、または `stuck` で止まる | `--max-steps` の上限に達した、または finding なしの失敗・ブロックが `passed` でリセットされないまま 3 回に達した（`exhausted` や finding 付きの失敗は回数を維持） | 予算不足なら `--max-steps`（最小 1、既定 8、最大 100）と `--timeout`（最小 `180000` ms = 3 分、既定 10 分、最大 2 時間）を調整。`stuck` なら `trace.md` で詰まった画面や認証不足を直す |
+| `INVALID_CONFIG`（`--max-steps` / `--timeout` / `credentials`） | `--max-steps` が 1〜100 の範囲外、`--timeout` が `180000`〜`7200000`（ms）の範囲外、または `config.credentials` が多すぎて `MAX_CREDENTIAL_BYTES` を超過 | 範囲内の整数を指定する。アカウント過多なら探索専用 config に必要なアカウントだけ定義 |
 | `issue` が出て終了コード 1 | 仕様。issue は失敗扱い | 再現テストで確かめ、仕様なら無視してよい。CI では `continue-on-error: true` を検討 |
 | `INVALID_CHANGED_SINCE` | 浅いクローンで履歴が足りない、または ref 名が誤っている | CI の checkout に `fetch-depth: 0` を付ける |
 | finding のタイトルと `actual` が食い違う | モデルの要約の癖 | `actual` と `steps` を正とする |

@@ -41,7 +41,7 @@ export const test = base.extend<{ seed: void }, { apiToken: string }>({
       await base.step('Reset the todos', async () => {
         // sid cookie はページが最初に API を呼んだ後に付くので、残件数の表示を待ってから読む
         await app.open('/todos');
-        await screen.getByRole('status').filter({ hasText: /^0 remaining$/ }).waitFor();
+        await screen.getByRole('status').filter({ hasText: /^\\d+ remaining$/ }).waitFor();
         const sid = (await browser.cookies('/api/todos')).find((cookie) => cookie.name === 'sid')?.value;
         if (!sid) throw new Error('sid cookie is missing');
         // request は cookie を送らないので、ブラウザの sid をヘッダーで渡す
@@ -93,6 +93,7 @@ export default defineConfig({
 });`;
 
 const tocItems = [
+  { id: 'from-playwright', label: 'Playwright 経験者向け差分・移行' },
   { id: 'locators', label: 'ロケータ優先順' },
   { id: 'expect', label: 'expect マッチャー' },
   { id: 'request', label: 'request・ネットワーク' },
@@ -128,6 +129,65 @@ const tocItems = [
       </nav>
 
       <div class="ref-sections">
+        <!-- 0. Playwright API differences & migration -->
+        <section id="from-playwright" class="ref-section">
+          <h2 class="lab-heading">Playwright 経験者向けの主要 API 差分と段階移行</h2>
+          <p class="ref-lead">
+            Playwright 経験者が最初につまずきやすい既定値やシグネチャの違いをまとめています。既存スイートと共存させながら段階的に移行する場合は、<code>e2e/runner</code> の <code>openHost()</code>（<a href="/chapters/a1-appendix-tools-and-settings/#5-runner-apie2erunner" class="lab-link">付録 A 第 5 節</a>）や公式の <a href="https://e2e.com/docs/migrate/playwright" target="_blank" rel="noopener noreferrer" class="lab-link">Playwright 移行ガイド</a>・<a href="https://e2e.com/docs/migrate" target="_blank" rel="noopener noreferrer" class="lab-link">Migrate guides</a> を参照してください。
+          </p>
+
+          <div class="table-wrap">
+            <table class="ref-table">
+              <thead>
+                <tr>
+                  <th>項目</th>
+                  <th>Playwright</th>
+                  <th>e2e</th>
+                  <th>関連章</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="ref-topic-cell">文字列の一致既定</td>
+                  <td><code>getByRole</code> / <code>getByLabel</code> / <code>getByText</code> は大文字小文字を区別しない部分一致が既定</td>
+                  <td>文字列は完全一致（<code>exact: true</code> 既定、大文字小文字を区別）。部分一致は <code>&#123; exact: false &#125;</code> または <code>RegExp</code></td>
+                  <td class="ref-chapter-cell"><a href="/chapters/02-locators/" class="lab-link">第 02 章</a></td>
+                </tr>
+                <tr>
+                  <td class="ref-topic-cell"><code>page</code> の責務分割</td>
+                  <td>遷移・要素操作・ブラウザ制御を <code>page</code> へ集約</td>
+                  <td><code>app</code>（起動・遷移）・<code>screen</code>（共通ロケータと <code>tap()</code> 等の操作）・<code>browser</code>（Web 固有制御）へ分離</td>
+                  <td class="ref-chapter-cell"><a href="/chapters/02-locators/" class="lab-link">第 02 章</a>・<a href="/chapters/05-app-and-browser/" class="lab-link">第 05 章</a></td>
+                </tr>
+                <tr>
+                  <td class="ref-topic-cell"><code>toHaveClass</code> の形式</td>
+                  <td><code>await expect(locator).toHaveClass(expected)</code></td>
+                  <td><code>await expect(browser).toHaveClass(target, expected)</code>（Web 固有のため <code>expect(browser)</code> 側の 2 引数）</td>
+                  <td class="ref-chapter-cell"><a href="/chapters/03-expect/" class="lab-link">第 03 章</a></td>
+                </tr>
+                <tr>
+                  <td class="ref-topic-cell"><code>waitForPopup</code> のタブ</td>
+                  <td><code>page.waitForEvent('popup')</code> が別 <code>Page</code> を返し、元の <code>page</code> は移動しない</td>
+                  <td><code>await browser.waitForPopup(() =&gt; ...)</code> が新タブへアクティブ対象を自動切替</td>
+                  <td class="ref-chapter-cell"><a href="/chapters/05-app-and-browser/" class="lab-link">第 05 章</a></td>
+                </tr>
+                <tr>
+                  <td class="ref-topic-cell"><code>request</code> と <code>toBeOK()</code></td>
+                  <td><code>page.request</code> はブラウザと cookie 共有。<code>await expect(res).toBeOK()</code> は非同期、<code>res.status()</code> はメソッド</td>
+                  <td><code>request</code> は cookie 非共有（<code>browser.cookies()</code> からヘッダーへ渡す）。<code>expect(res).toBeOK()</code> は同期、<code>res.status</code> はプロパティ、JSON は <code>&#123; json &#125;</code></td>
+                  <td class="ref-chapter-cell"><a href="/chapters/10-api-testing/" class="lab-link">第 10 章</a></td>
+                </tr>
+                <tr>
+                  <td class="ref-topic-cell">既存スイートとの共存</td>
+                  <td><code>*.spec.ts</code> を Playwright Test で継続実行</td>
+                  <td><code>*.e2e.ts</code> と分けて併走でき、Playwright Test や Vitest 内から <code>openHost()</code> で段階導入可能</td>
+                  <td class="ref-chapter-cell"><a href="/chapters/a1-appendix-tools-and-settings/#5-runner-apie2erunner" class="lab-link">付録 A</a></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         <!-- 1. Locators -->
         <section id="locators" class="ref-section">
           <h2 class="lab-heading">ロケータ優先順と操作 API</h2>
@@ -225,7 +285,7 @@ const tocItems = [
                 </tr>
                 <tr>
                   <td class="mono-cell">expect(response).toBeOK()</td>
-                  <td>request フィクスチャ応答が 2xx であること</td>
+                  <td>request フィクスチャ等の応答が 2xx であること（同期マッチャー、await 不要）</td>
                 </tr>
                 <tr>
                   <td class="mono-cell">expect(fn).toPass() / expect.poll(fn, &#123; intervals &#125;)</td>
@@ -359,10 +419,11 @@ const tocItems = [
         <section id="cli" class="ref-section">
           <h2 class="lab-heading">CLI コマンドとステップ実行デバッグ</h2>
           <p class="ref-lead">
-            対話ステップ実行・HTML レポート閲覧やシャード統合・PR 差分ベースの自動探索を CLI から直接呼び出せます（詳細は
+            対話ステップ実行・HTML レポート閲覧やシャード統合・PR 差分ベースの自動探索・MCP サーバー起動を CLI から直接呼び出せます（詳細は
             <a href="/chapters/08-debugging/" class="lab-link">第 08 章</a>・
             <a href="/chapters/12-ci-and-reporters/" class="lab-link">第 12 章</a>・
-            <a href="/chapters/13-explore/" class="lab-link">第 13 章</a>）。
+            <a href="/chapters/13-explore/" class="lab-link">第 13 章</a>・
+            <a href="/chapters/14-coding-agents-mcp-bug-bash/" class="lab-link">第 14 章</a>）。
           </p>
 
           <div class="table-wrap">
@@ -415,7 +476,7 @@ const tocItems = [
         <section id="reporters" class="ref-section">
           <h2 class="lab-heading">フィクスチャ・test.step・プラットフォーム指定・レポーター</h2>
           <p class="ref-lead">
-            フィクスチャは遅延評価され、<code>requires</code> の代わりに <code>&#123; platforms: ['web'] &#125;</code> を指定します。手順は <code>await test.step(title, fn)</code> で名前を付けて入れ子にでき、フィクスチャでは <code>use()</code> をステップの外で呼びます（詳細は
+            フィクスチャは遅延評価され、プラットフォームの絞り込みには <code>&#123; platforms: ['web'] &#125;</code> を指定します（旧オプション <code>requires</code> は廃止）。手順は <code>await test.step(title, fn)</code> で名前を付けて入れ子にでき、フィクスチャでは <code>use()</code> をステップの外で呼びます（詳細は
             <a href="/chapters/04-test-structure/" class="lab-link">第 04 章</a>・
             <a href="/chapters/12-ci-and-reporters/" class="lab-link">第 12 章</a>）。
           </p>
@@ -521,13 +582,23 @@ const tocItems = [
     color: var(--text-muted);
   }
 
-  .ref-lead code {
+  .ref-lead code,
+  .ref-table code {
     font-size: var(--text-sm);
     background-color: var(--bg-surface);
     border: 1px solid var(--border-hairline);
     border-radius: 3px;
     padding: 0.1rem 0.35rem;
     color: var(--text-primary);
+  }
+
+  .ref-topic-cell {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .ref-chapter-cell {
+    white-space: nowrap;
   }
 
   .table-wrap {

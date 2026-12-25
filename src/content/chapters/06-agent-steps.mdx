@@ -37,6 +37,8 @@ solutionFiles:
 
 このほか、Claude Code や Codex のログインをそのまま使う `@e2e-dev/acp`、あるいは Vercel AI Gateway や OpenRouter、ローカル LLM（OpenAI 互換エンドポイント）も選べます。
 
+サブスクリプション（ChatGPT・GitHub Copilot・OpenCode Go・SuperGrok）を使う場合でも、契約プランの利用回数やクォータ枠を消費します（OpenCode Zen はワークスペースのクレジット、Claude Max / Team は月次 API クレジットから消費されます）。`@e2e-dev/acp`（Claude Code / Codex）はツール側のログイン方式にそのまま従うため、定額プランのログインならプランの利用枠、API キー認証なら従量課金枠を消費します。
+
 `@e2e-dev/acp` を使うときは、`agents.<name>.executor` に `claudeCode()` か `codex()` を設定します。パッケージと一緒に、Claude Code なら `@agentclientprotocol/claude-agent-acp`、Codex なら `@agentclientprotocol/codex-acp` のアダプタも入れておきます（無いと設定の読み込みが `INVALID_CONFIG` で失敗します）。この設定だけで、本章の `agent.act`・`agent.assert`・`agent.waitFor`・`agent.extract` と第 13 章の `e2e explore` がそのコーディングエージェントで動き、`agents.<name>.model` は要りません（公式ドキュメント [Subscriptions](https://e2e.com/docs/subscriptions#use-your-coding-agent) の「Use your coding agent」）。
 
 Claude Code なら、次のように入れて設定します。
@@ -68,6 +70,8 @@ Codex なら、アダプタに `@agentclientprotocol/codex-acp` を入れ、`cla
 npx e2e login openai
 ```
 
+保存した認証情報は `$XDG_CONFIG_HOME/e2e/oauth.json`（未設定時は `~/.config/e2e/oauth.json`）に保管されます。接続済みのプロバイダは引数なしの `npx e2e login` で確認でき、認証情報を削除したいときは `npx e2e logout openai`（または引数なしの `npx e2e logout`）を実行します。
+
 ビルトイン agent は利用するプロバイダによらず `ai` パッケージを必要とし（無いと `MODEL_UNAVAILABLE` になります）、`chatgpt()` はさらに内部で `@ai-sdk/openai` を読み込みます。環境セットアップでモデル設定に **Skip for now** を選んでいると、どちらも入っていません。まだなら次を実行します。
 
 ```bash
@@ -87,6 +91,7 @@ import { web } from '@e2e-dev/web';
 import { chatgpt } from 'e2e/oauth/chatgpt';
 import { gateway } from 'ai';
 
+// setup で作成した const app = ... はそのまま残す
 const model = process.env.AI_GATEWAY_API_KEY
   ? gateway('openai/gpt-6-luna-fast')
   : chatgpt('gpt-6-luna');
@@ -106,9 +111,13 @@ export default defineConfig({
 ```
 
 - `model` が `agent.*` の呼び出しを処理するモデルです。ローカルでは ChatGPT サブスクリプション（`chatgpt(...)`）、`AI_GATEWAY_API_KEY` があれば API 経由（`gateway(...)`）に切り替わります。SuperGrok を使う場合は `npx e2e login spacexsi` のうえで `grok('grok-4')` を指定します。
+- **`AI_GATEWAY_API_KEY` のみ使い `@ai-sdk/openai` を導入しない場合**: `import { chatgpt } from 'e2e/oauth/chatgpt'` は内部で `@ai-sdk/openai` を静的に読み込むため、その行を残したままだと実行時の分岐前に `CONFIG_LOAD_FAILED` で停止します。`ai` パッケージだけを入れて使う場合は、`import { chatgpt } from 'e2e/oauth/chatgpt'` の行と三項演算子の `chatgpt(...)` 側を外し、`const model = gateway('openai/gpt-6-luna-fast');` のみにしてください。
+- **ローカルでサブスクリプション枠に確実に固定したい場合**: 別用途で環境変数 `AI_GATEWAY_API_KEY` がシェルに残っていると、三項演算子では意図せず従量課金 API 側へ切り替わります。サブスクリプションだけで実行したいときは三項演算子を使わず `const model = chatgpt('gpt-6-luna');` のみを書き、実行先頭の `model ...` 表示で意図したプロバイダが使われているか確認してください。
 - `system` は「どう振る舞うか」の指示で、組み込みエージェントでは `act` のループ（および `{ explore: true }` を付けた `assert`）が読みます（通常の `assert`、`waitFor`、`extract` では使いません）。
 
 実行の先頭に出る `model chatgpt.responses/gpt-6-luna` が、この設定が読まれた印です。
+
+なお、e2e は `.env` ファイルを自動では読み込みません。API キーを環境変数で渡すときはシェルの `export` やコマンド前置を使うか、ローカルで `.env` を使う場合は `e2e.config.ts` 先頭での `process.loadEnvFile()` や `node --env-file=.env`（または `NODE_OPTIONS=--env-file=.env`）で明示的に読み込んでください。`e2e init` が生成する `.gitignore` には `.env` が含まれないため、ローカルで `.env` を使う場合は誤コミットを防ぐために `.gitignore` へ `.env` と `.env.*` を必ず追記してください。
 
 ### 2. `act`: ゴールを 1 つ渡し、結果を固定する
 
@@ -148,7 +157,7 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 **観察ポイント**
 
 - `agent.act` は、画面を読み、「入力欄に入れる」「ボタンを押す」という操作を自分で選び、ゴールに達したと判断したら戻ります。今回は 4 回モデルを呼び、2 つの操作をしました。
-- 値は `{title}` のように**プレースホルダ**にして `params` で渡します。文章に埋め込まない理由は[第 07 章](/chapters/07-replay-cache/)で分かります（キャッシュの鍵になります）。
+- 値は `{title}` のように**プレースホルダ**にして `params` で渡します。文章に埋め込まない理由は[第 07 章](/chapters/07-replay-cache/)で分かります（キャッシュの鍵になります）。なお、`params` は指示文とは別のブロックとしてモデルへ渡されるため、[第 09 章](/chapters/09-authentication/)の資格情報（`'sign in with the given credentials'` に `{ username, password }` を渡す場合）のようにキー名と指示文だけで用途が一意に伝わる場合は、文章中の `{...}` を省く書き方もできます。
 - `result.summary` はモデルが何をしたかの要約、`modelCalls` と `actions` が費やした量です。
 - 出力の最後に、このテストが使ったトークン数が出ます。`act` 1 回で 18,000 トークン程度です。費用の感覚を持ってください。
 
@@ -163,7 +172,14 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
 4. ✓ `expect.toHaveText` `getByRole("status")` (3ms)
 ```
 
-モデルが見ているのは[第 02 章](/chapters/02-locators/)の「ロールと名前のツリー」です。HTML も cookie も見ていません。だからモデルも `textbox "New todo"`、`button "Add"` という言葉で操作しています。
+モデルが見ているのは、基本は[第 02 章](/chapters/02-locators/)の「ロールと名前のツリー」と伏せ字済みの URL ですが、必要に応じてマスク済みスクリーンショットを取得することもあり、指示文や `params` も送られます（HTML 生ソースや cookie 値は見ません。秘密情報の扱いは[第 09 章](/chapters/09-authentication/)を参照してください）。だからモデルも `textbox "New todo"`、`button "Add"` という言葉で操作しています。
+
+外部モデルプロバイダへ送信される情報と、送信されない情報の全体像は次のとおりです。
+
+| 区分 | 内容 |
+| --- | --- |
+| 送信される情報 | 指示文、`params`（`Secret` 以外の値）、`context` / `agentContext`、`system`、テストタイトル、アクセシビリティツリー（登録済み秘密は `<secret:name>` に置換）、伏せ字済み URL、`act` 実行時の先行ステップ記録、要求時や `vision` 指定時のマスク済みスクリーンショット（パスワード欄などセキュア入力欄のみマスク）、[第 13 章](/chapters/13-explore/)の `--changed-since` 実行時のコミットメッセージ・差分・PR タイトルと本文 |
+| 送信されない情報 | 生の HTML ソース、HTTP ヘッダー、cookie 値、環境変数の値、`Secret` ハンドルの平文値（モデルには名前と用途のみ渡り、入力はランナーが直接行う） |
 
 **なぜ `act` の後に確認を書くのか**。`act` が「できた」と言っても、それはモデルの判断です。`expect(locator)` や `locator.waitFor()` は画面の事実です。`act` の後に続く確認（テスト末尾の `expect(locator)`・`expect(browser)`・`agent.assert`、途中の `locator.waitFor()` や `browser.waitForURL()`）が通ると、attempt の終わりに `act` の操作が**記録**されます（[第 07 章](/chapters/07-replay-cache/)）。後に確認が 1 つも無い `act` は新しい記録が保存されないため、記録が無い状態では毎回モデルを呼びます（既存の記録がある場合でも、`read-write` モードでは未確認のまま試行が終わると削除されます）。
 
@@ -186,6 +202,8 @@ modelCalls: 4 actions: 2 cache: { mode: 'missed', reason: 'no-entry', ... }
     // 表示上の 2 番目を操作する（新しい項目が末尾に追加されるリスト）
     await agent.act('mark {title} as done', { params: { title: targetTitle } });
 
+    // 楽観的更新の保存通信が終わるまでチェックボックスは無効化されるため、再有効化を待つ（第 03 章）
+    await expect(targetTodo).toBeEnabled();
     await expect(targetTodo).toBeChecked();
     await expect(screen.getByRole('checkbox', firstTitle)).not.toBeChecked();
     await expect(screen.getByRole('status')).toHaveText('1 remaining');
