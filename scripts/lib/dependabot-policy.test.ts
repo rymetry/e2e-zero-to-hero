@@ -361,9 +361,10 @@ describe('npm updates and peer resolution', () => {
       Object.assign(fixture[side], {
         overrides: { ...pins, 'parent@1.2.3>parser': '2.0.0' },
       });
-      expect(detectUpdatedNpmPackages(fixture).code).toBe(
-        'UNALLOWED_LOCKFILE_TOP_KEYS',
-      );
+      expect(detectUpdatedNpmPackages(fixture)).toMatchObject({
+        code: 'UNALLOWED_LOCKFILE_TOP_KEYS',
+        message: expect.stringMatching(/overrides.*package\.json/),
+      });
       Reflect.deleteProperty(fixture[side], 'overrides');
       expect(detectUpdatedNpmPackages(fixture).code).toBe(
         'UNALLOWED_LOCKFILE_TOP_KEYS',
