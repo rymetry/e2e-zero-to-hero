@@ -121,6 +121,13 @@ describe('ERROR_ENTRIES', () => {
     }
   });
 
+  it('distinguishes skipped tests from independent work after a worker crash', () => {
+    const entry = ERROR_ENTRIES.find(({ code }) => code === 'WORKER_CRASH');
+    expect(entry?.symptom).toBe(
+      '実行中のテストが失敗し、通常は同じファイルの残りのテストがスキップされます。別ファイルのテストや、同じファイルでも `parallel: true` などで実行単位が分かれたテストは続行できます。',
+    );
+  });
+
   it('has non-empty fields without em-dashes or spaced en-dashes', () => {
     expect(ERROR_ENTRIES.length).toBeGreaterThan(0);
 
