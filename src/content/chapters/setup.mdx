@@ -39,6 +39,8 @@ npm install
 npm install --save-dev --save-exact e2e@0.26.1 @e2e-dev/web@0.17.2 @e2e-dev/core@0.26.1
 ```
 
+なお、`e2e init` が生成する `.agents/`・`.claude/`・`AGENTS.md`・`CLAUDE.md`・`.mcp.json` 等はコーディングエージェント連携用のファイルであり、生成されただけでモデル呼び出しや課金は起きません（第 05 章までは触らずに進められます）。
+
 `e2e init` 直後は `tsconfig.json` を自動生成しません（テスト実行には不要ですが、初期化時に `No tsconfig.json; add one for editor completions on e2e.config.ts and tests/` と案内が出ます）。VS Code などのエディタで型補完や型チェックを有効にしたい場合は、任意で `@types/node`（CLI で `npx tsc --noEmit` も実行するなら `typescript` も合わせて `npm install -D typescript @types/node`）を導入し、最小限の `tsconfig.json` をプロジェクト直下へ置いておきます。
 
 ```json title="tsconfig.json"
@@ -179,6 +181,10 @@ export AI_GATEWAY_API_KEY="your-api-key"
 なお、`e2e` はプロジェクト直下の `.env` ファイルを自動では読み込みません。環境変数はシェルの `export` やコマンド前置で渡すか、`node --env-file=.env` や `e2e.config.ts` からの `process.loadEnvFile()` などで明示的に読み込む必要があります。また、`e2e init` が生成する `.gitignore` には `.env` が含まれないため、ローカルで `.env` を作成するときは API キーや認証情報の誤コミットを防ぐために `.gitignore` へ `.env` と `.env.*` を必ず追記してください。
 
 もし `NODE_UNSUPPORTED` や `APP_UNREACHABLE` などのエラーが出た場合は、[エラーコード逆引き](/errors/)を確認してください。
+
+## 匿名の利用統計（telemetry）
+
+`e2e` CLI は既定で匿名の利用統計（コマンド名・版・OS・実行件数と失敗コードなど）を送信します。テスト名・アプリの内容・秘密情報は送信されません。送信を止めたい場合は `npx e2e telemetry disable` を実行するか、環境変数 `E2E_TELEMETRY_DISABLED=1`（または `DO_NOT_TRACK=1`）を設定してください。送信内容の確認方法や CI での設定は[付録 A 第 4 節（telemetry）](/chapters/a1-appendix-tools-and-settings/#4-telemetry)を参照してください。
 
 ## 次のステップ
 

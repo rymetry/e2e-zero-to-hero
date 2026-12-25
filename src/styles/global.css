@@ -254,10 +254,6 @@
     font-size: 0.875rem;
   }
 
-  .expressive-code .frame {
-    box-shadow: none;
-  }
-
   /* Chapter & documentation prose (strict 3-size hierarchy, <= 65ch) */
   .chapter-prose {
     max-width: 65ch;
@@ -437,6 +433,189 @@
 
   .chapter-prose .expressive-code {
     margin: 1.5rem 0;
+  }
+
+  .expressive-code .frame {
+    box-shadow: none;
+  }
+
+  /* コピーボタンをホバーなしで常時表示し、Precision Lab のボタン設計へ揃える */
+  .expressive-code .copy {
+    z-index: 2;
+    align-items: center;
+  }
+
+  .expressive-code .copy [aria-live] {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-end: calc(100% + 0.375rem);
+    transform: translateY(-50%);
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+  }
+
+  .expressive-code .copy button {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 4px;
+    opacity: 1;
+    background-color: var(--bg-elevated);
+    transition:
+      color 160ms var(--ease-precision),
+      border-color 160ms var(--ease-precision),
+      background-color 160ms var(--ease-precision),
+      opacity 160ms var(--ease-precision);
+  }
+
+  .expressive-code .copy button::before {
+    border-color: var(--border-control);
+    opacity: 1;
+    transition: border-color 160ms var(--ease-precision);
+  }
+
+  .expressive-code .copy button::after {
+    margin: 0.45rem;
+    background-color: var(--text-muted);
+    transition: background-color 160ms var(--ease-precision);
+  }
+
+  .expressive-code .copy button:hover,
+  .expressive-code .copy button:focus-visible {
+    opacity: 1;
+  }
+
+  .expressive-code .copy button:hover::before,
+  .expressive-code .copy button:focus-visible::before {
+    border-color: var(--accent);
+  }
+
+  .expressive-code .copy button:hover::after,
+  .expressive-code .copy button:focus-visible::after {
+    background-color: var(--text-primary);
+  }
+
+  .expressive-code .copy button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .expressive-code .copy .feedback {
+    white-space: nowrap;
+    line-height: 1.4;
+    padding: 0.1875rem 0.625rem;
+    border-radius: 4px;
+    margin-inline-end: 0;
+    font-weight: 500;
+  }
+
+  /* ヘッダー付きフレーム（ファイルタブ・ターミナル枠）ではコピーボタンをヘッダー右端へ配置する */
+  .expressive-code .frame.has-title,
+  .expressive-code .frame.is-terminal {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .expressive-code .frame.has-title > .header,
+  .expressive-code .frame.is-terminal > .header {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    min-height: 2.5rem;
+  }
+
+  .expressive-code .frame.is-terminal > .header {
+    padding-inline: 3.75rem;
+    text-align: center;
+  }
+
+  .expressive-code .frame.is-terminal > .header .title {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .expressive-code .frame.has-title:not(.is-terminal) > .header {
+    align-items: stretch;
+    padding-inline-end: 2.875rem;
+  }
+
+  .expressive-code .frame.has-title:not(.is-terminal) > .header .title {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .expressive-code .frame.has-title > pre,
+  .expressive-code .frame.is-terminal > pre {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+  }
+
+  .expressive-code .frame.has-title > .copy,
+  .expressive-code .frame.is-terminal > .copy {
+    grid-column: 1;
+    grid-row: 1;
+    position: relative;
+    inset: auto;
+    justify-self: end;
+    align-self: center;
+    margin-inline-end: 0.375rem;
+  }
+
+  /* タイトルなし抜粋フレーム（frame="none" を除く）では上段にコピーボタン領域を分け、1 行目との重なりを防ぐ */
+  .expressive-code .frame:not(.has-title):not(.is-terminal):not(.is-frameless) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    border: var(--ec-brdWd) solid var(--ec-brdCol);
+    border-radius: var(--header-border-radius);
+    background-color: var(--code-background);
+  }
+
+  .expressive-code
+    .frame:not(.has-title):not(.is-terminal):not(.is-frameless)
+    > .copy {
+    grid-column: 1;
+    grid-row: 1;
+    position: relative;
+    inset: auto;
+    justify-self: end;
+    align-self: center;
+    margin: 0.375rem 0.375rem 0 0;
+  }
+
+  .expressive-code
+    .frame:not(.has-title):not(.is-terminal):not(.is-frameless)
+    > .copy
+    button {
+    background-color: var(--bg-surface);
+  }
+
+  .expressive-code
+    .frame:not(.has-title):not(.is-terminal):not(.is-frameless)
+    > pre {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+    border: 0;
+    border-radius: 0 0 var(--ec-brdRad) var(--ec-brdRad);
+  }
+
+  .expressive-code
+    .frame:not(.has-title):not(.is-terminal):not(.is-frameless)
+    > pre
+    > code {
+    padding-block-start: 0.375rem;
+  }
+
+  /* コピーボタンがコード 1 行目に重ならないため、1 行目だけの追加右余白を戻す */
+  .expressive-code .frame:not(.is-frameless) :nth-child(1 of .ec-line) .code {
+    padding-inline-end: var(--ec-codePadInl);
   }
 
   /* Ensure Pagefind or search UI never drops below 14px */
