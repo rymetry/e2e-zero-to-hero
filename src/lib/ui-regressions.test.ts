@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
+import {
+  createRenderer,
+  pluginFramesTexts,
+  type RehypeExpressiveCodeOptions,
+} from 'astro-expressive-code';
+import { select, toHtml } from 'astro-expressive-code/hast';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import ecConfig, { JA_FRAME_TEXTS } from '../../ec.config.mjs';
 import { extractAstroTsSnippets } from './astro-ts-snippets';
 import * as chapterUtils from './chapter-utils';
 import * as errorsModule from './errors';
@@ -23,6 +30,10 @@ const ERRORS_PAGE_SOURCE = readFileSync(
 );
 const INDEX_SOURCE = readFileSync(
   new URL('../pages/index.astro', import.meta.url),
+  'utf8',
+);
+const GLOBAL_CSS_SOURCE = readFileSync(
+  new URL('../styles/global.css', import.meta.url),
   'utf8',
 );
 
@@ -612,5 +623,210 @@ describe('reference and home Playwright migration & snippet regressions (V-B02, 
     );
     expect(REFERENCE_SOURCE).toContain('https://e2e.com/docs/migrate');
     expect(INDEX_SOURCE).toContain('/reference/#from-playwright');
+  });
+});
+
+describe('Expressive Code Japanese localization and always-visible copy button UI', () => {
+  it('configures defaultLocale ja, registers Japanese frame texts, and wraps EC CSS in @layer base', async () => {
+    expect(ecConfig.defaultLocale).toBe('ja');
+    expect(ecConfig.cascadeLayer).toBe('base');
+    expect(JA_FRAME_TEXTS).toStrictEqual({
+      terminalWindowFallbackTitle: 'ターミナル',
+      copyButtonTooltip: 'クリップボードにコピー',
+      copyButtonCopied: 'コピーしました',
+    });
+    expect(pluginFramesTexts.get('ja')).toStrictEqual(JA_FRAME_TEXTS);
+    expect(pluginFramesTexts.get('ja-JP')).toStrictEqual(JA_FRAME_TEXTS);
+
+    const renderer = await createRenderer(
+      ecConfig as RehypeExpressiveCodeOptions,
+    );
+    expect(renderer.baseStyles.startsWith('@layer base{')).toBe(true);
+    expect(renderer.themeStyles.startsWith('@layer base{')).toBe(true);
+
+    const cases = [
+      {
+        name: 'titled editor snippet',
+        input: {
+          code: "import { test } from 'e2e';\n",
+          language: 'ts',
+          meta: 'title="tests/example.e2e.ts"',
+        },
+        expectFrameClasses: ['frame', 'has-title'],
+        expectFrameless: false,
+        expectSrOnlyTerminal: false,
+      },
+      {
+        name: 'untitled terminal snippet',
+        input: {
+          code: 'npx e2e run tests/example.e2e.ts\n',
+          language: 'bash',
+        },
+        expectFrameClasses: ['frame', 'is-terminal'],
+        expectFrameless: false,
+        expectSrOnlyTerminal: true,
+      },
+      {
+        name: 'titled terminal snippet',
+        input: {
+          code: 'npx e2e doctor\n',
+          language: 'bash',
+          meta: 'title="ターミナル（Linux / WSL）"',
+        },
+        expectFrameClasses: ['frame', 'is-terminal', 'has-title'],
+        expectFrameless: false,
+        expectSrOnlyTerminal: false,
+      },
+      {
+        name: 'untitled code excerpt',
+        input: {
+          code: "const label = 'excerpt';\n",
+          language: 'ts',
+        },
+        expectFrameClasses: ['frame'],
+        expectFrameless: false,
+        expectSrOnlyTerminal: false,
+      },
+      {
+        name: 'frameless HeroStage snippet',
+        input: {
+          code: "const hero = 'preview';\n",
+          language: 'ts',
+          props: { frame: 'none' as const },
+        },
+        expectFrameClasses: ['frame', 'is-frameless'],
+        expectFrameless: true,
+        expectSrOnlyTerminal: false,
+      },
+    ];
+
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const testCase of cases) {
+      const { renderedGroupAst } = await renderer.ec.render(testCase.input);
+      const html = toHtml(renderedGroupAst);
+
+      expect(html, testCase.name).not.toContain('Copy to clipboard');
+      expect(html, testCase.name).not.toContain('Copied!');
+      expect(html, testCase.name).not.toContain('Terminal window');
+
+      const figure = select('figure.frame', renderedGroupAst);
+      expect(figure, testCase.name).toBeDefined();
+      const classNames = Array.isArray(figure?.properties?.className)
+        ? figure.properties.className
+        : [];
+      for (const expectedClass of testCase.expectFrameClasses) {
+        expect(classNames, testCase.name).toContain(expectedClass);
+      }
+      expect(classNames.includes('is-frameless'), testCase.name).toBe(
+        testCase.expectFrameless,
+      );
+
+      const copyButton = select('.copy button', renderedGroupAst);
+      if (!copyButton) {
+        throw new Error(`Expected .copy button (${testCase.name})`);
+      }
+      expect(copyButton.properties?.type, testCase.name).toBe('button');
+      expect(copyButton.properties?.title, testCase.name).toBe(
+        JA_FRAME_TEXTS.copyButtonTooltip,
+      );
+      expect(copyButton.properties?.['aria-label'], testCase.name).toBe(
+        JA_FRAME_TEXTS.copyButtonTooltip,
+      );
+      expect(copyButton.properties?.dataCopied, testCase.name).toBe(
+        JA_FRAME_TEXTS.copyButtonCopied,
+      );
+      const copyButtonHtml = toHtml(copyButton);
+      expect(copyButtonHtml, testCase.name).toContain('type="button"');
+      expect(copyButtonHtml, testCase.name).toContain(
+        `title="${JA_FRAME_TEXTS.copyButtonTooltip}"`,
+      );
+      expect(copyButtonHtml, testCase.name).toContain(
+        `aria-label="${JA_FRAME_TEXTS.copyButtonTooltip}"`,
+      );
+      expect(copyButtonHtml, testCase.name).toContain(
+        `data-copied="${JA_FRAME_TEXTS.copyButtonCopied}"`,
+      );
+
+      const liveRegion = select('.copy [aria-live="polite"]', renderedGroupAst);
+      expect(liveRegion, testCase.name).toBeDefined();
+
+      const srOnly = select('.header .sr-only', renderedGroupAst);
+      if (testCase.expectSrOnlyTerminal) {
+        if (!srOnly) {
+          throw new Error(
+            `Expected .header .sr-only for untitled terminal (${testCase.name})`,
+          );
+        }
+        expect(toHtml(srOnly), testCase.name).toBe(
+          `<span class="sr-only">${JA_FRAME_TEXTS.terminalWindowFallbackTitle}</span>`,
+        );
+      } else {
+        expect(srOnly, testCase.name).toBeUndefined();
+      }
+    }
+  });
+
+  it('keeps copy button always visible, places it in snippet headers, and prevents overlap on untitled frames', () => {
+    const normalizeSelector = (selector: string) =>
+      selector.replace(/\s+/g, ' ').trim();
+    const cssWithoutComments = GLOBAL_CSS_SOURCE.replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    const declarationsFor = (targetSelector: string): string => {
+      const target = normalizeSelector(targetSelector);
+      const bodies: string[] = [];
+      for (const match of cssWithoutComments.matchAll(
+        /([^{}@;]+)\{([^{}]*)\}/g,
+      )) {
+        const selectors = match[1].split(',').map(normalizeSelector);
+        if (selectors.includes(target)) {
+          bodies.push(match[2]);
+        }
+      }
+      return bodies.join('\n');
+    };
+
+    const buttonCss = declarationsFor('.expressive-code .copy button');
+    expect(buttonCss).toContain('opacity: 1;');
+
+    const liveRegionCss = declarationsFor('.expressive-code .copy [aria-live]');
+    expect(liveRegionCss).toContain('position: absolute;');
+
+    for (const headerCopySelector of [
+      '.expressive-code .frame.has-title > .copy',
+      '.expressive-code .frame.is-terminal > .copy',
+    ]) {
+      const css = declarationsFor(headerCopySelector);
+      expect(css, headerCopySelector).toContain('grid-row: 1;');
+      expect(css, headerCopySelector).toContain('position: relative;');
+      expect(css, headerCopySelector).toContain('justify-self: end;');
+    }
+
+    const untitledFrameCss = declarationsFor(
+      '.expressive-code .frame:not(.has-title):not(.is-terminal):not(.is-frameless)',
+    );
+    expect(untitledFrameCss).toContain('display: grid;');
+    expect(untitledFrameCss).toContain(
+      'grid-template-rows: auto minmax(0, 1fr);',
+    );
+
+    const untitledCopyCss = declarationsFor(
+      '.expressive-code .frame:not(.has-title):not(.is-terminal):not(.is-frameless) > .copy',
+    );
+    expect(untitledCopyCss).toContain('grid-row: 1;');
+    expect(untitledCopyCss).toContain('justify-self: end;');
+
+    const editorHeaderCss = declarationsFor(
+      '.expressive-code .frame.has-title:not(.is-terminal) > .header',
+    );
+    expect(editorHeaderCss).toContain('padding-inline-end:');
+
+    const terminalHeaderCss = declarationsFor(
+      '.expressive-code .frame.is-terminal > .header',
+    );
+    expect(terminalHeaderCss).toContain('padding-inline:');
+    expect(terminalHeaderCss).toContain('text-align: center;');
   });
 });
