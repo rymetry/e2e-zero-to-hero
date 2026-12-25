@@ -171,6 +171,8 @@ Add を押したときの API が 500 を返していました。テストは正
 
 ### 5. モデルがゴールに到達できない
 
+AI モデル未設定の方は `skip` を外さず、読み方と直し方の方針だけ読んで第 6 節へ進んでください。
+
 ```ts
 test(
   '5. an agent goal the app cannot satisfy',
@@ -260,13 +262,13 @@ e2e では、テストを 1 ステップずつ止めながら画面やログを�
 
 #### `e2e run --step` で 1 ステップずつ進める
 
-以下の例は `tests/08-debugging/fixed.e2e.ts` に対して動かします。まだ作成していない場合は、先に章末の「自分でやってみる」または解答例の `fixed.e2e.ts` を用意してから試してください（存在しないまま実行すると `NO_TESTS` になります）。`--grep` の `1\. fixed` は、解答例のテスト名に合わせた指定です。自分で書いたファイルでは、1 番のテスト名に合わせて変えてください。
+以下の例は、章末の「自分でやってみる」で作成する `tests/08-debugging/fixed.e2e.ts`（解答例のテスト名 `1. fixed: use the name on screen`）に対して動かします。まだ `fixed.e2e.ts` を作っていない段階で先に `--step` を試したい場合は、解答例を先に開く必要はありません。[第 02 章](/chapters/02-locators/)で作成済みのテストへ差し替えて `npx e2e run tests/02-locators/locators.e2e.ts --grep "role and name" --step --headed` を実行しても、同じように 1 ステップずつの動きを確認できます（未作成の `fixed.e2e.ts` のまま実行すると `NO_TESTS` になります。自分で書いた `fixed.e2e.ts` で試すときは、`--grep` を自分の 1 番のテスト名に合わせてください）。
 
 ```bash
 npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step --headed
 ```
 
-最初のステップを実行した後、次のステップの前で一時停止します。`--headed` を一緒に付けるとブラウザを目で見ながら進められます。下の出力例の `fixed.e2e.ts:8` は、解答例の `fixed.e2e.ts`（1 行目がコメント）での行番号です。自分で書いたファイルでは、行番号がずれることがあります。
+最初のステップを実行した後、次のステップの前で一時停止します。`--headed` を一緒に付けるとブラウザを目で見ながら進められます。WSL 環境で WSLg が使えずブラウザ画面を表示できない場合は、`--headed` を外し、`--step` の `s` キー（画面のアクセシビリティツリー表示）や `trace.md`（失敗時のスクリーンショット・画面ツリー）で代替できます。下の出力例の `fixed.e2e.ts:8` は、解答例の `fixed.e2e.ts`（1 行目がコメント）での行番号です。自分で書いたファイルや第 02 章のテストで試した場合は、ファイル名や行番号が変わります。
 
 ```text
  ❯ |web| tests/08-debugging/fixed.e2e.ts 0/1
@@ -294,9 +296,7 @@ Paused (k3f9) at step 2
 
 #### 端末が無い環境（コーディングエージェントのシェルなど）での `--step`
 
-標準入力または標準出力が TTY でない環境では、`--step` はテストをバックグラウンドで保持し、最初の停止ステップと画面ツリーを表示してすぐ戻ります。同じディレクトリから次のサブコマンドで操作します。
-
-ステップが 2 つだけのテストでは、`next` で最後まで進みます。出力に `The stepped run has ended.` と出たら実行は終わっているので、`rest` は不要です。
+標準入力または標準出力が TTY でない環境では、`--step` はテストをバックグラウンドで保持し、最初の停止ステップと画面ツリーを表示してすぐ戻ります。同じディレクトリから次のサブコマンドで操作します。なお、下の例も章末演習の `tests/08-debugging/fixed.e2e.ts` を使っているため、まだ作成していない場合は 1 行目を第 02 章で作成済みの `npx e2e run tests/02-locators/locators.e2e.ts --grep "role and name" --step` に置き換えて試してください。
 
 ```bash
 npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step
@@ -304,7 +304,7 @@ npx e2e run --step next   # 1 ステップ進めて次の停止点で戻る
 npx e2e run --step rest   # 残りを止めずに最後まで実行する
 ```
 
-テストが通れば `rest` は終了コード 0 を返し、ステップ実行も終わります。最後まで進めずに中断するときは、新しく起動し、停止中に `rest` の代わりに `stop` を実行します。
+テストが通れば `rest` は終了コード 0 を返し、ステップ実行も終わります。なお、ステップが 2 つだけのテストでは、最初の `next` で最後まで進みます。出力に `The stepped run has ended.` と出たら実行は終わっているので、`rest` は不要です。最後まで進めずに中断するときは、新しく起動し、停止中に `rest` の代わりに `stop` を実行します。
 
 ```bash
 npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step

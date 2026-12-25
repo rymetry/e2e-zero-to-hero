@@ -141,6 +141,13 @@ npx e2e run tests/smoke.e2e.ts
 APP_DIR=../testing-sandbox npx e2e run tests/smoke.e2e.ts
 ```
 
+初回実行時に Chromium が無い場合は自動でダウンロードされますが、Linux や WSL の初期環境ではこの自動導入に `--with-deps` が付かないため、OS の共有ライブラリ不足で Chromium の起動に失敗することがあります。その場合は次のコマンドで OS 依存ライブラリごと入れ直したうえで、`npx e2e doctor` で環境診断を確認してください（不足している共有ライブラリがあれば `e2e doctor` でも検出されます）。
+
+```bash title="ターミナル（Linux / WSL で Chromium の共有ライブラリ不足が出た場合）"
+npx e2e-web install chromium --with-deps
+npx e2e doctor
+```
+
 次のように `1 passed` が表示され、最初のテストが成功すれば初期セットアップは完了です。
 
 ```text title="期待される出力"
@@ -168,6 +175,8 @@ npx e2e login openai
 # 方法 2: API キー設定（Vercel AI Gateway の例。OpenAI / Anthropic / Google を直接使う場合は各プロバイダの環境変数を設定）
 export AI_GATEWAY_API_KEY="your-api-key"
 ```
+
+なお、`e2e` はプロジェクト直下の `.env` ファイルを自動では読み込みません。環境変数はシェルの `export` やコマンド前置で渡すか、`node --env-file=.env` や `e2e.config.ts` からの `process.loadEnvFile()` などで明示的に読み込む必要があります。また、`e2e init` が生成する `.gitignore` には `.env` が含まれないため、ローカルで `.env` を作成するときは API キーや認証情報の誤コミットを防ぐために `.gitignore` へ `.env` と `.env.*` を必ず追記してください。
 
 もし `NODE_UNSUPPORTED` や `APP_UNREACHABLE` などのエラーが出た場合は、[エラーコード逆引き](/errors/)を確認してください。
 

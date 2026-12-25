@@ -46,6 +46,8 @@ solutionFiles:
 
 config の読み込み時にパスワードが検査され、6 文字未満（未設定を含む）だと `INVALID_CONFIG` で止まります。「設定し忘れたまま走る」ことがありません。また、`password`（および `secrets` の各項目）は文字列だけでなく `() => vault.read(...)` のような関数も受け付け、環境変数に平文を置かずに秘密ストアから実行時取得することもできます。ただし、関数で返した値が伏せ字になるのは最初の fill 以降です。アプリが fill の前に値を表示しうるなら、文字列で書きます。
 
+なお、`e2e` は `.env` ファイルを自動では読み込みません。ローカルで環境変数を渡すときはシェルの `export` やコマンド前置を使うか、`node --env-file=.env` や `process.loadEnvFile()` で明示的に読み込みます。また、`e2e init` が生成する `.gitignore` には `.env` が含まれないため、手元で `.env` を作成する場合はパスワードや API キーの誤コミットを防ぐために `.gitignore` へ `.env` と `.env.*` を必ず追記してください。
+
 ### 2. setup テストでサインインして保存する
 
 `tests/09-authentication/auth.setup.e2e.ts` を作ります。
@@ -225,7 +227,7 @@ await agent.act('sign in with the given credentials', {
 await expect(browser).toHaveURL('/todos');
 ```
 
-`params.password` に渡すのは `alice.password` という名前の `Secret` です。モデルは名前を指定し、ランナーが実際の値を入力します。モデルが選んだ欄がパスワード欄でなければ拒否されます。
+`params.password` に渡すのは `alice.password` という名前の `Secret` です。モデルは名前を指定し、ランナーが実際の値を入力します。モデルが選んだ欄がパスワード欄でなければ拒否されます。なお、ランナーは指示文とは別に `params` 自体をステップへ渡す仕組みになっているため、第 06 章のように文中で特定の値を指す `{title}` とは異なり、資格情報のように `params` のキー（`username`・`password`）と指示文の対応が明確な場合は指示文側の `{placeholder}` を省略できます。
 
 ただし、置き換えが効かない経路があります。主なものは次のとおりです。詳しくは公式の Security ガイドの「[What can still leak](https://e2e.com/docs/security#what-can-still-leak)」を読んでください。
 

@@ -122,7 +122,7 @@ test('app opens', async ({ app, browser }) => {
 npx e2e run tests/01-setup-and-first-run
 ```
 
-初回実行時にブラウザが無ければ e2e が自動でダウンロードします。出力は次のようになります（時間などは環境で変わります）。
+初回実行時にブラウザが無ければ e2e が自動でダウンロードします（Linux や WSL で OS の共有ライブラリ不足により起動できない場合は、章末「よくある失敗」の `--with-deps` 導入と `npx e2e doctor` を確認してください）。出力は次のようになります（時間などは環境で変わります）。
 
 ```text
  RUN  e2e v0.26.1 /Users/.../my-e2e-hands-on
@@ -267,6 +267,7 @@ npx e2e run tests/01-setup-and-first-run/example.e2e.ts:4
 | `NO_TESTS` | ファイル名が `*.e2e.ts` でない、または `tests/` の外に置いた | `tests/01-setup-and-first-run/<名前>.e2e.ts` に置く |
 | `APP_UNREACHABLE` | `APP_URL` の指す先にアプリがいない | URL を確認する。公開 URL なら `APP_URL` を外す |
 | `NODE_UNSUPPORTED` | Node.js / Bun のバージョンが要件外（23 系は対象外） | Node.js 24.8 以上（または Node.js 22 系の 22.22.3 以上）、あるいは Bun 1.4.3 以上へ切り替える |
+| Linux / WSL で Chromium が起動しない（共有ライブラリ不足） | 初回の自動導入には `--with-deps` が付かず、OS の共有ライブラリが不足している | `npx e2e-web install chromium --with-deps` で OS 依存ごと導入し、`npx e2e doctor` で不足が無いか確認する |
 | `MODEL_UNAVAILABLE` | `agent` フィクスチャを使ったが、選んだエージェントに必要なパッケージ・モデル・判定手段が無い（`ai` パッケージの未導入、`agents` や `model` の未設定、アカウント未提供モデルの指定、カスタム executor の判定手段不足など） | この章では `agent` を使わない。使うときは `ai` パッケージとモデルを設定・変更するか、`agents` のエントリにモデルなしで ACP の `executor` を置く。詳細は[第 06 章](/chapters/06-agent-steps/)や[エラーコード逆引き](/errors/)で確認する |
 | `:行番号` を付けたら `NO_TESTS` になる | 指定した行が `test(` の行でない（上の行を編集してずれた） | `test(` の行番号を数え直す。`NO_TESTS` のメッセージにテストのある行が出る |
 

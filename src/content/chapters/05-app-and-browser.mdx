@@ -243,9 +243,9 @@ describe('browser fixture', () => {
 
 - `browser.route` は、ページが `/api/todos` を呼んだときに本物のサーバーの代わりに答えます。サーバーに todo を作らなくても「2 件ある画面」を作れるので、表示の確認が速く安定します。ページを開く**前**に登録してください。
 - `route`・`waitForResponse`・`waitForRequest`・`waitForURL` は Playwright 準拠の URL グロブルールで照合します。`*` はパスセグメント内、`**` は `/` をまたいで一致し、**`?` はワイルドカードではなくリテラル文字**（クエリ文字列をそのまま書ける）、`{a,b}` はいずれかに一致します。先頭が `*` や絶対 URL でない相対パス（例: `'/api/todos'`）は `app.url` 基準で解決され、空文字 `''` はすべての URL に一致します（一方 `expect(browser).toHaveURL()` は `*` や `{` をリテラルとして比較します）。さらに `route`・`unroute`・`waitForResponse`・`waitForRequest` は `{ method: 'POST', url: '**/api/todos' }` のように HTTP メソッドで絞り込むパターンも受け取ります。`unroute` は URL で照合せず、登録時と同じパターン（同じ文字列、または同じメソッドと URL）で登録したルートを外します。
-- `waitForResponse` と `waitForRequest` は、待ち始めてから来た通信だけを捕まえます。待ちは操作より前に登録する必要があるので、`Promise.all([待ち, 操作])` の順に並べて同時に動かすのが定石です。
-- `waitForResponse` は一致したレスポンスを `PageResponse` として返します。パターンの代わりに関数（predicate）を渡すと、関数はレスポンスごとに `PageResponse` を受け取ります。本文は `response.json()` で読めます（[第 10 章](/chapters/10-api-testing/)の API テストの入口です）。`PageResponse.request` はそのレスポンスに対応するリクエスト（`WebRequest`）なので、ステータスと本文に加えて、ページが送った中身も同じ待ちから確かめられます。
-- `waitForRequest` はページがリクエストを送った時点で解決し、レスポンスは待ちません。戻り値は `WebRequest`（`url`・`method`・`headers`・`postData`）で、predicate もリクエストごとに `WebRequest` を受け取ります。`headers` の名前は小文字です。`postData` は本文の文字列で、本文がないリクエストでは `undefined` になるので、`?? '{}'` を添えてから `JSON.parse` します。
+- `waitForResponse` と `waitForRequest` は、待ち始めてから来た通信だけを捕まえます。待ちは操作より前に登録する必要があるので、`Promise.all([待ち, 操作])` の順に並べて同時に動かすのが定石です。先頭の `const [response] = ...` や `const [request] = ...` は配列の先頭要素だけを取り出す配列の分割代入で、`Promise.all` が配列で返す `[待ちの結果, 操作の結果]` から 1 つ目の値だけを受け取っています。
+- `waitForResponse` は一致したレスポンスを `PageResponse` として返します。パターンの代わりに判定関数（predicate、条件に合うかを真偽値で返す関数）を渡すと、関数はレスポンスごとに `PageResponse` を受け取ります。本文は `response.json()` で読めます（[第 10 章](/chapters/10-api-testing/)の API テストの入口です）。`PageResponse.request` はそのレスポンスに対応するリクエスト（`WebRequest`）なので、ステータスと本文に加えて、ページが送った中身も同じ待ちから確かめられます。
+- `waitForRequest` はページがリクエストを送った時点で解決し、レスポンスは待ちません。戻り値は `WebRequest`（`url`・`method`・`headers`・`postData`）で、判定関数もリクエストごとに `WebRequest` を受け取ります。`headers` の名前は小文字です。`postData` は本文の文字列で、本文がないリクエストでは `undefined` になるので、`undefined` や `null` のときだけ右側の値に置き換える `?? '{}'` を添えてから `JSON.parse` します。
 - 応答の中身まで確かめるなら `waitForResponse`、送信した事実や送信データだけ確かめて応答を待たないなら `waitForRequest` と使い分けます。
 
 #### 応用練習: ネットワーク・ダイアログ・別タブ・iframe
@@ -311,7 +311,7 @@ await expect(screen.getByRole('status', 'Iframe status')).toHaveText(
 
 本物の時計のままでは、営業時間の判定は実行した時刻で変わり、失効の確認には 60 秒待つ必要があります。`browser.clock` でページの時刻を決めて、タイマーをテストの指示で進めます。
 
-`tests/05-app-and-browser/clock.e2e.ts` を作ります。
+`tests/05-app-and-browser/clock.e2e.ts` を作ります。先頭のテストで初登場する `test.each(配列)(タイトル, 本体)` は、配列の 1 要素ごとに独立したテストを 1 本ずつ登録する書き方です。タイトル文字列の `$time` のように `$キー名` を書くと、各オブジェクトの対応するプロパティ値へ展開されてテスト名が一意になります（展開後のタイトルが重複すると `COLLECTION_ERROR`）。本体関数は第 1 引数にデータ行、第 2 引数にフィクスチャを受け取ります。
 
 ```ts title="tests/05-app-and-browser/clock.e2e.ts"
 import { describe, test } from '@e2e-dev/web';
@@ -530,7 +530,7 @@ npm --prefix ../testing-sandbox install
 
 設定テンプレートは `defineConfig({ ... })` で包んでいます。外部サービス（`services`）の接続先をアプリ起動時の環境変数（`app.command.env`）へ渡すような、同じ設定内の別オプションの値を参照する関数オプションにも型が付くのは `defineConfig` だけです（`satisfies E2EConfig` では付きません）。このあとの章の設定例も `defineConfig` で書いているので、`e2e.config.ts` はこのままにしておきます。
 
-`defineConfig` を使わない場合は `{ ... } as const satisfies E2EConfig` と書きます。`satisfies E2EConfig` が値の型を `E2EConfig` に広げないため、推論された型を保ったまま `typeof config` を `test.extend` へ渡せます。「自分でやってみる」では、この書き方で別の config を作ります。一方、`const config: E2EConfig = { ... }` と型注釈を付けるとターゲットの型が推論されず、`test.extend<{}, {}, typeof config>()` に渡した箇所で `as const satisfies E2EConfig` か `defineConfig` で書くよう案内する型エラーになります。
+`defineConfig` を使わない場合は `{ ... } as const satisfies E2EConfig` と書きます。末尾の `as const` は `'phone'` のような具体的な値のまま型を固定して単なる `string` へ広げない指定で、`satisfies E2EConfig` はその具体的な型を保ったまま `E2EConfig` の形に合うかだけを検査する指定です。こうして推論された型を残せるため、`typeof config` を `test.extend` へそのまま渡せます。「自分でやってみる」では、この書き方で別の config を作ります。一方、`const config: E2EConfig = { ... }` と型注釈を付けるとターゲットの型が推論されず、`test.extend<{}, {}, typeof config>()` に渡した箇所で `as const satisfies E2EConfig` か `defineConfig` で書くよう案内する型エラーになります。
 
 ### 完成形
 
