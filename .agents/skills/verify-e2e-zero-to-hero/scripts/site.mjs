@@ -319,8 +319,8 @@ async function poll(deadline, read, matches, describe) {
 
 // ページの応答が止まると、Playwright の評価処理は時間切れにならない。
 // 条件が成り立たない理由を先に返せるように、期限より少し後で打ち切る
-async function failIfUnresponsive(deadline) {
-  await sleep(deadline + 1_000 - Date.now());
+async function failIfUnresponsive(deadline, signal) {
+  await sleep(deadline + 1_000 - Date.now(), undefined, { signal });
   fail('ブラウザが応答しません。');
 }
 
@@ -530,15 +530,24 @@ const PAGE_COMMANDS = {
   },
 };
 
-async function runPageCommand(name, args) {
-  const deadline = Date.now() + ACTION_TIMEOUT_MS;
-  const state = requireState();
-  const { run } = PAGE_COMMANDS[name];
+async function connectPage(cdpUrl) {
   const { chromium } = requirePlaywright('playwright-core');
+  const browser = await chromium.connectOverCDP(cdpUrl);
+  return browser.contexts()[0].pages()[0];
+}
+
+export async function runPageCommand(
+  name,
+  args,
+  loadState = requireState,
+  connect = connectPage,
+) {
+  const deadline = Date.now() + ACTION_TIMEOUT_MS;
+  const state = loadState();
+  const { run } = PAGE_COMMANDS[name];
   let page;
   const execute = async () => {
-    const browser = await chromium.connectOverCDP(state.cdpUrl);
-    page = browser.contexts()[0].pages()[0];
+    page = await connect(state.cdpUrl);
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
 
@@ -553,10 +562,16 @@ async function runPageCommand(name, args) {
 
   let outcome;
   let error;
+  const timer = new AbortController();
   try {
-    outcome = await Promise.race([execute(), failIfUnresponsive(deadline)]);
+    outcome = await Promise.race([
+      execute(),
+      failIfUnresponsive(deadline, timer.signal),
+    ]);
   } catch (caught) {
     error = caught;
+  } finally {
+    timer.abort();
   }
   const entry = {
     at: new Date().toISOString(),
@@ -599,11 +614,13 @@ async function main([name, ...args]) {
   return fail('コマンドか引数の数が正しくありません。');
 }
 
-try {
-  await main(process.argv.slice(2));
-  // CDP の接続が残ると終了しないため、明示的に終える。ブラウザは動いたままになる
-  process.exit(0);
-} catch (error) {
-  console.error(`NG ${error instanceof CheckError ? error.message : error}`);
-  process.exit(1);
+if (import.meta.main) {
+  try {
+    await main(process.argv.slice(2));
+    // CDP の接続が残ると終了しないため、明示的に終える。ブラウザは動いたままになる
+    process.exit(0);
+  } catch (error) {
+    console.error(`NG ${error instanceof CheckError ? error.message : error}`);
+    process.exit(1);
+  }
 }

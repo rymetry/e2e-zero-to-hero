@@ -109,12 +109,13 @@ $site down
 
 ## Helpers
 
-`scripts/site.mjs` が唯一の補助スクリプトで、引数なしで実行すると使い方を表示する。ブラウザの操作には、`@e2e-dev/web` に含まれる Playwright を使う。このリポジトリの CI では実行しない。
+`scripts/site.mjs` が唯一の補助スクリプトで、引数なしで実行すると使い方を表示する。ブラウザの操作には、`@e2e-dev/web` に含まれる Playwright を使う。ブラウザ操作はローカルで実行し、時計を制御した期限のテストは CI の `pnpm test` でも実行する。
 
-`site.mjs` を変えたら、検証マップの手順に加えて、`expect` と `expect-in-view` が見えていない要素で失敗し、`resize` が使えない大きさを受け付けず、5 秒の期限が効き、失敗した操作も記録に残ることを確かめる。
+`site.mjs` を変えたら、検証マップの手順に加えて、`expect` と `expect-in-view` が見えていない要素で失敗し、`resize` が使えない大きさを受け付けず、失敗した操作も記録に残ることを確かめる。`expect` の条件が接続開始から 4,999 ms または 5,000 ms で成立すると成功し、5,001 ms で成立すると失敗することも確認する。
 
 ```bash
 bash -eu <<'SH'
+pnpm exec vitest run scripts/site-deadline.test.ts
 site=.agents/skills/verify-e2e-zero-to-hero/scripts/site.mjs
 $site resize 390 844
 $site goto /curriculum/
