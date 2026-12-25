@@ -121,6 +121,7 @@ const NPM_DEPENDENCY_SECTIONS = Object.freeze([
 const ALLOWED_LOCKFILE_TOP_KEYS = new Set([
   'lockfileVersion',
   'settings',
+  'overrides',
   'importers',
   'packages',
   'snapshots',
@@ -355,8 +356,11 @@ function validatePackageJsonDiff(basePackageJson, headPackageJson) {
   return null;
 }
 
-/** @param {unknown} lockfile */
-function validateLockfileStructure(lockfile) {
+/**
+ * @param {unknown} lockfile
+ * @param {unknown} expectedOverrides
+ */
+function validateLockfileStructure(lockfile, expectedOverrides) {
   if (!isPlainObject(lockfile)) {
     return failedNpm('INVALID_LOCKFILE', 'pnpm-lock.yaml の形式が不正です');
   }
@@ -371,6 +375,20 @@ function validateLockfileStructure(lockfile) {
       return failedNpm(
         'UNALLOWED_LOCKFILE_TOP_KEYS',
         `pnpm-lock.yaml に許可されないトップレベルキーがあります: ${key}`,
+      );
+    }
+  }
+  // pnpm は package.json の固定指定を lockfile にも書き出す。両者のずれは自動承認しない。
+  if (expectedOverrides !== undefined || lockfile.overrides !== undefined) {
+    if (
+      !isPlainObject(expectedOverrides) ||
+      Object.keys(expectedOverrides).length === 0 ||
+      !Object.values(expectedOverrides).every(parseStrictSemver) ||
+      !deepEqual(expectedOverrides, lockfile.overrides)
+    ) {
+      return failedNpm(
+        'UNALLOWED_LOCKFILE_TOP_KEYS',
+        'pnpm-lock.yaml の overrides は package.json と一致する固定版のみ許可されます',
       );
     }
   }
@@ -554,12 +572,13 @@ export function detectUpdatedNpmPackages({
   const pkgError = validatePackageJsonDiff(basePackageJson, headPackageJson);
   if (pkgError) return pkgError;
 
-  const baseLockError = validateLockfileStructure(baseLockfile);
+  const basePkg = /** @type {Record<string, unknown>} */ (basePackageJson);
+  const pins = isPlainObject(basePkg.pnpm) ? basePkg.pnpm.overrides : undefined;
+  const baseLockError = validateLockfileStructure(baseLockfile, pins);
   if (baseLockError) return baseLockError;
-  const headLockError = validateLockfileStructure(headLockfile);
+  const headLockError = validateLockfileStructure(headLockfile, pins);
   if (headLockError) return headLockError;
 
-  const basePkg = /** @type {Record<string, unknown>} */ (basePackageJson);
   const headPkg = /** @type {Record<string, unknown>} */ (headPackageJson);
   const baseLock = /** @type {Record<string, unknown>} */ (baseLockfile);
   const headLock = /** @type {Record<string, unknown>} */ (headLockfile);

@@ -323,6 +323,84 @@ describe('constants and version helpers', () => {
 });
 
 describe('npm updates and peer resolution', () => {
+  const pins = {
+    'parent@1.2.3>parser': '2.1.0',
+    'parent@1.2.3>utils': '3.1.0',
+  };
+
+  function withPins(overrides: unknown = pins) {
+    const fixture = makeAstroPatchFixture();
+    for (const pkg of [fixture.basePackageJson, fixture.headPackageJson]) {
+      Object.assign(pkg.pnpm, { overrides: structuredClone(overrides) });
+    }
+    for (const lock of [fixture.baseLockfile, fixture.headLockfile]) {
+      Object.assign(lock, { overrides: structuredClone(overrides) });
+    }
+    return fixture;
+  }
+
+  it('keeps ordinary patches eligible with unchanged manifest and lockfile pins', () => {
+    const fixture = withPins();
+    Object.assign(fixture.headLockfile, {
+      overrides: Object.fromEntries(Object.entries(pins).reverse()),
+    });
+    const policy = evaluateDependabotPolicy({
+      pr: makePr(),
+      commits: [makeCommit()],
+      changedFiles: ['package.json', 'pnpm-lock.yaml'],
+      repoFullName: REPO,
+      ecosystemData: fixture,
+    });
+    expect(policy.eligible).toBe(true);
+    expect(policy.reasonCode).toBe('ELIGIBLE_NPM');
+  });
+
+  it('rejects lockfile pins missing or different on either side of an update', () => {
+    for (const side of ['baseLockfile', 'headLockfile'] as const) {
+      const fixture = withPins();
+      Object.assign(fixture[side], {
+        overrides: { ...pins, 'parent@1.2.3>parser': '2.0.0' },
+      });
+      expect(detectUpdatedNpmPackages(fixture)).toMatchObject({
+        code: 'UNALLOWED_LOCKFILE_TOP_KEYS',
+        message: expect.stringMatching(/overrides.*package\.json/),
+      });
+      Reflect.deleteProperty(fixture[side], 'overrides');
+      expect(detectUpdatedNpmPackages(fixture).code).toBe(
+        'UNALLOWED_LOCKFILE_TOP_KEYS',
+      );
+    }
+  });
+
+  it('rejects matching locks without matching manifest pins and coordinated edits', () => {
+    const fixture = withPins();
+    const changed = { ...pins, 'parent@1.2.3>utils': '3.2.0' };
+    Object.assign(fixture.headPackageJson.pnpm, { overrides: changed });
+    Object.assign(fixture.headLockfile, { overrides: changed });
+    expect(detectUpdatedNpmPackages(fixture).code).toBe(
+      'UNALLOWED_PACKAGE_JSON_CHANGE',
+    );
+    Object.assign(fixture.baseLockfile, { overrides: changed });
+    Object.assign(fixture.headPackageJson.pnpm, { overrides: pins });
+    expect(detectUpdatedNpmPackages(fixture).code).toBe(
+      'UNALLOWED_LOCKFILE_TOP_KEYS',
+    );
+  });
+
+  it('rejects malformed, empty or non-pinned overrides even if identical', () => {
+    for (const overrides of [
+      null,
+      [],
+      {},
+      '2.0.0',
+      { ...pins, other: '^1.2.3' },
+    ]) {
+      expect(detectUpdatedNpmPackages(withPins(overrides)).code).toBe(
+        'UNALLOWED_LOCKFILE_TOP_KEYS',
+      );
+    }
+  });
+
   it('allows a patch update when only the peer suffix changes for @mizchi/mutator', () => {
     const fixture = makeAstroPatchFixture();
     fixture.headLockfile.importers['.'].devDependencies['@mizchi/mutator'] = {
