@@ -260,7 +260,7 @@ e2e では、テストを 1 ステップずつ止めながら画面やログを�
 
 #### `e2e run --step` で 1 ステップずつ進める
 
-以下の例は `tests/08-debugging/fixed.e2e.ts` に対して動かします。まだ作成していない場合は、先に章末の「自分でやってみる」または解答例の `fixed.e2e.ts` を用意してから試してください（存在しないまま実行すると `NO_TESTS` になります）。
+以下の例は `tests/08-debugging/fixed.e2e.ts` に対して動かします。まだ作成していない場合は、先に章末の「自分でやってみる」または解答例の `fixed.e2e.ts` を用意してから試してください（存在しないまま実行すると `NO_TESTS` になります）。`--grep` の `1\. fixed` は、解答例のテスト名に合わせた指定です。自分で書いたファイルでは、1 番のテスト名に合わせて変えてください。
 
 ```bash
 npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step --headed
@@ -296,12 +296,22 @@ Paused (k3f9) at step 2
 
 標準入力または標準出力が TTY でない環境では、`--step` はテストをバックグラウンドで保持し、最初の停止ステップと画面ツリーを表示してすぐ戻ります。同じディレクトリから次のサブコマンドで操作します。
 
+ステップが 2 つだけのテストでは、`next` で最後まで進みます。出力に `The stepped run has ended.` と出たら実行は終わっているので、`rest` は不要です。
+
 ```bash
 npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step
 npx e2e run --step next   # 1 ステップ進めて次の停止点で戻る
 npx e2e run --step rest   # 残りを止めずに最後まで実行する
+```
+
+テストが通れば `rest` は終了コード 0 を返し、ステップ実行も終わります。最後まで進めずに中断するときは、新しく起動し、停止中に `rest` の代わりに `stop` を実行します。
+
+```bash
+npx e2e run tests/08-debugging/fixed.e2e.ts --grep "1\. fixed" --step
 npx e2e run --step stop   # 実行を中断する（終了コード 130）
 ```
+
+`rest` や `stop` でステップ実行を終えた後に、続けて `next`・`rest`・`stop` を実行すると、操作できる実行が無いので終了コード 2 になります。
 
 同じディレクトリで同時に保持できるステップ実行は 1 つまでで、操作が無いまま 30 分経つと自動終了します。
 

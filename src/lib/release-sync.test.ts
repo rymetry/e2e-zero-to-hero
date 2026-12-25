@@ -1,4 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { web } from '@e2e-dev/web';
+import { list } from 'e2e/runner';
 import { describe, expect, it } from 'vitest';
 import { PINNED_PACKAGES } from './release-lock';
 
@@ -122,17 +125,27 @@ describe('release-pinned versions in documents', () => {
 });
 
 // 本文や MDX のコメントにあるコマンドは読者に表示されないので、`bash` のコードブロックの中だけを読む。
-function bashCommands(mdx: string): string[] {
-  const commands: string[] = [];
+function bashBlocks(mdx: string): string[][] {
+  const blocks: string[][] = [];
   let inBash = false;
   const lines = mdx.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').split('\n');
   for (const line of lines.map((text) => text.trim())) {
     // 閉じる囲みには言語名が付かないので、囲みの行のたびに bash の中かどうかを決め直せばよい。
-    if (line.startsWith('```')) inBash = line.startsWith('```bash');
-    // シェルは空白に続く `#` 以降を実行しないので、そこに書いた `--yes` などを引数として数えない。
-    else if (inBash) commands.push(line.replace(/\s+#.*/, ''));
+    if (line.startsWith('```')) {
+      inBash = line.startsWith('```bash');
+      if (inBash) blocks.push([]);
+    }
+    // シェルは行頭か空白に続く `#` 以降を実行しないので、そこに書いた `--yes` などを引数として数えない。
+    else if (inBash) {
+      const command = line.replace(/(^|\s+)#.*/, '');
+      if (command) blocks.at(-1)?.push(command);
+    }
   }
-  return commands;
+  return blocks;
+}
+
+function bashCommands(mdx: string): string[] {
+  return bashBlocks(mdx).flat();
 }
 
 describe('reader setup commands', () => {
@@ -143,6 +156,8 @@ describe('reader setup commands', () => {
       'npm install --save-dev in-prose',
       '```bash title="ターミナル"',
       'npx e2e@1.0.0 init',
+      '',
+      '# npm install --save-dev in-comment',
       'npx e2e@1.0.0 init --gateway none  # --yes',
       'open https://e2e.com/docs#top',
       '```',
@@ -181,6 +196,71 @@ describe('reader setup commands', () => {
   it('pins each pinned package at its locked release with --save-exact', () => {
     expect(commands).toContain(
       `npm install --save-dev --save-exact ${PINNED_PACKAGES.map((name) => RELEASE_LOCK[name]).join(' ')}`,
+    );
+  });
+});
+
+describe('reader step-run commands', () => {
+  const STEP_COMMAND = /^npx e2e run --step (next|rest|stop)$/;
+  const chapter = readText('../content/chapters/08-debugging.mdx');
+
+  // 保持できる実行は 1 つだけで、`rest` と `stop` が終わらせる。
+  // 起動し直さずに操作を続けたり、終わらせずに次を起動したりすると、終了コード 2 になる。
+  it('shows finishing and stopping a held run in separate code blocks', () => {
+    const blocks = bashBlocks(chapter).filter((block) =>
+      block.some((line) => STEP_COMMAND.test(line)),
+    );
+    const steps = blocks.map((block) =>
+      block.map((line) =>
+        /^npx e2e run .* --step$/.test(line)
+          ? 'start'
+          : (line.match(STEP_COMMAND)?.[1] ?? line),
+      ),
+    );
+
+    expect(steps).toEqual([
+      ['start', 'next', 'rest'],
+      ['start', 'stop'],
+    ]);
+  });
+
+  it('starts only the first solution test with each step-run command', async () => {
+    const START_COMMAND =
+      /^npx e2e run tests\/(\S+) --grep "(.+)" --step(?: --headed)?$/;
+    const commands = bashCommands(chapter).filter(
+      (line) => / --step\b/.test(line) && !STEP_COMMAND.test(line),
+    );
+    const started: {
+      command: string;
+      tests: { file: string; title: string }[];
+    }[] = [];
+    // `list` は同時に 1 つしか呼べない。
+    for (const command of commands) {
+      expect(command).toMatch(START_COMMAND);
+      const [, file, pattern] = command.match(START_COMMAND) ?? [];
+      const { pairs } = await list({
+        cwd: fileURLToPath(new URL('../../solutions/', import.meta.url)),
+        config: {
+          tests: ['08-debugging/*.e2e.ts'],
+          targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+        },
+        files: [file],
+        grep: [new RegExp(pattern)],
+      });
+      started.push({
+        command,
+        tests: pairs
+          .filter(({ disposition }) => disposition === 'run')
+          .map(({ file, title }) => ({ file, title })),
+      });
+    }
+
+    const first = {
+      file: '08-debugging/fixed.e2e.ts',
+      title: '1. fixed: use the name on screen',
+    };
+    expect(started).toEqual(
+      commands.map((command) => ({ command, tests: [first] })),
     );
   });
 });

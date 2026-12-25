@@ -184,6 +184,20 @@ describe('tracking/docs-map.json', () => {
     );
     expect(unregistered).toEqual({});
   });
+
+  // リファレンスには公式リンクがなく、上の検査では登録漏れに気づけない。
+  it.each([
+    ['--strict-cache', 'docs/cache.mdx'],
+    ['npx e2e mcp', 'docs/reference/mcp.mdx'],
+  ])(
+    'tracks the page that specifies %s for the reference page',
+    (topic, file) => {
+      const reference = PAGES.find(({ page }) => page === 'reference');
+
+      expect(reference?.source).toContain(topic);
+      expect(DOCS_MAP.pages.reference).toContain(file);
+    },
+  );
 });
 
 describe('official docs links on the site', () => {
