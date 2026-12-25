@@ -413,8 +413,14 @@ const PAGE_COMMANDS = {
     arity: [2, 2],
     async run(page, size, { state, deadline }) {
       const [width, height] = size.map(Number);
-      if (![width, height].every((px) => Number.isInteger(px) && px > 0)) {
-        fail('幅と高さは 1 以上の整数で指定してください。');
+      // 極端に大きくすると、その後のコマンドにもブラウザが応答しなくなる
+      const max = 10_000;
+      if (
+        ![width, height].every(
+          (px) => Number.isInteger(px) && px > 0 && px <= max,
+        )
+      ) {
+        fail(`幅と高さは 1 以上 ${max} 以下の整数で指定してください。`);
       }
       state.viewport = { width, height };
       await resizeWindow(page, state.viewport, deadline);
