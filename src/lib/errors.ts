@@ -628,9 +628,9 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'WORKER_CRASH',
     category: 'runtime',
     symptom:
-      'テスト実行中にワーカープロセスが突然終了し、後続テストがスキップされます。',
+      '実行中のテストが失敗し、通常は同じファイルの残りのテストがスキップされます。別ファイルのテストや、同じファイルでも `parallel: true` などで実行単位が分かれたテストは続行できます。',
     cause:
-      'メモリ不足、ネイティブ拡張のクラッシュ、またはテスト開始前の未捕捉例外でワーカーが落ちました。',
+      'メモリ不足やネイティブ拡張のクラッシュ、未捕捉の例外などでワーカープロセスが異常終了しました。',
     fix: '直前のテストログとメモリ使用量を確認し、並列数（`workers`）を下げて再現箇所を特定します。',
     chapterSlug: '12-ci-and-reporters',
     chapterLabel: '第 12 章 CI とレポーター',
