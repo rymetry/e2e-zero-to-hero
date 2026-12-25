@@ -133,7 +133,7 @@ $site expect-in-view 'role=main >> role=link[name=/runner API/]' 2>&1 | grep '�
 test "${PIPESTATUS[0]}" -eq 1
 # 使えない大きさ
 for size in '0 844' '390.5 844' '10001 844' '390 10001'; do
-  $site resize $size 2>&1 | grep '整数で指定してください'
+  $site resize $size 2>&1 | grep '1 以上 10000 以下の整数'
   test "${PIPESTATUS[0]}" -eq 1
 done
 $site resize 10000 10000
