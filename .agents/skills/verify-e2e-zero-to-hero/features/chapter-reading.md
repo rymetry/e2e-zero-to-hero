@@ -12,7 +12,7 @@
 
 ## How to get to it (user POV)
 
-- トップの「環境セットアップから始める」(進捗が 1 件以上あるときは「続きから再開（…） →」)を選ぶ。
+- トップの「環境セットアップから始める →」(進捗が 1 件以上あるときは「続きから再開（…） →」)を選ぶ。
 - トップの「4 つのステージで進むカリキュラム」でステージ名を選ぶ。
 - トップの「セットアップ手順を見る →」を選ぶ。
 - カリキュラム一覧で章のタイトル、再開リンク、または「モデル不要の学習経路」から選ぶ([カリキュラム一覧](./curriculum-list.md)でも確かめる)。
@@ -31,7 +31,7 @@ Preconditions:
 - `$site doctor` がすべて `OK`。
 - どの章も完了になっていない。
 
-- **トップから開く。** 最初のボタンを選ぶ。`$site goto /` `$site click 'role=link[name=/環境セットアップから始める/]'` `$site expect-url /chapters/setup/` `$site expect 'role=heading[level=1]' '環境セットアップ'` 環境セットアップの章が開く。
+- **トップから開く。** 最初のボタンと「セットアップ手順を見る →」のそれぞれから開く。`$site goto /` `$site click 'role=link[name=/環境セットアップから始める/]'` `$site expect-url /chapters/setup/` `$site expect 'role=heading[level=1]' '環境セットアップ'` `$site goto /` `$site click 'role=main >> role=link[name="セットアップ手順を見る →"]'` `$site expect-url /chapters/setup/` 環境セットアップの章が開く。
 - **ステージから開く。** `$site goto /` `$site click 'role=main >> role=link[name="AI Agent とデバッグ"]'` `$site expect-url /chapters/06-agent-steps/` ステージの最初の章が開く。
 - **旧 URL から開く。** 末尾スラッシュ有無の両方を確かめる。`$site goto /setup/` `$site expect-url /chapters/setup/` `$site goto /setup` `$site expect-url /chapters/setup/` 新しい URL へ転送される。
 - **カリキュラムから開く。** 章のタイトルを選ぶ。`$site goto /curriculum/` `$site click 'role=region[name="カリキュラム一覧"] >> role=link[name="ロケータ"]'` `$site expect-url /chapters/02-locators/` `$site expect 'role=heading[level=1]' 'ロケータ'` `$site expect 'role=heading[name="この章で分かること"]'` `$site capture chapter-reading/opened` 章の見出しと本文が表示される。
@@ -41,7 +41,7 @@ Preconditions:
 - **解答例を開く。** 複数のファイルがある章で開く。`$site goto /chapters/05-app-and-browser/` `$site expect-count 'role=tabpanel' 0` `$site click 'text="解答例を見る"'` `$site expect 'role=tab[selected=true]' 'mock-me.e2e.ts'` `$site expect 'role=tabpanel' 'mock-me.e2e.ts'` 閉じていた解答例が開き、最初のファイルが見える。
 - **解答例のファイルを切り替える(クリックとキーボード)。** `$site click 'role=tab[name="add-request.e2e.ts"]'` `$site expect 'role=tab[selected=true]' 'add-request.e2e.ts'` `$site expect 'role=tabpanel' 'add-request.e2e.ts'` `$site capture chapter-reading/solution` `$site press ArrowRight` `$site expect 'css=[data-solution-tab][aria-selected=true]:focus' 'e2e.phone.config.ts'` `$site expect 'role=tabpanel' 'e2e.phone.config.ts'` `$site press Home` `$site expect 'css=[data-solution-tab][aria-selected=true]:focus' 'mock-me.e2e.ts'` `$site press End` `$site expect 'css=[data-solution-tab][aria-selected=true]:focus' 'e2e.phone.config.ts'` `$site press ArrowLeft` `$site expect 'css=[data-solution-tab][aria-selected=true]:focus' 'add-request.e2e.ts'` クリックと矢印・Home・End キーでタブと表示パネルが切り替わり、フォーカスも移る。
 - **完了にする。** 章末のスイッチを入れ、開き直す。`$site click 'role=switch[name=/この章を完了にする/]'` `$site expect 'css=[data-sidebar-progress]' '1 / '` `$site goto /chapters/05-app-and-browser/` `$site expect 'role=switch[checked=true]'` `$site capture chapter-reading/completed` 開き直しても完了のままになる。
-- **カリキュラム一覧で確かめ、元に戻す。** `$site goto /curriculum/` `$site expect 'css=[data-progress-count]' '1 / '` `$site expect 'role=checkbox[checked=true][name=/第 05 章/]'` `$site capture chapter-reading/completed-curriculum` `$site click 'role=checkbox[name=/第 05 章/]'` `$site expect 'css=[data-progress-count]' '0 / '` 同じ章だけが完了になっていて、外すと 0 に戻る。
+- **トップの再開ボタンとカリキュラム一覧で確かめ、元に戻す。** `$site goto /` `$site expect 'role=link[name="続きから再開（第 01 章） →"]'` `$site click 'role=link[name="続きから再開（第 01 章） →"]'` `$site expect-url /chapters/01-setup-and-first-run/` `$site goto /curriculum/` `$site expect 'css=[data-progress-count]' '1 / '` `$site expect 'role=checkbox[checked=true][name=/第 05 章/]'` `$site capture chapter-reading/completed-curriculum` `$site click 'role=checkbox[name=/第 05 章/]'` `$site expect 'css=[data-progress-count]' '0 / '` トップの最初のボタンが再開リンクに変わって未完了の先頭章へ移動でき、カリキュラム一覧でも同じ章だけが完了になっていて、外すと 0 に戻る。
 - **狭い画面の目次と章一覧で移動する。** 幅 1280px 未満では折りたたみ目次、幅 1024px 未満ではモバイル章一覧に切り替わる。`$site resize 390 844` `$site goto /chapters/05-app-and-browser/` `$site click 'css=.inline-toc-summary'` `$site click 'css=.inline-toc >> role=link[name="まとめ"]'` `$site expect-url '/chapters/05-app-and-browser/#まとめ'` `$site expect-in-view 'role=heading[name="まとめ"]'` `$site goto /chapters/05-app-and-browser/` `$site click 'text="章一覧を開く"'` `$site expect 'role=navigation[name="章ナビゲーション（モバイル）"]' '06 agent ステップ'` `$site capture chapter-reading/mobile-drawer` `$site click 'role=navigation[name="章ナビゲーション（モバイル）"] >> role=link[name="06 agent ステップ"]'` `$site expect-url /chapters/06-agent-steps/` `$site resize 1440 900` 左の章一覧や右の目次が出ない幅でも移動できる。
 - **存在しない章と 404 からの移動。** `$site goto /chapters/not-found/ 404` `$site expect 'role=heading[level=1]' 'ページが見つかりません'` `$site click 'role=main >> role=link[name="環境セットアップ"]'` `$site expect-url /chapters/setup/` ステータス 404 と案内が返り、環境セットアップへ進める。
 

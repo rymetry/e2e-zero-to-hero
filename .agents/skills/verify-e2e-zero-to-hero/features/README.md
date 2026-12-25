@@ -44,4 +44,4 @@ H1 と、利用者から見た振る舞いを述べる 1 段落で始める。�
 - [テーマ切り替え](./theme-toggle.md): ライト・ダークの切り替え、別ページや再読み込み後の保持と復元。
 - [ヘッダーのモバイルメニュー](./mobile-menu.md): 狭い画面でのメニュー開閉、キーボードでの開閉操作、各ページへの移動。
 
-これら 8 機能は [docs/release-checklist.md](../../../../docs/release-checklist.md) 第 10 節および [docs/curriculum-verification-matrix.md](../../../../docs/curriculum-verification-matrix.md) の共通機能チェック対象(`X-05`・`X-06`)に対応する。
+これら 8 機能は [docs/release-checklist.md](../../../../docs/release-checklist.md) 第 10 節および [docs/curriculum-verification-matrix.md](../../../../docs/curriculum-verification-matrix.md) の共通機能チェック対象(`X-05`・`X-06`)に対応する。ただし、ヘッダーのモバイルメニューにおける `Escape` キーでの閉じとボタンへのフォーカス復帰は現時点で未実装のため、`X-06` の該当観点は実装後に [mobile-menu.md](./mobile-menu.md) へ手順を追加する。
