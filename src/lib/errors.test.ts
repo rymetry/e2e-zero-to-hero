@@ -167,6 +167,10 @@ describe('ERROR_ENTRIES', () => {
       ({ code }) => code === 'MODEL_PROVIDER_FAILED',
     );
     expect(entry?.fix).toContain('npx e2e login');
+    expect(entry?.fix).toContain('npx e2e doctor --check-model');
+    expect(entry?.fix).toContain('小さなリクエストを 1 回ずつ');
+    expect(entry?.fix).toContain('少量の課金や利用枠消費');
+    expect(entry?.fix).toContain('フラグなしの `npx e2e doctor`');
   });
 
   it('finds CONFIG_NOT_FOUND, NO_TESTS, and LOCATOR_NOT_FOUND for Japanese not-found and typo queries', () => {

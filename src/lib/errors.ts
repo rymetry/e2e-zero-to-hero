@@ -433,7 +433,7 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
       'AI モデル呼び出しが通信失敗・認証失敗・120 秒無応答などで失敗します。',
     cause:
       'プロバイダの API キー環境変数が未設定または無効（401）、サブスクリプションのトークン期限切れ、レート制限超過（429）、5xx 障害、あるいはモデル応答が 120 秒を超えました。',
-    fix: 'エラーに示された API キー環境変数（例: `AI_GATEWAY_API_KEY`）とプロバイダ稼働状況を確認し、トークン期限切れの場合は `npx e2e login <provider>` で再認証して `npx e2e doctor --check-model` を実行します。',
+    fix: 'エラーに示された API キー環境変数（例: `AI_GATEWAY_API_KEY`）とプロバイダ稼働状況を確認し、トークン期限切れの場合は `npx e2e login <provider>` で再認証して `npx e2e doctor --check-model` を実行します。`--check-model` は設定された各モデルへ小さなリクエストを 1 回ずつ送るため、少量の課金や利用枠消費を伴います。モデルを呼ばずに設定や環境変数だけ確認する場合は、フラグなしの `npx e2e doctor` を使います。',
     chapterSlug: '06-agent-steps',
     chapterLabel: '第 06 章 agent ステップ',
     keywords: ['token'],

@@ -36,6 +36,10 @@ const GLOBAL_CSS_SOURCE = readFileSync(
   new URL('../styles/global.css', import.meta.url),
   'utf8',
 );
+const CHAPTER_PROGRESS_TOGGLE_SOURCE = readFileSync(
+  new URL('../components/ChapterProgressToggle.astro', import.meta.url),
+  'utf8',
+);
 
 interface FakeKeyEvent {
   key: string;
@@ -828,5 +832,24 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     );
     expect(terminalHeaderCss).toContain('padding-inline:');
     expect(terminalHeaderCss).toContain('text-align: center;');
+  });
+});
+
+describe('ChapterProgressToggle switch pointer interaction (A F-06)', () => {
+  it('sets pointer-events: none on .switch-track so input[role="switch"] receives direct pointer clicks', () => {
+    expect(CHAPTER_PROGRESS_TOGGLE_SOURCE).toContain('role="switch"');
+    const styleMatch = CHAPTER_PROGRESS_TOGGLE_SOURCE.match(
+      /<style>([\s\S]*?)<\/style>/,
+    );
+    if (!styleMatch) {
+      throw new Error(
+        'Expected a <style> block in ChapterProgressToggle.astro',
+      );
+    }
+    const switchTrackBlock = styleMatch[1].match(
+      /\.switch-track\s*\{([^}]*)\}/,
+    )?.[1];
+    expect(switchTrackBlock).toBeDefined();
+    expect(switchTrackBlock).toContain('pointer-events: none;');
   });
 });
