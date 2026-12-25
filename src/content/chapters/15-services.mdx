@@ -401,7 +401,7 @@ export const resend = defineService({
 | --- | --- | --- |
 | `Cannot read properties of undefined (reading 'createInbox')` | テストを `tests/` に置き、`services` のない既定の config で走らせた | テストを `tests-services/` に置き、`--config e2e.services.config.ts` を付けて走らせる |
 | 送信後の `.waitFor()` がタイムアウト。実行結果に `POST /api/practice/email/send 503`、trace の画面に `Email service is not configured` | アプリに `EMAIL_API_URL` が届いていない（`env` の関数で返していない、`reuseExisting` で 3000 番の開発サーバーを再利用した。後者では実行結果に `didn't get the variables from the target's env function` とも出る） | `env` の関数で `EMAIL_API_URL: services.email.url` を返し、ポート `0` の `app.url` で専用の preview を起動する |
-| `APP_UNREACHABLE`。実行結果に `ENOENT … .wrangler/deploy/config.json`（ビルドした後に `dist/` だけ消した場合は `Could not read file: …/dist/worker/wrangler.json`） | Testing Sandbox をビルドしていない | `npm --prefix ../testing-sandbox run build` を実行する |
+| `APP_UNREACHABLE`。プレビューのログに `No Build Output was found to preview.` | Testing Sandbox が未ビルド、またはビルド成果物がない | `npm --prefix ../testing-sandbox run build` を実行し、テストを再実行する |
 | `INVALID_CONFIG`（`reuseExisting cannot find an app already running on a free port`） | ポート `0` の `app.url` に `reuseExisting` を足した | `reuseExisting` を外す |
 | `APP_ALREADY_RUNNING` | `app.url` のポートを、開発サーバーが動いている 3000 番に固定した | ポート `0` の `app.url` に戻す |
 | `INVALID_SERVICE_VALUE` | `yield` した値がプレーンなオブジェクトでない、クラスのインスタンスを含む、または `Map` / `Set` の中に関数がある | プレーンなオブジェクトを `yield` し、中のデータと関数もプレーンなオブジェクトに入れ直す |
