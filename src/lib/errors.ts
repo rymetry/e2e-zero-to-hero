@@ -103,9 +103,9 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     code: 'AUTH_CREDENTIAL_INVALID',
     category: 'setup',
     symptom:
-      '設定済みのユーザー資格情報でサインインを試みても、アプリ側に拒否されます。',
+      'エージェントのステップが、設定済みの資格情報をアプリに拒否されたと判定し、終了コード 2 で止まります。',
     cause:
-      'テスト用アカウントのメールアドレス・パスワードが誤っているか、アカウントが無効化されています。',
+      'テスト用アカウントのメールアドレス・パスワードが誤っているか、アカウントが無効化されています。ロケータの入力や操作ではこのコードになりません。第 09 章の誤ったパスワードの例では、サインイン後の URL の確認が `ASSERTION_FAILED` になります。',
     fix: 'テスト環境で対象ユーザーがログイン可能か手動確認し、`credentials` の値またはシードデータを修正します。',
     chapterSlug: '09-authentication',
     chapterLabel: '第 09 章 認証と秘密情報',
@@ -137,8 +137,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     category: 'setup',
     symptom: '認証済みセッションを前提とするテストが実行前に失敗します。',
     cause:
-      'テストが消費する `session` を生成する setup テストが今回の実行対象に含まれていません。',
-    fix: '該当セッションを生成する setup テストを絞り込み対象に含めるか、設定の `tests` グロブを見直します。',
+      'setup テストが今回の実行で保存したセッションのファイルを読み出せません。実行中に出力先の `sessions/`（既定では `.e2e/sessions/`）が削除された場合や、読み取り権限がない場合に起きます。setup テストが収集されていないときは `COLLECTION_ERROR` になり、setup テスト自体が失敗したときは、セッションを使うテストが `setup-failed` としてスキップされます。',
+    fix: '実行中に `.e2e/` を削除する処理がないかと、出力先を読み書きできるかを確認して、実行し直します。保存したファイルは実行が終わると自動で削除されるため、後から見て `sessions/` が空でも異常ではありません。',
     chapterSlug: '09-authentication',
     chapterLabel: '第 09 章 認証と秘密情報',
   },
@@ -190,8 +190,8 @@ export const ERROR_ENTRIES: readonly ErrorEntry[] = [
     category: 'config',
     symptom: '実行可能なテストが見つからずエラー終了します。',
     cause:
-      '`tests` グロブに一致するファイルがない、ファイル名が `*.e2e.ts` でない、除外パターンやフィルタですべて除外されました。',
-    fix: '`e2e.config.ts` の `tests` 設定とファイル名を確認し、0 件を許容したい場合のみ `--pass-with-no-tests` を付けます。',
+      '`tests` グロブに一致するファイルがない、ファイル名が `*.e2e.ts` でない、または除外パターンや `--grep`・タグなどの対象指定で、実行するテストが 0 件になりました。変更影響フィルタ（config の `filters`）がすべてのテストを除外したときは、このエラーにならず終了コード 0 で終わります。',
+    fix: '`e2e.config.ts` の `tests` 設定とファイル名、コマンドの対象指定を確認し、0 件を許容したい場合のみ `--pass-with-no-tests` を付けます。',
     chapterSlug: '01-setup-and-first-run',
     chapterLabel: '第 01 章 セットアップと初回実行',
   },
