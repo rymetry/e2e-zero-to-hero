@@ -945,8 +945,12 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     expect(liveRegionCss).toContain('position: absolute;');
 
     const framed = '.expressive-code .frame:not(.is-frameless)';
+    const frameCss = declarationsFor(framed);
+    expect(frameCss).toContain('display: grid;');
+    expect(frameCss).toContain('grid-template-rows: auto minmax(0, 1fr);');
     const copyCss = declarationsFor(`${framed} > .copy`);
     expect(copyCss).toContain('grid-row: 1;');
+    expect(copyCss).toContain('position: relative;');
     expect(copyCss).toContain('justify-self: end;');
     expect(declarationsFor(`${framed} > pre`)).toContain('grid-row: 2;');
 

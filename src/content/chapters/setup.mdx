@@ -140,14 +140,15 @@ npx e2e run tests/smoke.e2e.ts
 ステップ 2 でローカルの Testing Sandbox を準備した場合は、`APP_DIR` を付けて実行するとローカル起動まで確認できます（`APP_DIR` と `APP_URL` がどちらも未設定なら、公開練習用アプリへ接続します）。
 
 ```bash
-# ローカルの Testing Sandbox を使う場合だけ実行
+# ローカルのアプリを使う場合だけ
 APP_DIR=../testing-sandbox npx e2e run tests/smoke.e2e.ts
 ```
 
 初回実行時に Chromium が無い場合は自動でダウンロードされますが、Linux や WSL の初期環境ではこの自動導入に `--with-deps` が付かないため、OS の共有ライブラリ不足で Chromium の起動に失敗することがあります。その場合は次のコマンドで OS 依存ライブラリごと入れ直したうえで、`npx e2e doctor` で環境診断を確認してください（不足している共有ライブラリがあれば `e2e doctor` でも検出されます）。
 
 ```bash
-# Linux / WSL で Chromium の共有ライブラリが不足したときだけ実行
+# 共有ライブラリ不足の場合だけ
+# （Linux / WSL）
 npx e2e-web install chromium --with-deps
 npx e2e doctor
 ```

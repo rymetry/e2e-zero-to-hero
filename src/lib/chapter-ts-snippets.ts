@@ -213,18 +213,17 @@ function scanMdxCommentState(line: string, inComment: boolean): boolean {
   }
 }
 
-function parseFenceInfo(info: string): {
-  readonly language: string;
-  readonly meta: string;
-} {
+type FenceInfo = Pick<ChapterCodeBlock, 'language' | 'meta'>;
+
+function parseFenceInfo(info: string): FenceInfo {
   const infoMatch = FENCE_INFO.exec(info);
   return { language: infoMatch?.[1] ?? '', meta: infoMatch?.[2] ?? '' };
 }
 
-function parseTsFenceInfo(
-  info: string,
-): { readonly rawTitle: string | undefined } | undefined {
-  const { language, meta } = parseFenceInfo(info);
+function parseTsFenceInfo({
+  language,
+  meta,
+}: FenceInfo): { readonly rawTitle: string | undefined } | undefined {
   if (!TS_LANGUAGES.has(language.toLowerCase())) {
     return undefined;
   }
@@ -237,7 +236,7 @@ function hasTitledTsOpeningFence(line: string): boolean {
     parseOpeningFence(line, CONTAINER_OPENING_FENCE);
   return (
     opening !== undefined &&
-    parseTsFenceInfo(opening.info)?.rawTitle !== undefined
+    parseTsFenceInfo(parseFenceInfo(opening.info))?.rawTitle !== undefined
   );
 }
 
@@ -306,12 +305,9 @@ function scanMdxFences(mdxSource: string): {
     if (state.kind === 'fence') {
       if (isClosingFence(line, state.char, state.length)) {
         const code = state.bodyLines.join('\n');
-        codeBlocks.push({
-          fenceLine: state.fenceLine,
-          ...parseFenceInfo(state.info),
-          code,
-        });
-        const tsFence = parseTsFenceInfo(state.info);
+        const info = parseFenceInfo(state.info);
+        codeBlocks.push({ fenceLine: state.fenceLine, ...info, code });
+        const tsFence = parseTsFenceInfo(info);
         if (tsFence !== undefined) {
           let normalizedPath: string | undefined;
           if (tsFence.rawTitle !== undefined) {
@@ -379,7 +375,8 @@ function scanMdxFences(mdxSource: string): {
     const containerFence = parseOpeningFence(line, CONTAINER_OPENING_FENCE);
     if (
       containerFence &&
-      parseTsFenceInfo(containerFence.info)?.rawTitle !== undefined
+      parseTsFenceInfo(parseFenceInfo(containerFence.info))?.rawTitle !==
+        undefined
     ) {
       issues.push({
         kind: 'container-fence',
