@@ -23,6 +23,13 @@ export interface ExtractAstroTsSnippetsResult {
   readonly issues: readonly AstroSnippetIssue[];
 }
 
+export interface AstroCodeBlock {
+  readonly line: number;
+  readonly language: string;
+  readonly title: string | undefined;
+  readonly meta: string | undefined;
+}
+
 export interface AstroFrontmatterSplit {
   readonly frontmatter: string;
   readonly templateStart: number;
@@ -500,6 +507,32 @@ function resolveAttrString(
   if (!attr) return undefined;
   if (attr.kind === 'string') return attr.value;
   return resolveInlineStringExpr(attr.expression, constStrings);
+}
+
+/** 静的に値が決まらない属性は、呼び出し元の検査で分かるよう `{式}` のまま返す。 */
+export function scanAstroCodeBlocks(
+  astroSlug: string,
+  source: string,
+): AstroCodeBlock[] {
+  const split = splitAstroFrontmatter(source);
+  if (!split) return [];
+
+  const { constStrings } = parseFrontmatterBindings(
+    astroSlug,
+    split.frontmatter,
+  );
+  const readAttr = (attr: AttrValue | undefined): string | undefined =>
+    resolveAttrString(attr, constStrings) ??
+    (attr?.kind === 'expr' ? `{${attr.expression}}` : undefined);
+
+  return findCodeTags(
+    maskAstroIgnoredBlocks(source.slice(split.templateStart)),
+  ).map(({ index, attrs }) => ({
+    line: lineNumberAt(source, split.templateStart + index),
+    language: readAttr(attrs.get('lang')) ?? '',
+    title: readAttr(attrs.get('title')),
+    meta: readAttr(attrs.get('meta')),
+  }));
 }
 
 function resolveSnippetPath(

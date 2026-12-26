@@ -945,29 +945,42 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     expect(liveRegionCss).toContain('position: absolute;');
 
     const framed = '.expressive-code .frame:not(.is-frameless)';
-    const frameCss = declarationsFor(framed);
-    expect(frameCss).toContain('display: grid;');
-    expect(frameCss).toContain('grid-template-rows: auto minmax(0, 1fr);');
-    const headerCss = declarationsFor(`${framed} > .header`);
-    expect(headerCss).toContain('grid-row: 1;');
-    const copyCss = declarationsFor(`${framed} > .copy`);
-    expect(copyCss).toContain('grid-row: 1;');
-    expect(copyCss).toContain('position: relative;');
-    expect(copyCss).toContain('justify-self: end;');
-    expect(declarationsFor(`${framed} > pre`)).toContain('grid-row: 2;');
-
-    // ラベルをコピーボタン（右）と 3 点ドット（左）から離す余白
-    expect(headerCss).toContain('padding-inline-end: 2.875rem;');
-    expect(
-      declarationsFor('.expressive-code .frame.is-terminal > .header'),
-    ).toContain('padding-inline-start: 3.75rem;');
-
-    // Expressive Code の既定では無題の枠のヘッダーが display: none になる
-    expect(
-      declarationsFor(
-        '.expressive-code .frame:not(.has-title):not(.is-terminal):not(.is-frameless) > .header',
-      ),
-    ).toContain('display: flex;');
+    const layoutContract: Record<string, readonly string[]> = {
+      [framed]: ['display: grid;', 'grid-template-rows: auto minmax(0, 1fr);'],
+      [`${framed} > .header`]: [
+        'grid-column: 1;',
+        'grid-row: 1;',
+        'min-height: 2.5rem;',
+        // ラベルを右のコピーボタンから離す余白
+        'padding-inline-end: 2.875rem;',
+      ],
+      [`${framed} > pre`]: ['grid-column: 1;', 'grid-row: 2;'],
+      [`${framed} > .copy`]: [
+        'grid-column: 1;',
+        'grid-row: 1;',
+        'position: relative;',
+        'inset: auto;',
+        'justify-self: end;',
+      ],
+      '.expressive-code .frame.is-terminal > .header': [
+        'justify-content: flex-start;',
+        // ラベルを左の 3 点ドットから離す余白
+        'padding-inline-start: 3.75rem;',
+      ],
+      '.expressive-code .frame:not(.has-title):not(.is-terminal):not(.is-frameless) > .header':
+        [
+          // Expressive Code の既定では無題の枠のヘッダーが display: none になる
+          'display: flex;',
+          'border: var(--ec-brdWd) solid var(--border-hairline);',
+          'background-color: var(--bg-surface);',
+        ],
+    };
+    for (const [selector, declarations] of Object.entries(layoutContract)) {
+      const css = declarationsFor(selector);
+      for (const declaration of declarations) {
+        expect(css, selector).toContain(declaration);
+      }
+    }
   });
 });
 

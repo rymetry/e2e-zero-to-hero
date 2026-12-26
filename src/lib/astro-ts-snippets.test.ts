@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { extractAstroTsSnippets } from './astro-ts-snippets';
+import {
+  extractAstroTsSnippets,
+  scanAstroCodeBlocks,
+} from './astro-ts-snippets';
 
 describe('extractAstroTsSnippets', () => {
   it('extracts direct identifier and inline literal TS Code blocks while ignoring data-* attributes and comments', () => {
@@ -752,5 +755,54 @@ describe('extractAstroTsSnippets', () => {
         '---\nconst x = `1`;\n---\n<Code lang="ts" />',
       ),
     ).toStrictEqual({ snippets: [], issues: [] });
+  });
+});
+
+describe('scanAstroCodeBlocks', () => {
+  it('lists every Code tag of any language with its line and resolved lang, title, and meta', () => {
+    const astro = [
+      '---',
+      "const tomlLang = 'toml';",
+      '---',
+      '<Code code={a} lang="ts" title="tests/a.ts" />',
+      '<!-- <Code code={ignored} lang="bash" /> -->',
+      '<Code',
+      '  code={b}',
+      "  lang={'bash'}",
+      '  title={"説明 b"}',
+      '/>',
+      `<Code code={c} lang={tomlLang} meta='label="設定例"' />`,
+      '<Code code={d} />',
+    ].join('\n');
+
+    expect(scanAstroCodeBlocks('src/pages/x.astro', astro)).toStrictEqual([
+      { line: 4, language: 'ts', title: 'tests/a.ts', meta: undefined },
+      { line: 6, language: 'bash', title: '説明 b', meta: undefined },
+      { line: 11, language: 'toml', title: undefined, meta: 'label="設定例"' },
+      { line: 12, language: '', title: undefined, meta: undefined },
+    ]);
+  });
+
+  it('keeps an attribute that has no static value as a braced expression', () => {
+    const astro = [
+      '---',
+      '---',
+      '<Code code={a} lang={file.lang} title={ file.name } meta={makeMeta()} />',
+    ].join('\n');
+
+    expect(scanAstroCodeBlocks('src/pages/x.astro', astro)).toStrictEqual([
+      {
+        line: 3,
+        language: '{file.lang}',
+        title: '{file.name}',
+        meta: '{makeMeta()}',
+      },
+    ]);
+  });
+
+  it('returns no blocks for a source without frontmatter', () => {
+    expect(
+      scanAstroCodeBlocks('src/pages/x.astro', '<Code code={a} lang="ts" />'),
+    ).toStrictEqual([]);
   });
 });

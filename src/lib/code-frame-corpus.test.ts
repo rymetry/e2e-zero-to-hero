@@ -6,21 +6,29 @@ import {
 } from 'astro-expressive-code';
 import { describe, expect, it } from 'vitest';
 import ecConfig from '../../ec.config.mjs';
+import { scanAstroCodeBlocks } from './astro-ts-snippets';
 import { scanChapterCodeBlocks } from './chapter-ts-snippets';
 
-const CHAPTERS_URL = new URL('../content/chapters/', import.meta.url);
-const REFERENCE_URL = new URL('../pages/reference.astro', import.meta.url);
+const REPO_ROOT_URL = new URL('../../', import.meta.url);
+const CHAPTERS_PATH = 'src/content/chapters/';
+const REFERENCE_PATH = 'src/pages/reference.astro';
 
-type LocatedBlock = ExpressiveCodeBlockOptions & { readonly location: string };
+const readSource = (path: string) =>
+  readFileSync(new URL(path, REPO_ROOT_URL), 'utf8');
+
+type LocatedBlock = readonly [
+  location: string,
+  options: ExpressiveCodeBlockOptions,
+];
 
 async function collectViolations(
   blocks: readonly LocatedBlock[],
 ): Promise<string[]> {
   const { ec } = await createRenderer(ecConfig as RehypeExpressiveCodeOptions);
   const violations: string[] = [];
-  for (const { code, language, meta, location } of blocks) {
+  for (const [location, options] of blocks) {
     try {
-      await ec.render({ code, language, meta });
+      await ec.render(options);
     } catch (error) {
       violations.push(`${location} ${(error as Error).message}`);
     }
@@ -28,40 +36,32 @@ async function collectViolations(
   return violations;
 }
 
-function scanCodeTags(astroSource: string): LocatedBlock[] {
-  return [...astroSource.matchAll(/<Code\s.*?\/>/gs)].map(
-    ({ 0: tag, index }) => {
-      const attribute = (name: string) =>
-        new RegExp(`\\s${name}=(["'])(.*?)\\1`).exec(tag)?.[2];
-      const title = attribute('title');
-      return {
-        code: 'sample\n',
-        language: attribute('lang') ?? '',
-        meta: title ? `title="${title}"` : attribute('meta'),
-        location: `src/pages/reference.astro:${astroSource.slice(0, index).split('\n').length}`,
-      };
-    },
-  );
-}
-
 describe('code frames in site content', () => {
   it('renders every code block of every chapter without breaking the title and label rules', async () => {
-    const blocks = readdirSync(CHAPTERS_URL)
+    const blocks = readdirSync(new URL(CHAPTERS_PATH, REPO_ROOT_URL))
       .filter((name) => name.endsWith('.mdx'))
       .flatMap((name) =>
-        scanChapterCodeBlocks(
-          readFileSync(new URL(name, CHAPTERS_URL), 'utf8'),
-        ).map((block) => ({
-          ...block,
-          location: `src/content/chapters/${name}:${block.fenceLine}`,
-        })),
+        scanChapterCodeBlocks(readSource(CHAPTERS_PATH + name)).map(
+          ({ fenceLine, code, language, meta }): LocatedBlock => [
+            `${CHAPTERS_PATH}${name}:${fenceLine}`,
+            { code, language, meta },
+          ],
+        ),
       );
     expect(blocks.length).toBeGreaterThan(0);
     expect(await collectViolations(blocks)).toEqual([]);
   }, 20_000);
 
   it('renders every code block of the reference page without breaking the title and label rules', async () => {
-    const blocks = scanCodeTags(readFileSync(REFERENCE_URL, 'utf8'));
+    const blocks = scanAstroCodeBlocks(
+      REFERENCE_PATH,
+      readSource(REFERENCE_PATH),
+    ).map(
+      ({ line, language, title, meta }): LocatedBlock => [
+        `${REFERENCE_PATH}:${line}`,
+        { code: 'sample\n', language, meta, props: { title } },
+      ],
+    );
     expect(blocks.length).toBeGreaterThan(0);
     expect(await collectViolations(blocks)).toEqual([]);
   });
