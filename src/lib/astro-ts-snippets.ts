@@ -458,7 +458,11 @@ function findCodeTags(template: string): CodeTagMatch[] {
         break;
       }
       if (template[i] === '{') {
-        i = scanJsUntilClose(template, i, '}') + 1;
+        const end = scanJsUntilClose(template, i, '}');
+        const expression = template.slice(i + 1, end).trim();
+        // {title} は title={title} の省略記法
+        attrs.set(expression, { kind: 'expr', expression });
+        i = end + 1;
         continue;
       }
       ATTR_NAME_PATTERN.lastIndex = i;

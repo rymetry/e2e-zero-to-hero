@@ -5,7 +5,6 @@ import {
   formatSnippetDiagnostics,
   planVirtualWorkspace,
   resolveSetupConfigFallback,
-  scanChapterCodeBlocks,
 } from './chapter-ts-snippets';
 
 describe('extractChapterTsSnippets', () => {
@@ -957,51 +956,6 @@ describe('extractChapterTsSnippets', () => {
         },
       ],
     });
-  });
-});
-
-describe('scanChapterCodeBlocks', () => {
-  it('returns every visible fence in any language with its line, meta, and code', () => {
-    const source = [
-      '```bash',
-      'npx e2e doctor',
-      '```',
-      '',
-      '{/*',
-      '```bash title="hidden"',
-      'npx e2e hidden',
-      '```',
-      '*/}',
-      '',
-      '```yaml title="ci.yml" {1}',
-      'name: e2e',
-      '',
-      'on: push',
-      '```',
-      '```ts title="tests/a.ts"',
-      'export const a = 1;',
-      '```',
-      '```',
-      'plain',
-      '```',
-    ].join('\n');
-
-    expect(scanChapterCodeBlocks(source)).toEqual([
-      { fenceLine: 1, language: 'bash', meta: '', code: 'npx e2e doctor' },
-      {
-        fenceLine: 11,
-        language: 'yaml',
-        meta: 'title="ci.yml" {1}',
-        code: 'name: e2e\n\non: push',
-      },
-      {
-        fenceLine: 16,
-        language: 'ts',
-        meta: 'title="tests/a.ts"',
-        code: 'export const a = 1;',
-      },
-      { fenceLine: 19, language: '', meta: '', code: 'plain' },
-    ]);
   });
 });
 

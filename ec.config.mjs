@@ -45,13 +45,21 @@ function assertFileNameTitle({ language, props: { title } }) {
 }
 
 function resolveFrameLabel({ language, metaOptions }) {
-  const label = metaOptions.getString('label') || FRAME_LABELS[language];
-  if (!label) {
+  const label = metaOptions.getString('label');
+  if (label !== undefined) {
+    if (label.trim() === '') {
+      throw new Error(
+        'label= に空の値は指定できません。自動のラベルを使う場合は label= を外してください。',
+      );
+    }
+    return label;
+  }
+  if (!Object.hasOwn(FRAME_LABELS, language)) {
     throw new Error(
       `言語「${language}」のラベルが決まっていません。ec.config.mjs の FRAME_LABELS に足すか、コードブロックに label="..." を付けてください。`,
     );
   }
-  return label;
+  return FRAME_LABELS[language];
 }
 
 const codeFramePlugin = definePlugin({
@@ -60,7 +68,7 @@ const codeFramePlugin = definePlugin({
     postprocessRenderedBlock: ({ codeBlock, renderData }) => {
       const { frame, title } = codeBlock.props;
       const label = resolveFrameLabel(codeBlock);
-      if (title) assertFileNameTitle(codeBlock);
+      if (title !== undefined) assertFileNameTitle(codeBlock);
       if (frame === 'none') {
         addClassName(renderData.blockAst, 'is-frameless');
       } else if (!title) {

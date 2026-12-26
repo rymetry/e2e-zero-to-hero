@@ -783,6 +783,22 @@ describe('scanAstroCodeBlocks', () => {
     ]);
   });
 
+  it('reads shorthand attributes as the variable of the same name', () => {
+    const astro = [
+      '---',
+      "const lang = 'bash';",
+      "const title = '説明';",
+      '---',
+      '<Code code={a} {lang} { title } {...rest} />',
+      '<Code code={b} {lang} {meta} />',
+    ].join('\n');
+
+    expect(scanAstroCodeBlocks('src/pages/x.astro', astro)).toStrictEqual([
+      { line: 5, language: 'bash', title: '説明', meta: undefined },
+      { line: 6, language: 'bash', title: undefined, meta: '{meta}' },
+    ]);
+  });
+
   it('keeps an attribute that has no static value as a braced expression', () => {
     const astro = [
       '---',

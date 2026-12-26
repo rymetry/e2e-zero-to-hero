@@ -29,6 +29,7 @@ npx e2e@0.26.1 init
 ウィザードに答えずに作るには、次のようにフラグで指定します。`--yes` は残りの項目を既定にし、`--gateway none` はモデルを設定しません。`--yes` では依存関係をインストールしないので、あとで `npm install` を実行してください。
 
 ```bash
+# ウィザードに答えずに作る場合
 npx e2e@0.26.1 init --yes --engine web --gateway none
 npm install
 ```
@@ -115,6 +116,7 @@ export default defineConfig({
 `APP_DIR` を使う場合は、`my-e2e-hands-on/` にいるまま隣のディレクトリへ Testing Sandbox を clone し、依存を入れておきます（入れていないと起動できず `APP_UNREACHABLE` になります）。Testing Sandbox 自体の起動には **Node.js 24.8 以上**が必要です（Node.js 22 では公開練習用アプリか `APP_URL` を使ってください）。
 
 ```bash
+# APP_DIR を使う場合だけ
 git clone https://github.com/rymetry/testing-sandbox.git ../testing-sandbox
 npm --prefix ../testing-sandbox install
 ```

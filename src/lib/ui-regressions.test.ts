@@ -845,15 +845,36 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     expect(labeled.headerText).toBe('設定例');
   });
 
-  it('rejects a language without a label even when the block has a file name title', async () => {
-    await expect(
-      renderBlock({
-        code: 'sample\n',
-        language: 'txt',
-        meta: 'title="output.txt"',
-      }),
-    ).rejects.toThrow('言語「txt」のラベルが決まっていません。');
-  });
+  it.each(['txt', 'constructor'])(
+    'rejects the language %s without a label even when the block has a file name title',
+    async (language) => {
+      await expect(
+        renderBlock({
+          code: 'sample\n',
+          language,
+          meta: 'title="output.txt"',
+        }),
+      ).rejects.toThrow(`言語「${language}」のラベルが決まっていません。`);
+    },
+  );
+
+  it.each([
+    { language: 'text', label: '' },
+    { language: 'text', label: ' ' },
+    { language: 'text', label: '\u3000' },
+    { language: 'toml', label: ' ' },
+  ])(
+    'rejects the blank label="$label" on a $language block',
+    async ({ language, label }) => {
+      await expect(
+        renderBlock({
+          code: 'sample\n',
+          language,
+          meta: `label="${label}"`,
+        }),
+      ).rejects.toThrow('label= に空の値は指定できません。');
+    },
+  );
 
   it.each([
     { language: 'bash', title: 'ターミナル' },
@@ -861,6 +882,8 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     { language: 'text', title: '期待される出力' },
     { language: 'text', title: 'output.txt' },
     { language: 'bash', title: 'ターミナル', frame: 'none' },
+    { language: 'bash', title: '' },
+    { language: 'text', title: '' },
   ])(
     'rejects title="$title" on a $language block',
     async ({ language, title, frame = 'auto' }) => {
@@ -883,6 +906,7 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     'Markdown',
     '変更後のe2e.yml',
     '手順1.5',
+    '',
   ])('rejects title="%s" because it is not a file name', async (title) => {
     await expect(
       renderBlock({

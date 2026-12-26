@@ -19,13 +19,6 @@ export interface ChapterTsFence {
   readonly code: string;
 }
 
-export interface ChapterCodeBlock {
-  readonly fenceLine: number;
-  readonly language: string;
-  readonly meta: string;
-  readonly code: string;
-}
-
 export type SnippetPlanIssue =
   | {
       readonly kind: 'invalid-title';
@@ -213,21 +206,18 @@ function scanMdxCommentState(line: string, inComment: boolean): boolean {
   }
 }
 
-type FenceInfo = Pick<ChapterCodeBlock, 'language' | 'meta'>;
-
-function parseFenceInfo(info: string): FenceInfo {
+function parseTsFenceInfo(
+  info: string,
+): { readonly rawTitle: string | undefined } | undefined {
   const infoMatch = FENCE_INFO.exec(info);
-  return { language: infoMatch?.[1] ?? '', meta: infoMatch?.[2] ?? '' };
-}
-
-function parseTsFenceInfo({
-  language,
-  meta,
-}: FenceInfo): { readonly rawTitle: string | undefined } | undefined {
-  if (!TS_LANGUAGES.has(language.toLowerCase())) {
+  if (!infoMatch || !TS_LANGUAGES.has(infoMatch[1].toLowerCase())) {
     return undefined;
   }
-  return { rawTitle: new MetaOptions(meta).getString('title') };
+  const meta = infoMatch[2];
+  return {
+    rawTitle:
+      meta !== undefined ? new MetaOptions(meta).getString('title') : undefined,
+  };
 }
 
 function hasTitledTsOpeningFence(line: string): boolean {
@@ -236,7 +226,7 @@ function hasTitledTsOpeningFence(line: string): boolean {
     parseOpeningFence(line, CONTAINER_OPENING_FENCE);
   return (
     opening !== undefined &&
-    parseTsFenceInfo(parseFenceInfo(opening.info))?.rawTitle !== undefined
+    parseTsFenceInfo(opening.info)?.rawTitle !== undefined
   );
 }
 
@@ -287,12 +277,10 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
 
 type RawSnippetPlanIssue = DistributiveOmit<SnippetPlanIssue, 'chapterSlug'>;
 
-function scanMdxFences(mdxSource: string): {
-  readonly codeBlocks: readonly ChapterCodeBlock[];
+function scanMdxTsFences(mdxSource: string): {
   readonly fences: readonly ChapterTsFence[];
   readonly issues: readonly RawSnippetPlanIssue[];
 } {
-  const codeBlocks: ChapterCodeBlock[] = [];
   const fences: ChapterTsFence[] = [];
   const issues: RawSnippetPlanIssue[] = [];
   const lines = mdxSource.split(/\r?\n/);
@@ -304,11 +292,9 @@ function scanMdxFences(mdxSource: string): {
 
     if (state.kind === 'fence') {
       if (isClosingFence(line, state.char, state.length)) {
-        const code = state.bodyLines.join('\n');
-        const info = parseFenceInfo(state.info);
-        codeBlocks.push({ fenceLine: state.fenceLine, ...info, code });
-        const tsFence = parseTsFenceInfo(info);
+        const tsFence = parseTsFenceInfo(state.info);
         if (tsFence !== undefined) {
+          const code = state.bodyLines.join('\n');
           let normalizedPath: string | undefined;
           if (tsFence.rawTitle !== undefined) {
             normalizedPath = normalizeSnippetPath(tsFence.rawTitle);
@@ -375,8 +361,7 @@ function scanMdxFences(mdxSource: string): {
     const containerFence = parseOpeningFence(line, CONTAINER_OPENING_FENCE);
     if (
       containerFence &&
-      parseTsFenceInfo(parseFenceInfo(containerFence.info))?.rawTitle !==
-        undefined
+      parseTsFenceInfo(containerFence.info)?.rawTitle !== undefined
     ) {
       issues.push({
         kind: 'container-fence',
@@ -401,22 +386,18 @@ function scanMdxFences(mdxSource: string): {
     });
   }
 
-  return { codeBlocks, fences, issues };
-}
-
-export function scanChapterCodeBlocks(mdxSource: string): ChapterCodeBlock[] {
-  return [...scanMdxFences(mdxSource).codeBlocks];
+  return { fences, issues };
 }
 
 export function scanChapterTsFences(mdxSource: string): ChapterTsFence[] {
-  return [...scanMdxFences(mdxSource).fences];
+  return [...scanMdxTsFences(mdxSource).fences];
 }
 
 export function extractChapterTsSnippets(
   chapterSlug: string,
   mdxSource: string,
 ): ExtractChapterTsSnippetsResult {
-  const { fences, issues } = scanMdxFences(mdxSource);
+  const { fences, issues } = scanMdxTsFences(mdxSource);
   const snippets: ChapterTsSnippet[] = [];
   for (const fence of fences) {
     if (fence.rawTitle !== undefined && fence.normalizedPath !== undefined) {
