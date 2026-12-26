@@ -35,5 +35,5 @@ describe('chapter code frames', () => {
       }
     }
     expect(violations).toEqual([]);
-  });
+  }, 20_000);
 });

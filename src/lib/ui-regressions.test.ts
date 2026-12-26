@@ -845,16 +845,31 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     expect(labeled.headerText).toBe('設定例');
   });
 
+  it('rejects a language without a label even when the block has a file name title', async () => {
+    await expect(
+      renderBlock({
+        code: 'sample\n',
+        language: 'txt',
+        meta: 'title="output.txt"',
+      }),
+    ).rejects.toThrow('言語「txt」のラベルが決まっていません。');
+  });
+
   it.each([
     { language: 'bash', title: 'ターミナル' },
     { language: 'bash', title: 'scripts/setup.sh' },
     { language: 'text', title: '期待される出力' },
     { language: 'text', title: 'output.txt' },
+    { language: 'bash', title: 'ターミナル', frame: 'none' },
   ])(
     'rejects title="$title" on a $language block',
-    async ({ language, title }) => {
+    async ({ language, title, frame = 'auto' }) => {
       await expect(
-        renderBlock({ code: 'sample\n', language, meta: `title="${title}"` }),
+        renderBlock({
+          code: 'sample\n',
+          language,
+          meta: `title="${title}" frame="${frame}"`,
+        }),
       ).rejects.toThrow(
         `${language} のコードブロックには title= を付けられません（title="${title}"）。種類のラベルは自動で付きます。bash の実行条件は先頭の # コメントに、別のラベルは label="..." に書いてください。`,
       );
@@ -866,6 +881,8 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     'my notes.md',
     'request フィクスチャと cookies()',
     'Markdown',
+    '変更後のe2e.yml',
+    '手順1.5',
   ])('rejects title="%s" because it is not a file name', async (title) => {
     await expect(
       renderBlock({
@@ -878,17 +895,19 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     );
   });
 
-  it.each(['tsconfig.json', 'tests/x.e2e.ts', '.github/workflows/e2e.yml'])(
-    'accepts the file name title="%s"',
-    async (title) => {
-      const frame = await renderBlock({
-        code: 'sample\n',
-        language: 'yaml',
-        meta: `title="${title}"`,
-      });
-      expect(frame.headerText).toBe(title);
-    },
-  );
+  it.each([
+    'tsconfig.json',
+    '.mcp.json',
+    'tests/x.e2e.ts',
+    '.github/workflows/e2e.yml',
+  ])('accepts the file name title="%s"', async (title) => {
+    const frame = await renderBlock({
+      code: 'sample\n',
+      language: 'yaml',
+      meta: `title="${title}"`,
+    });
+    expect(frame.headerText).toBe(title);
+  });
 
   it('strips # comment lines from copied terminal commands only', async () => {
     const code = '# 初回だけ実行\nnpx e2e doctor\n';
@@ -930,6 +949,14 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     expect(copyCss).toContain('grid-row: 1;');
     expect(copyCss).toContain('justify-self: end;');
     expect(declarationsFor(`${framed} > pre`)).toContain('grid-row: 2;');
+
+    // ラベルをコピーボタン（右）と 3 点ドット（左）から離す余白
+    expect(declarationsFor(`${framed} > .header`)).toContain(
+      'padding-inline-end: 2.875rem;',
+    );
+    expect(
+      declarationsFor('.expressive-code .frame.is-terminal > .header'),
+    ).toContain('padding-inline-start: 3.75rem;');
 
     // Expressive Code の既定では無題の枠のヘッダーが display: none になる
     expect(

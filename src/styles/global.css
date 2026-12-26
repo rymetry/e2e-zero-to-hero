@@ -509,7 +509,6 @@
     font-weight: 500;
   }
 
-  /* コピーボタンをヘッダー帯の右端へ置き、コードとの重なりを防ぐ */
   .expressive-code .frame:not(.is-frameless) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -556,7 +555,7 @@
     padding-inline-start: 3.75rem;
   }
 
-  /* Expressive Code は無題の枠のヘッダーを隠すため、ターミナルと同じ帯を付ける */
+  /* Expressive Code は無題の枠のヘッダーを display: none で隠す */
   .expressive-code
     .frame:not(.has-title):not(.is-terminal):not(.is-frameless)
     > .header {

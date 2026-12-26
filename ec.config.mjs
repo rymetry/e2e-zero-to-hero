@@ -29,7 +29,7 @@ const FRAME_LABELS = {
 };
 
 const LANGUAGES_WITHOUT_TITLE = ['bash', 'text'];
-const FILE_NAME = /^\S*\.\w+$/;
+const FILE_NAME = /^[\w@./-]*\.[a-z]\w*$/i;
 
 function assertFileNameTitle({ language, props: { title } }) {
   if (LANGUAGES_WITHOUT_TITLE.includes(language)) {
@@ -58,16 +58,17 @@ const codeFramePlugin = definePlugin({
   name: 'code-frame',
   hooks: {
     postprocessRenderedBlock: ({ codeBlock, renderData }) => {
-      if (codeBlock.props.frame === 'none') {
+      const { frame, title } = codeBlock.props;
+      const label = resolveFrameLabel(codeBlock);
+      if (title) assertFileNameTitle(codeBlock);
+      if (frame === 'none') {
         addClassName(renderData.blockAst, 'is-frameless');
-      } else if (codeBlock.props.title) {
-        assertFileNameTitle(codeBlock);
-      } else {
+      } else if (!title) {
         select('.header', renderData.blockAst).children = [
           h(
             'span',
             { className: 'frame-label', 'data-pagefind-ignore': '' },
-            resolveFrameLabel(codeBlock),
+            label,
           ),
         ];
       }
