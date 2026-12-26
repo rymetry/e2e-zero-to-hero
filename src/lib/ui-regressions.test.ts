@@ -828,6 +828,13 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     expect(frameless.headerText).toBe('');
   });
 
+  it('keeps a leading file name comment in the code instead of turning it into a file tab', async () => {
+    const code = '# .github/workflows/explore.yml\non: pull_request';
+    const frame = await renderBlock({ code, language: 'yaml' });
+    expect(frame.headerText).toBe('YAML');
+    expect(frame.copiedCode).toBe(code);
+  });
+
   it('rejects an untitled block in a language without a label, unless label= names it', async () => {
     const toml = { code: 'key = 1\n', language: 'toml' };
     await expect(renderBlock(toml)).rejects.toThrow(

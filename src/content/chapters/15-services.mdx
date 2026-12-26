@@ -52,7 +52,7 @@ solutionFiles:
 
 `my-e2e-hands-on/` にいるまま、次を実行します。環境セットアップで `APP_DIR` 用に clone 済みなら、1 行目の代わりに `git -C ../testing-sandbox pull` で最新にしてください。
 
-```bash title="ターミナル"
+```bash
 git clone https://github.com/rymetry/testing-sandbox.git ../testing-sandbox
 (cd ../testing-sandbox && npm ci && npm run build)
 ```
@@ -65,7 +65,7 @@ git clone https://github.com/rymetry/testing-sandbox.git ../testing-sandbox
 
 そこで、[第 10 章](/chapters/10-api-testing/)の「7. ブラウザなしで動かす」（`e2e.api.config.ts` と `tests-api/`）と同じように、専用の config とテストの置き場を分けます。なお、アプリと同じリポジトリにテストを置く実務では、CI も含めて既定の `e2e.config.ts` にそのまままとめて構いません。この章で作るファイルは次のとおりです。
 
-```text
+```text label="ファイル構成"
 my-e2e-hands-on/
   e2e.config.ts                              ← 既定。tests/**/*.e2e.ts を集める（第 12 章の CI もこちら）
   e2e.services.config.ts                     ← この章の専用 config。tests-services/*.e2e.ts だけを集める

@@ -33,7 +33,7 @@ solutionFiles:
 
 `e2e init` は、コーディングエージェント向けの手引きをプロジェクトに配置します。
 
-```text
+```text label="ファイル構成"
 .agents/skills/e2e/SKILL.md            ← 入口。「何をするときにどの reference を読むか」の表
 .agents/skills/e2e/references/
   setup.md  writing-tests.md  agent.md  running.md  debugging.md  mcp.md  explore.md  bug-bash.md
@@ -291,7 +291,7 @@ call {tool: "run_code", args: {code: "const title = await browser.title();\ncons
 
 Claude Code で `my-e2e-hands-on/` を開き、こう頼みます。
 
-```text
+```text label="プロンプト"
 Write an e2e test for upgrading to the Pro plan on the billing page, signed in as alice. Write it while you walk the flow in the app with the e2e MCP server. Put it in tests/14-coding-agents-mcp-bug-bash/billing-by-agent.e2e.ts.
 ```
 
@@ -320,7 +320,7 @@ Write an e2e test for upgrading to the Pro plan on the billing page, signed in a
 
 bug bash は、第 13 章の探索を**複数の観点で並列に**走らせ、finding ごとに再現テストで証明する運用です。docs 上はコーディングエージェントが行う手順として定義されています。
 
-```text
+```text label="プロンプト"
 Bug bash the todo list, sign-in and billing pages of this app.
 ```
 

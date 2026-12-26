@@ -54,7 +54,7 @@ solutionFiles:
 
 テストコードやスクリプトから `@e2e-dev/core` を直接 import するため、`my-e2e-hands-on/` に `@e2e-dev/core@0.26.1` が直接の依存として入っている状態にします（[環境セットアップ](/chapters/setup/)で 3 パッケージを固定済みの場合も同じコマンドで確認し、版を揃えられます）。
 
-```bash title="ターミナル"
+```bash
 npm install --save-dev --save-exact @e2e-dev/core@0.26.1 @e2e-dev/web@0.17.2
 ```
 
@@ -188,11 +188,11 @@ describe('shared room across two sessions', () => {
 
 公開練習用アプリに向けた既定の `e2e.config.ts` のまま実行します。モデルの設定は不要です。
 
-```bash title="ターミナル"
+```bash
 npx e2e run tests/16-core-and-multi-session
 ```
 
-```text title="期待される出力"
+```text
  RUN  e2e v0.26.1 /path/to/my-e2e-hands-on
       run 01a2... · targets: web
 
@@ -218,11 +218,11 @@ npx e2e run tests/16-core-and-multi-session
 
 テスト内で `launch()` と `host.newSession()` を使って開いた第 2 セッションの操作は、テスト自身のステップ記録へ自動で統合されます。`trace.md` を開いて `launch-1` を確かめます。
 
-```bash title="ターミナル"
+```bash
 cat "$(grep -l 'syncs chat messages' .e2e/results/shared-room-*/trace.md)"
 ```
 
-```markdown title="trace.md（抜粋）"
+```markdown label="trace.md（抜粋）"
 ## Steps
 
 1. ✓ `app.open` `/practice/collab` (334ms) - `tests/16-core-and-multi-session/shared-room.e2e.ts:7`
@@ -237,11 +237,11 @@ cat "$(grep -l 'syncs chat messages' .e2e/results/shared-room-*/trace.md)"
 
 実際の `trace.md` では所要時間とファイル名の区切りが `-` ではなく長いダッシュで出力されます。第 2 セッションの操作だけでなく、`peer.screen` に対する `waitFor`（ステップ 9）や `expect`（ステップ 16）も `launch-1` にまとまります。`.e2e/report.json` 側でも、第 2 セッションの各ステップに `actor: "launch-1"` が入っていることを確かめられます。
 
-```bash title="ターミナル"
+```bash
 node -e "const r = require('./.e2e/report.json').run; const target = r.results.find((t) => t.selected && t.file.endsWith('shared-room.e2e.ts')); const steps = (target?.attempts[0]?.steps ?? []).filter((s) => s.actor); console.log(steps.length, steps.slice(0, 3).map((s) => [s.actor, s.api]))"
 ```
 
-```text title="期待される出力"
+```text
 8 [ [ 'launch-1', 'app.open' ], [ 'launch-1', 'locator.fill' ], [ 'launch-1', 'locator.tap' ] ]
 ```
 
@@ -362,11 +362,11 @@ try {
 
 Node.js 22 系の 22.22.3 以上または 24.8 以上では、ビルド手順なしで `.ts` ファイルをそのまま実行できます。`package.json` に `"type": "module"` がない場合は `MODULE_TYPELESS_PACKAGE_JSON` 警告が出ることがありますが、そのまま動作します（気になる場合は `package.json` に `"type": "module"` を追加します）。
 
-```bash title="ターミナル"
+```bash
 node scripts/session-state.ts
 ```
 
-```text title="期待される出力"
+```text
 saved encrypted state (748 bytes, web/web)
 wrong key rejected with SESSION_INVALID
 restored billing status: Current plan: Free
@@ -415,11 +415,12 @@ for (const pagePath of ['/todos', '/practice/collab']) {
 
 Node.js 24.8 以上の環境で実行します。
 
-```bash title="ターミナル（Node.js 24.8 以上）"
+```bash
+# Node.js 24.8 以上で実行
 node scripts/using-cleanup.ts
 ```
 
-```text title="期待される出力"
+```text
 /todos -> Todos
 /practice/collab -> Shared room
 ```

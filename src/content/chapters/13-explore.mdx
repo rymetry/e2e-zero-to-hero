@@ -162,8 +162,7 @@ npx e2e explore --changed-since origin/main --max-steps 4
 
 GitHub Actions で PR レビュー補助として組み込む例です。
 
-```yaml
-# .github/workflows/explore.yml
+```yaml title=".github/workflows/explore.yml"
 on: pull_request
 
 concurrency:

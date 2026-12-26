@@ -73,6 +73,7 @@ export default defineEcConfig({
   themeCssSelector: (theme) =>
     theme.type === 'dark' ? '[data-theme="dark"]' : '[data-theme="light"]',
   plugins: [codeFramePlugin],
+  frames: { extractFileNameFromCode: false },
   styleOverrides: {
     borderRadius: '6px',
     borderWidth: '1px',
