@@ -303,7 +303,7 @@ const tocItems = [
             テストランナーで標準提供される <code>request</code> フィクスチャ（<a href="/chapters/10-api-testing/" class="lab-link">第 10 章</a>）に加え、ブラウザ制御（<a href="/chapters/05-app-and-browser/" class="lab-link">第 05 章</a>）、外部サービス連携（<a href="/chapters/15-services/" class="lab-link">第 15 章</a>）、<code>@e2e-dev/core</code> のマルチセッション・単体自動化（<a href="/chapters/16-core-and-multi-session/" class="lab-link">第 16 章</a>）をまとめています。なお、自作フィクスチャに <code>request</code> という名前を付けると組み込みの <code>request</code> を拡張・置換します（型は変えられません）。アプリ固有のラッパーには <code>api</code> など別の名前を付けてください。
           </p>
 
-          <Code code={requestSnippet} lang="ts" title="request フィクスチャと cookies()" />
+          <Code code={requestSnippet} lang="ts" meta='label="request フィクスチャと cookies()"' />
 
           <div class="table-wrap">
             <table class="ref-table">
@@ -476,7 +476,7 @@ const tocItems = [
         <section id="reporters" class="ref-section">
           <h2 class="lab-heading">フィクスチャ・test.step・プラットフォーム指定・レポーター</h2>
           <p class="ref-lead">
-            フィクスチャは遅延評価され、プラットフォームの絞り込みには <code>&#123; platforms: ['web'] &#125;</code> を指定します（旧オプション <code>requires</code> は廃止）。手順は <code>await test.step(title, fn)</code> で名前を付けて入れ子にでき、フィクスチャでは <code>use()</code> をステップの外で呼びます（詳細は
+            フィクスチャは遅延評価され、プラットフォームの絞り込みには <code>&#123; platforms: ['web'] &#125;</code> を指定します（旧オプション <code>requires</code> は廃止）。手順は <code>await test.step(title, fn)</code> で名前を付けて入れ子にでき、フィクスチャでは <code>use()</code> をステップの外で呼びます。組み込みのレポーターには <code>list</code>・<code>dot</code>・<code>line</code>・<code>json</code>・<code>junit</code>・<code>markdown</code>・<code>ctrf</code> があります（詳細は
             <a href="/chapters/04-test-structure/" class="lab-link">第 04 章</a>・
             <a href="/chapters/12-ci-and-reporters/" class="lab-link">第 12 章</a>）。
           </p>
@@ -484,7 +484,7 @@ const tocItems = [
           <div class="code-grid">
             <Code code={fixturesModuleSnippet} lang="ts" title="tests/fixtures.ts" />
             <Code code={fixtureTestSnippet} lang="ts" title="tests/todos.e2e.ts" />
-            <Code code={reporterSnippet} lang="ts" title="レポーター設定（list / dot / line / json / junit / markdown / ctrf / htmlReporter）" />
+            <Code code={reporterSnippet} lang="ts" meta='label="レポーター設定（list / dot / line / json / junit / markdown / ctrf / htmlReporter）"' />
           </div>
         </section>
       </div>

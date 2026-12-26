@@ -187,7 +187,7 @@ npx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdow
 
 手書きする場合の `.github/workflows/e2e.yml` の例です。
 
-```yaml
+```yaml title=".github/workflows/e2e.yml"
 name: e2e
 
 on:
@@ -309,7 +309,7 @@ export default defineConfig({
 
 `.github/workflows/e2e.yml` を次の内容に置き換えます。シャードを実行するジョブ `e2e` と、統合する集約ジョブ `merge` の 2 段です。この演習はモデルを使わないので、`agent` と `visual` のタグを常に除きます。キーがあるときに `agent` タグのテストも走らせるなら、第 5 節の `Decide which tags to leave out` ステップと `AI_GATEWAY_API_KEY` をシャードのジョブに移し、`Run e2e` の `--exclude-tag agent --exclude-tag visual` を `${{ steps.tags.outputs.flags }}` に替えます。
 
-```yaml
+```yaml title=".github/workflows/e2e.yml"
 name: e2e
 
 on:

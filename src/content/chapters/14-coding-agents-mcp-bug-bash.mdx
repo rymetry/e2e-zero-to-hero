@@ -33,7 +33,7 @@ solutionFiles:
 
 `e2e init` は、コーディングエージェント向けの手引きをプロジェクトに配置します。
 
-```text
+```text label="ファイル構成"
 .agents/skills/e2e/SKILL.md            ← 入口。「何をするときにどの reference を読むか」の表
 .agents/skills/e2e/references/
   setup.md  writing-tests.md  agent.md  running.md  debugging.md  mcp.md  explore.md  bug-bash.md
@@ -125,7 +125,7 @@ Screen: revision b2, path /, 90 nodes, not listed. Action results report changes
 
 `observe` を呼ぶと、ノードが 1 行に 1 つずつ、`#ID ロール "名前"` の形で並びます。
 
-```text
+```text label="MCP の呼び出しと応答"
 call {tool: "observe"}
 → Current screen (revision b4, path /, 90 nodes):
   #root document "Testing Sandbox"
@@ -142,7 +142,7 @@ call {tool: "observe"}
 
 `open_session` の直後に開いているのは、config の `app` の URL（ここではルート）です。`Add` ボタンは `/todos` にあるので、先に `navigate` で開いてから `locate` を試します。`navigate` の結果には、画面が大きく変わったときは新しい画面の一覧が付きます。`locate` は待たずに今の画面を調べるので、`navigate` の直後で描画が終わっていないと 0 件になることがあります（手元でも起きました）。そのときは少しおいてからもう一度試すか、`observe` で画面を確かめてください。
 
-```text
+```text label="MCP の呼び出しと応答"
 call {tool: "navigate", args: {url: "/todos"}}
 → Navigated to /todos.
   Test line: await app.open("/todos");
@@ -162,7 +162,7 @@ call {tool: "locate", args: {label: "Email"}}
 
 操作するノードの ID は、いちばん新しい観察（`observe` の結果か、操作の結果に付いた画面）から取ります。描画が終わってから `observe` すると、`/todos` のフォームは次のように見えます。
 
-```text
+```text label="MCP の呼び出しと応答"
 call {tool: "observe"}
 → Current screen (revision b8, path /todos, 107 nodes):
   …
@@ -179,7 +179,7 @@ call {tool: "observe"}
 
 `navigate` の結果に `Test line:` が付いていたように、操作のたびに**その操作を再現するテストの 1 行**が返ります。
 
-```text
+```text label="MCP の呼び出しと応答"
 call {tool: "type", args: {target: "n18007", value: "Milk"}}
 → Typed into #n18007.
   Test line: await screen.getByRole("textbox", "New todo").fill("Milk");
@@ -214,7 +214,7 @@ call {tool: "test_lines"}
 
 座標ツールの結果にも `Test line:` が付きます。`type_at` は、点の下に一覧上の入力欄があればそこに入力し、その入力欄のロケータで行が書かれます。無ければ、キーボードのあるエンジンでは点をタップしてフォーカスし、キーボードで入力します。このときテスト行は付きません。Web の `tap_at` は点そのものをタップするので、行は CSS ピクセルの座標を使った `screen.tapAt({ x, y })` になり、レイアウトが変わると外れるという注意のコメントが付きます。
 
-```text
+```text label="MCP の呼び出しと応答"
 call {tool: "screenshot"}
 → …
   Screenshot attached: 768 by 432 pixels (0.6 per CSS pixel). Point coordinates (tap_at and the other _at verbs) are pixels of this image: x from the left edge, y from the top edge.
@@ -269,7 +269,7 @@ return await items.allTextContents();
 
 第 08 章の `screen.pause()` で止めたテストは、端末では `Paused (ueaz) at screen.pause()` のような停止ヘッダーを出して待ちます。コーディングエージェントのシェルのような端末の無い環境では、`Paused (ueaz) in adds a todo [web]:` の形になります。この ID を `attach` に渡して開いたセッションでも、`run_code` から `browser` などのエンジンのフィクスチャを使えます。フィクスチャが指すのは、止まっているテストのブラウザです。
 
-```text
+```text label="MCP の呼び出しと応答"
 open_session {attach: "ueaz"}
 → Session 01a25f17-… open on target "web". Attached to ueaz, "adds a todo" on target "web".
   …
@@ -291,7 +291,7 @@ call {tool: "run_code", args: {code: "const title = await browser.title();\ncons
 
 Claude Code で `my-e2e-hands-on/` を開き、こう頼みます。
 
-```text
+```text label="プロンプト"
 Write an e2e test for upgrading to the Pro plan on the billing page, signed in as alice. Write it while you walk the flow in the app with the e2e MCP server. Put it in tests/14-coding-agents-mcp-bug-bash/billing-by-agent.e2e.ts.
 ```
 
@@ -320,7 +320,7 @@ Write an e2e test for upgrading to the Pro plan on the billing page, signed in a
 
 bug bash は、第 13 章の探索を**複数の観点で並列に**走らせ、finding ごとに再現テストで証明する運用です。docs 上はコーディングエージェントが行う手順として定義されています。
 
-```text
+```text label="プロンプト"
 Bug bash the todo list, sign-in and billing pages of this app.
 ```
 

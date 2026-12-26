@@ -3,22 +3,82 @@ import {
   definePlugin,
   pluginFramesTexts,
 } from 'astro-expressive-code';
-import { addClassName, select, setProperty } from 'astro-expressive-code/hast';
+import {
+  addClassName,
+  h,
+  select,
+  setProperty,
+} from 'astro-expressive-code/hast';
 
 export const JA_FRAME_TEXTS = {
-  terminalWindowFallbackTitle: 'ターミナル',
   copyButtonTooltip: 'クリップボードにコピー',
   copyButtonCopied: 'コピーしました',
 };
 
-pluginFramesTexts.addLocale('ja', JA_FRAME_TEXTS);
+pluginFramesTexts.overrideTexts('ja', JA_FRAME_TEXTS);
 
-const copyButtonAccessibilityPlugin = definePlugin({
-  name: 'copy-button-accessibility',
+const FRAME_LABELS = {
+  bash: 'ターミナル',
+  ts: 'TypeScript（抜粋）',
+  text: '出力例',
+  json: 'JSON',
+  yaml: 'YAML',
+  js: 'JavaScript',
+  md: 'Markdown',
+  markdown: 'Markdown',
+};
+
+const LANGUAGES_WITHOUT_TITLE = ['bash', 'text'];
+const FILE_NAME = /^[\w@./-]*\.[a-z]\w*$/i;
+
+function assertFileNameTitle({ language, props: { title } }) {
+  if (LANGUAGES_WITHOUT_TITLE.includes(language)) {
+    throw new Error(
+      `${language} のコードブロックには title= を付けられません（title="${title}"）。種類のラベルは自動で付きます。bash の実行条件は先頭の # コメントに、別のラベルは label="..." に書いてください。`,
+    );
+  }
+  if (!FILE_NAME.test(title)) {
+    throw new Error(
+      `title= にはファイル名だけを書けます（title="${title}"）。説明は label="..." に書いてください。`,
+    );
+  }
+}
+
+function resolveFrameLabel({ language, metaOptions }) {
+  const label = metaOptions.getString('label');
+  if (label !== undefined) {
+    if (label.trim() === '') {
+      throw new Error(
+        'label= に空の値は指定できません。自動のラベルを使う場合は label= を外してください。',
+      );
+    }
+    return label;
+  }
+  if (!Object.hasOwn(FRAME_LABELS, language)) {
+    throw new Error(
+      `言語「${language}」のラベルが決まっていません。ec.config.mjs の FRAME_LABELS に足すか、コードブロックに label="..." を付けてください。`,
+    );
+  }
+  return FRAME_LABELS[language];
+}
+
+const codeFramePlugin = definePlugin({
+  name: 'code-frame',
   hooks: {
     postprocessRenderedBlock: ({ codeBlock, renderData }) => {
-      if (codeBlock.props.frame === 'none') {
+      const { frame, title } = codeBlock.props;
+      const label = resolveFrameLabel(codeBlock);
+      if (title !== undefined) assertFileNameTitle(codeBlock);
+      if (frame === 'none') {
         addClassName(renderData.blockAst, 'is-frameless');
+      } else if (!title) {
+        select('.header', renderData.blockAst).children = [
+          h(
+            'span',
+            { className: 'frame-label', 'data-pagefind-ignore': '' },
+            label,
+          ),
+        ];
       }
       const copyButton = select('.copy button', renderData.blockAst);
       if (!copyButton) return;
@@ -39,7 +99,8 @@ export default defineEcConfig({
   themeCssRoot: 'html',
   themeCssSelector: (theme) =>
     theme.type === 'dark' ? '[data-theme="dark"]' : '[data-theme="light"]',
-  plugins: [copyButtonAccessibilityPlugin],
+  plugins: [codeFramePlugin],
+  frames: { extractFileNameFromCode: false },
   styleOverrides: {
     borderRadius: '6px',
     borderWidth: '1px',

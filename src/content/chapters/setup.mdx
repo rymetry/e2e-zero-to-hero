@@ -20,7 +20,7 @@ Windows では、[公式の Quickstart](https://e2e.com/docs/quickstart) が WSL
 
 空のディレクトリ `my-e2e-hands-on/` を作成し、初期化ウィザードを実行します。第 05 章までは AI モデルを使わないため、モデル設定の質問では **Skip for now** を選んでください（Next.js プロジェクト内では自動でフレームワーク設定も検出されます）。
 
-```bash title="ターミナル"
+```bash
 mkdir my-e2e-hands-on
 cd my-e2e-hands-on
 npx e2e@0.26.1 init
@@ -28,14 +28,15 @@ npx e2e@0.26.1 init
 
 ウィザードに答えずに作るには、次のようにフラグで指定します。`--yes` は残りの項目を既定にし、`--gateway none` はモデルを設定しません。`--yes` では依存関係をインストールしないので、あとで `npm install` を実行してください。
 
-```bash title="ターミナル"
+```bash
+# ウィザードに答えずに作る場合
 npx e2e@0.26.1 init --yes --engine web --gateway none
 npm install
 ```
 
 どちらの方法でも、初期化の後に次のコマンドで 3 つのパッケージをこの教材と同じ版に固定します。`init` は `package.json` に `^0.26.1` のような `^` 付きの範囲を書くため、そのままでは `npm install` がその範囲の新しい版を入れ、教材の説明と動きが食い違うことがあります。
 
-```bash title="ターミナル"
+```bash
 npm install --save-dev --save-exact e2e@0.26.1 @e2e-dev/web@0.17.2 @e2e-dev/core@0.26.1
 ```
 
@@ -114,7 +115,8 @@ export default defineConfig({
 
 `APP_DIR` を使う場合は、`my-e2e-hands-on/` にいるまま隣のディレクトリへ Testing Sandbox を clone し、依存を入れておきます（入れていないと起動できず `APP_UNREACHABLE` になります）。Testing Sandbox 自体の起動には **Node.js 24.8 以上**が必要です（Node.js 22 では公開練習用アプリか `APP_URL` を使ってください）。
 
-```bash title="ターミナル"
+```bash
+# APP_DIR を使う場合だけ
 git clone https://github.com/rymetry/testing-sandbox.git ../testing-sandbox
 npm --prefix ../testing-sandbox install
 ```
@@ -133,26 +135,29 @@ test('Testing Sandbox が開ける', async ({ app, screen }) => {
 });
 ```
 
-```bash title="ターミナル"
+```bash
 npx e2e run tests/smoke.e2e.ts
 ```
 
 ステップ 2 でローカルの Testing Sandbox を準備した場合は、`APP_DIR` を付けて実行するとローカル起動まで確認できます（`APP_DIR` と `APP_URL` がどちらも未設定なら、公開練習用アプリへ接続します）。
 
-```bash title="ターミナル（ローカルの Testing Sandbox を使う場合）"
+```bash
+# ローカルのアプリを使う場合だけ
 APP_DIR=../testing-sandbox npx e2e run tests/smoke.e2e.ts
 ```
 
 初回実行時に Chromium が無い場合は自動でダウンロードされますが、Linux や WSL の初期環境ではこの自動導入に `--with-deps` が付かないため、OS の共有ライブラリ不足で Chromium の起動に失敗することがあります。その場合は次のコマンドで OS 依存ライブラリごと入れ直したうえで、`npx e2e doctor` で環境診断を確認してください（不足している共有ライブラリがあれば `e2e doctor` でも検出されます）。
 
-```bash title="ターミナル（Linux / WSL で Chromium の共有ライブラリ不足が出た場合）"
+```bash
+# 共有ライブラリ不足の場合だけ
+# （Linux / WSL）
 npx e2e-web install chromium --with-deps
 npx e2e doctor
 ```
 
 次のように `1 passed` が表示され、最初のテストが成功すれば初期セットアップは完了です。
 
-```text title="期待される出力"
+```text
  RUN  e2e v0.26.1 /path/to/my-e2e-hands-on
       run 01a185cd-... · targets: web
 
@@ -170,7 +175,7 @@ npx e2e doctor
 
 第 06 章（AI Agent ステップ）に進むタイミングで、サブスクリプションログインまたは API キー（Vercel AI Gateway の `AI_GATEWAY_API_KEY` や各プロバイダの環境変数）のどちらかを設定し、`e2e.config.ts` の `agents.default.model` にモデルを書きます（無いと `MODEL_UNAVAILABLE` になります）。Claude Code や Codex を使うなら、代わりに `@e2e-dev/acp` の `claudeCode()` / `codex()` を `agents.default.executor` に設定します。この場合は `model` が無くても、第 06 章の agent ステップと第 13 章の `e2e explore` がそのコーディングエージェントで動きます。詳しくはどちらも第 06 章で扱います。第 05 章までの範囲では未設定のままで問題ありません。
 
-```bash title="第 06 章以降での認証設定"
+```bash
 # 方法 1: サブスクリプション認証（openai / github-copilot / opencode-console / spacexsi）
 npx e2e login openai
 
