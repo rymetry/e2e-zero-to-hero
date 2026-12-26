@@ -948,6 +948,8 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     const frameCss = declarationsFor(framed);
     expect(frameCss).toContain('display: grid;');
     expect(frameCss).toContain('grid-template-rows: auto minmax(0, 1fr);');
+    const headerCss = declarationsFor(`${framed} > .header`);
+    expect(headerCss).toContain('grid-row: 1;');
     const copyCss = declarationsFor(`${framed} > .copy`);
     expect(copyCss).toContain('grid-row: 1;');
     expect(copyCss).toContain('position: relative;');
@@ -955,9 +957,7 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     expect(declarationsFor(`${framed} > pre`)).toContain('grid-row: 2;');
 
     // ラベルをコピーボタン（右）と 3 点ドット（左）から離す余白
-    expect(declarationsFor(`${framed} > .header`)).toContain(
-      'padding-inline-end: 2.875rem;',
-    );
+    expect(headerCss).toContain('padding-inline-end: 2.875rem;');
     expect(
       declarationsFor('.expressive-code .frame.is-terminal > .header'),
     ).toContain('padding-inline-start: 3.75rem;');
