@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import {
   createRenderer,
+  type ExpressiveCodeBlockOptions,
   pluginFramesTexts,
   type RehypeExpressiveCodeOptions,
 } from 'astro-expressive-code';
-import { select, toHtml } from 'astro-expressive-code/hast';
+import { select, selectAll, toHtml, toText } from 'astro-expressive-code/hast';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import ecConfig, { JA_FRAME_TEXTS } from '../../ec.config.mjs';
@@ -656,12 +657,11 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     expect(ecConfig.defaultLocale).toBe('ja');
     expect(ecConfig.cascadeLayer).toBe('base');
     expect(JA_FRAME_TEXTS).toStrictEqual({
-      terminalWindowFallbackTitle: 'ターミナル',
       copyButtonTooltip: 'クリップボードにコピー',
       copyButtonCopied: 'コピーしました',
     });
-    expect(pluginFramesTexts.get('ja')).toStrictEqual(JA_FRAME_TEXTS);
-    expect(pluginFramesTexts.get('ja-JP')).toStrictEqual(JA_FRAME_TEXTS);
+    expect(pluginFramesTexts.get('ja')).toMatchObject(JA_FRAME_TEXTS);
+    expect(pluginFramesTexts.get('ja-JP')).toMatchObject(JA_FRAME_TEXTS);
 
     const renderer = await createRenderer(
       ecConfig as RehypeExpressiveCodeOptions,
@@ -679,7 +679,6 @@ describe('Expressive Code Japanese localization and always-visible copy button U
         },
         expectFrameClasses: ['frame', 'has-title'],
         expectFrameless: false,
-        expectSrOnlyTerminal: false,
       },
       {
         name: 'untitled terminal snippet',
@@ -689,18 +688,6 @@ describe('Expressive Code Japanese localization and always-visible copy button U
         },
         expectFrameClasses: ['frame', 'is-terminal'],
         expectFrameless: false,
-        expectSrOnlyTerminal: true,
-      },
-      {
-        name: 'titled terminal snippet',
-        input: {
-          code: 'npx e2e doctor\n',
-          language: 'bash',
-          meta: 'title="ターミナル（Linux / WSL）"',
-        },
-        expectFrameClasses: ['frame', 'is-terminal', 'has-title'],
-        expectFrameless: false,
-        expectSrOnlyTerminal: false,
       },
       {
         name: 'untitled code excerpt',
@@ -710,7 +697,6 @@ describe('Expressive Code Japanese localization and always-visible copy button U
         },
         expectFrameClasses: ['frame'],
         expectFrameless: false,
-        expectSrOnlyTerminal: false,
       },
       {
         name: 'frameless HeroStage snippet',
@@ -721,7 +707,6 @@ describe('Expressive Code Japanese localization and always-visible copy button U
         },
         expectFrameClasses: ['frame', 'is-frameless'],
         expectFrameless: true,
-        expectSrOnlyTerminal: false,
       },
     ];
 
@@ -775,24 +760,93 @@ describe('Expressive Code Japanese localization and always-visible copy button U
 
       const liveRegion = select('.copy [aria-live="polite"]', renderedGroupAst);
       expect(liveRegion, testCase.name).toBeDefined();
-
-      const srOnly = select('.header .sr-only', renderedGroupAst);
-      if (testCase.expectSrOnlyTerminal) {
-        if (!srOnly) {
-          throw new Error(
-            `Expected .header .sr-only for untitled terminal (${testCase.name})`,
-          );
-        }
-        expect(toHtml(srOnly), testCase.name).toBe(
-          `<span class="sr-only">${JA_FRAME_TEXTS.terminalWindowFallbackTitle}</span>`,
-        );
-      } else {
-        expect(srOnly, testCase.name).toBeUndefined();
-      }
     }
   });
 
-  it('keeps copy button always visible, places it in snippet headers, and prevents overlap on untitled frames', () => {
+  async function renderBlock(input: ExpressiveCodeBlockOptions) {
+    const renderer = await createRenderer(
+      ecConfig as RehypeExpressiveCodeOptions,
+    );
+    const { renderedGroupAst } = await renderer.ec.render(input);
+    const header = select('figcaption.header', renderedGroupAst);
+    if (!header) {
+      throw new Error('Expected figcaption.header');
+    }
+    return {
+      headerText: toText(header),
+      textHiddenFromSearch: selectAll('[data-pagefind-ignore]', header).map(
+        (element) => toText(element),
+      ),
+      copiedCode: select('.copy button', renderedGroupAst)
+        ?.properties?.dataCode?.toString()
+        .replaceAll('\u007f', '\n'),
+    };
+  }
+
+  it.each([
+    { language: 'bash', label: 'ターミナル' },
+    { language: 'ts', label: 'TypeScript（抜粋）' },
+    { language: 'text', label: '出力例' },
+    { language: 'json', label: 'JSON' },
+    { language: 'yaml', label: 'YAML' },
+    { language: 'js', label: 'JavaScript' },
+    { language: 'md', label: 'Markdown' },
+    { language: 'markdown', label: 'Markdown' },
+  ])(
+    'shows "$label" once on an untitled $language block, outside the search index',
+    async ({ language, label }) => {
+      const frame = await renderBlock({ code: 'sample\n', language });
+      expect(frame.headerText).toBe(label);
+      expect(frame.textHiddenFromSearch).toEqual([label]);
+    },
+  );
+
+  it('replaces the automatic label with label= on a single block', async () => {
+    const frame = await renderBlock({
+      code: 'Bug bash the todo list.\n',
+      language: 'text',
+      meta: 'label="プロンプト"',
+    });
+    expect(frame.headerText).toBe('プロンプト');
+    expect(frame.textHiddenFromSearch).toEqual(['プロンプト']);
+  });
+
+  it('shows only the searchable file name on a titled block and nothing on a frameless one', async () => {
+    const titled = await renderBlock({
+      code: "import { test } from 'e2e';\n",
+      language: 'ts',
+      meta: 'title="tests/example.e2e.ts"',
+    });
+    expect(titled.headerText).toBe('tests/example.e2e.ts');
+    expect(titled.textHiddenFromSearch).toEqual([]);
+
+    const frameless = await renderBlock({
+      code: "const hero = 'preview';\n",
+      language: 'ts',
+      props: { frame: 'none' },
+    });
+    expect(frameless.headerText).toBe('');
+  });
+
+  it('rejects an untitled block in a language without a label, unless label= names it', async () => {
+    const toml = { code: 'key = 1\n', language: 'toml' };
+    await expect(renderBlock(toml)).rejects.toThrow(
+      '言語「toml」のラベルが決まっていません。ec.config.mjs の FRAME_LABELS に足すか、コードブロックに label="..." を付けてください。',
+    );
+
+    const labeled = await renderBlock({ ...toml, meta: 'label="設定例"' });
+    expect(labeled.headerText).toBe('設定例');
+  });
+
+  it('strips # comment lines from copied terminal commands only', async () => {
+    const code = '# 初回だけ実行\nnpx e2e doctor\n';
+    const terminal = await renderBlock({ code, language: 'bash' });
+    expect(terminal.copiedCode).toBe('npx e2e doctor');
+    const output = await renderBlock({ code, language: 'text' });
+    expect(output.copiedCode).toBe('# 初回だけ実行\nnpx e2e doctor');
+  });
+
+  it('keeps the copy button always visible in the header row above the code, and shows the header of untitled frames', () => {
     const normalizeSelector = (selector: string) =>
       selector.replace(/\s+/g, ' ').trim();
     const cssWithoutComments = GLOBAL_CSS_SOURCE.replace(
@@ -819,40 +873,18 @@ describe('Expressive Code Japanese localization and always-visible copy button U
     const liveRegionCss = declarationsFor('.expressive-code .copy [aria-live]');
     expect(liveRegionCss).toContain('position: absolute;');
 
-    for (const headerCopySelector of [
-      '.expressive-code .frame.has-title > .copy',
-      '.expressive-code .frame.is-terminal > .copy',
-    ]) {
-      const css = declarationsFor(headerCopySelector);
-      expect(css, headerCopySelector).toContain('grid-row: 1;');
-      expect(css, headerCopySelector).toContain('position: relative;');
-      expect(css, headerCopySelector).toContain('justify-self: end;');
-    }
+    const framed = '.expressive-code .frame:not(.is-frameless)';
+    const copyCss = declarationsFor(`${framed} > .copy`);
+    expect(copyCss).toContain('grid-row: 1;');
+    expect(copyCss).toContain('justify-self: end;');
+    expect(declarationsFor(`${framed} > pre`)).toContain('grid-row: 2;');
 
-    const untitledFrameCss = declarationsFor(
-      '.expressive-code .frame:not(.has-title):not(.is-terminal):not(.is-frameless)',
-    );
-    expect(untitledFrameCss).toContain('display: grid;');
-    expect(untitledFrameCss).toContain(
-      'grid-template-rows: auto minmax(0, 1fr);',
-    );
-
-    const untitledCopyCss = declarationsFor(
-      '.expressive-code .frame:not(.has-title):not(.is-terminal):not(.is-frameless) > .copy',
-    );
-    expect(untitledCopyCss).toContain('grid-row: 1;');
-    expect(untitledCopyCss).toContain('justify-self: end;');
-
-    const editorHeaderCss = declarationsFor(
-      '.expressive-code .frame.has-title:not(.is-terminal) > .header',
-    );
-    expect(editorHeaderCss).toContain('padding-inline-end:');
-
-    const terminalHeaderCss = declarationsFor(
-      '.expressive-code .frame.is-terminal > .header',
-    );
-    expect(terminalHeaderCss).toContain('padding-inline:');
-    expect(terminalHeaderCss).toContain('text-align: center;');
+    // Expressive Code の既定では無題の枠のヘッダーが display: none になる
+    expect(
+      declarationsFor(
+        '.expressive-code .frame:not(.has-title):not(.is-terminal):not(.is-frameless) > .header',
+      ),
+    ).toContain('display: flex;');
   });
 });
 

@@ -3,22 +3,55 @@ import {
   definePlugin,
   pluginFramesTexts,
 } from 'astro-expressive-code';
-import { addClassName, select, setProperty } from 'astro-expressive-code/hast';
+import {
+  addClassName,
+  h,
+  select,
+  setProperty,
+} from 'astro-expressive-code/hast';
 
 export const JA_FRAME_TEXTS = {
-  terminalWindowFallbackTitle: 'ターミナル',
   copyButtonTooltip: 'クリップボードにコピー',
   copyButtonCopied: 'コピーしました',
 };
 
-pluginFramesTexts.addLocale('ja', JA_FRAME_TEXTS);
+pluginFramesTexts.overrideTexts('ja', JA_FRAME_TEXTS);
 
-const copyButtonAccessibilityPlugin = definePlugin({
-  name: 'copy-button-accessibility',
+const FRAME_LABELS = {
+  bash: 'ターミナル',
+  ts: 'TypeScript（抜粋）',
+  text: '出力例',
+  json: 'JSON',
+  yaml: 'YAML',
+  js: 'JavaScript',
+  md: 'Markdown',
+  markdown: 'Markdown',
+};
+
+function resolveFrameLabel({ language, metaOptions }) {
+  const label = metaOptions.getString('label') || FRAME_LABELS[language];
+  if (!label) {
+    throw new Error(
+      `言語「${language}」のラベルが決まっていません。ec.config.mjs の FRAME_LABELS に足すか、コードブロックに label="..." を付けてください。`,
+    );
+  }
+  return label;
+}
+
+const codeFramePlugin = definePlugin({
+  name: 'code-frame',
   hooks: {
     postprocessRenderedBlock: ({ codeBlock, renderData }) => {
       if (codeBlock.props.frame === 'none') {
         addClassName(renderData.blockAst, 'is-frameless');
+      } else if (!codeBlock.props.title) {
+        select('.header', renderData.blockAst).children = [
+          h(
+            'span',
+            { className: 'frame-label', 'data-pagefind-ignore': '' },
+            resolveFrameLabel(codeBlock),
+          ),
+        ];
       }
       const copyButton = select('.copy button', renderData.blockAst);
       if (!copyButton) return;
@@ -39,7 +72,7 @@ export default defineEcConfig({
   themeCssRoot: 'html',
   themeCssSelector: (theme) =>
     theme.type === 'dark' ? '[data-theme="dark"]' : '[data-theme="light"]',
-  plugins: [copyButtonAccessibilityPlugin],
+  plugins: [codeFramePlugin],
   styleOverrides: {
     borderRadius: '6px',
     borderWidth: '1px',
