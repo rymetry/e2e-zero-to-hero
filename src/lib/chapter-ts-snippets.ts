@@ -19,6 +19,13 @@ export interface ChapterTsFence {
   readonly code: string;
 }
 
+export interface ChapterCodeBlock {
+  readonly fenceLine: number;
+  readonly language: string;
+  readonly meta: string;
+  readonly code: string;
+}
+
 export type SnippetPlanIssue =
   | {
       readonly kind: 'invalid-title';
@@ -206,18 +213,22 @@ function scanMdxCommentState(line: string, inComment: boolean): boolean {
   }
 }
 
+function parseFenceInfo(info: string): {
+  readonly language: string;
+  readonly meta: string;
+} {
+  const infoMatch = FENCE_INFO.exec(info);
+  return { language: infoMatch?.[1] ?? '', meta: infoMatch?.[2] ?? '' };
+}
+
 function parseTsFenceInfo(
   info: string,
 ): { readonly rawTitle: string | undefined } | undefined {
-  const infoMatch = FENCE_INFO.exec(info);
-  if (!infoMatch || !TS_LANGUAGES.has(infoMatch[1].toLowerCase())) {
+  const { language, meta } = parseFenceInfo(info);
+  if (!TS_LANGUAGES.has(language.toLowerCase())) {
     return undefined;
   }
-  const meta = infoMatch[2];
-  return {
-    rawTitle:
-      meta !== undefined ? new MetaOptions(meta).getString('title') : undefined,
-  };
+  return { rawTitle: new MetaOptions(meta).getString('title') };
 }
 
 function hasTitledTsOpeningFence(line: string): boolean {
@@ -277,10 +288,12 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
 
 type RawSnippetPlanIssue = DistributiveOmit<SnippetPlanIssue, 'chapterSlug'>;
 
-function scanMdxTsFences(mdxSource: string): {
+function scanMdxFences(mdxSource: string): {
+  readonly codeBlocks: readonly ChapterCodeBlock[];
   readonly fences: readonly ChapterTsFence[];
   readonly issues: readonly RawSnippetPlanIssue[];
 } {
+  const codeBlocks: ChapterCodeBlock[] = [];
   const fences: ChapterTsFence[] = [];
   const issues: RawSnippetPlanIssue[] = [];
   const lines = mdxSource.split(/\r?\n/);
@@ -292,9 +305,14 @@ function scanMdxTsFences(mdxSource: string): {
 
     if (state.kind === 'fence') {
       if (isClosingFence(line, state.char, state.length)) {
+        const code = state.bodyLines.join('\n');
+        codeBlocks.push({
+          fenceLine: state.fenceLine,
+          ...parseFenceInfo(state.info),
+          code,
+        });
         const tsFence = parseTsFenceInfo(state.info);
         if (tsFence !== undefined) {
-          const code = state.bodyLines.join('\n');
           let normalizedPath: string | undefined;
           if (tsFence.rawTitle !== undefined) {
             normalizedPath = normalizeSnippetPath(tsFence.rawTitle);
@@ -386,18 +404,22 @@ function scanMdxTsFences(mdxSource: string): {
     });
   }
 
-  return { fences, issues };
+  return { codeBlocks, fences, issues };
+}
+
+export function scanChapterCodeBlocks(mdxSource: string): ChapterCodeBlock[] {
+  return [...scanMdxFences(mdxSource).codeBlocks];
 }
 
 export function scanChapterTsFences(mdxSource: string): ChapterTsFence[] {
-  return [...scanMdxTsFences(mdxSource).fences];
+  return [...scanMdxFences(mdxSource).fences];
 }
 
 export function extractChapterTsSnippets(
   chapterSlug: string,
   mdxSource: string,
 ): ExtractChapterTsSnippetsResult {
-  const { fences, issues } = scanMdxTsFences(mdxSource);
+  const { fences, issues } = scanMdxFences(mdxSource);
   const snippets: ChapterTsSnippet[] = [];
   for (const fence of fences) {
     if (fence.rawTitle !== undefined && fence.normalizedPath !== undefined) {

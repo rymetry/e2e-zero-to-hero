@@ -28,6 +28,22 @@ const FRAME_LABELS = {
   markdown: 'Markdown',
 };
 
+const LANGUAGES_WITHOUT_TITLE = ['bash', 'text'];
+const FILE_NAME = /^\S*\.\w+$/;
+
+function assertFileNameTitle({ language, props: { title } }) {
+  if (LANGUAGES_WITHOUT_TITLE.includes(language)) {
+    throw new Error(
+      `${language} のコードブロックには title= を付けられません（title="${title}"）。種類のラベルは自動で付きます。bash の実行条件は先頭の # コメントに、別のラベルは label="..." に書いてください。`,
+    );
+  }
+  if (!FILE_NAME.test(title)) {
+    throw new Error(
+      `title= にはファイル名だけを書けます（title="${title}"）。説明は label="..." に書いてください。`,
+    );
+  }
+}
+
 function resolveFrameLabel({ language, metaOptions }) {
   const label = metaOptions.getString('label') || FRAME_LABELS[language];
   if (!label) {
@@ -44,7 +60,9 @@ const codeFramePlugin = definePlugin({
     postprocessRenderedBlock: ({ codeBlock, renderData }) => {
       if (codeBlock.props.frame === 'none') {
         addClassName(renderData.blockAst, 'is-frameless');
-      } else if (!codeBlock.props.title) {
+      } else if (codeBlock.props.title) {
+        assertFileNameTitle(codeBlock);
+      } else {
         select('.header', renderData.blockAst).children = [
           h(
             'span',
