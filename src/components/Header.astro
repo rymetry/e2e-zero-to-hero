@@ -354,11 +354,39 @@ function isActive(href: string, path: string): boolean {
   const menuToggle = document.querySelector<HTMLButtonElement>('[data-mobile-menu-toggle]');
   const mobilePanel = document.getElementById('mobile-nav-panel');
   if (menuToggle && mobilePanel) {
+    const setMenuOpen = (open: boolean) => {
+      mobilePanel.hidden = !open;
+      menuToggle.setAttribute('aria-expanded', String(open));
+      menuToggle.setAttribute('aria-label', open ? 'メニューを閉じる' : 'メニューを開く');
+    };
+
     menuToggle.addEventListener('click', () => {
-      const nextOpen = mobilePanel.hidden;
-      mobilePanel.hidden = !nextOpen;
-      menuToggle.setAttribute('aria-expanded', String(nextOpen));
-      menuToggle.setAttribute('aria-label', nextOpen ? 'メニューを閉じる' : 'メニューを開く');
+      setMenuOpen(Boolean(mobilePanel.hidden));
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        mobilePanel.hidden
+      ) {
+        return;
+      }
+      if (
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(min-width: 820px)').matches
+      ) {
+        return;
+      }
+      // Header は SearchModal より先にリスナー登録されるため、検索モーダル表示中は干渉しない
+      const searchModal = document.getElementById('search-modal');
+      if (searchModal && !searchModal.hidden) {
+        return;
+      }
+      event.preventDefault();
+      setMenuOpen(false);
+      menuToggle.focus();
     });
   }
 </script>
