@@ -2,7 +2,7 @@
 name: mutator
 description: Set up and run mutator (@mizchi/mutator), diff-driven mutation testing for TypeScript/JavaScript projects tested with Vitest, Jest (native ESM), Bun's test runner or Playwright Test. Use when asked to add mutation testing to a project, to run it on a change or in CI, to read its report (killed, survived, not detected / not infected / not reached), or to configure thresholds, critical regions, accepted mutants or the GitHub Action.
 license: MIT
-compatibility: Node.js 24+, git; Vitest 5, Jest 30 (native ESM), Bun 1.4+ (bun test) or Playwright Test with a Vite dev server
+compatibility: Node.js 24+ and git with Vitest 4.0.18 through 5.x, Jest 30 (native ESM), Bun 1.4+ (bun test) or Playwright Test with a Vite dev server
 ---
 
 # mutator
@@ -65,9 +65,9 @@ Put lasting options in `mutator.config.json` (or `.ts` / `.mjs` with `defineConf
 On pull requests, run on the diff with the cache kept between runs. The repository ships a GitHub Action:
 
 ```yaml
-- uses: mizchi/mutator@v0.5.6
+- uses: mizchi/mutator@v0.5.15
   with:
-    version: '0.5.6'
+    version: '0.5.15'
     args: --time-budget 600
 ```
 
